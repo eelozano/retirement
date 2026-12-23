@@ -158,7 +158,9 @@ demo run needs no caution at all; see `.claude/skills/run-app/SKILL.md`.
   regenerate `fixtures/demo/demo-household.yaml` after an intentional schema
   change, and `fixtures/demo/screens/*.json`, the engine output the frontend's
   screen smoke tests render (`screens.smoke.test.tsx`). Those pin the shape of
-  what the engine returns, not its numbers; both fixtures are invented data.
+  what the engine returns and every number in it, so regenerating writes new
+  numbers too: read the fixture diff before committing it. Both fixtures are
+  invented data.
 - `UPDATE_GOLDEN=1 cargo test -p retirement --test demo_fixtures` —
   regenerate `fixtures/demo/golden-projections.csv`, the demo scenarios'
   pinned projections. Only when a projection change is intended; the PR
