@@ -644,7 +644,7 @@ mod tests {
 
         /// The folder settings.json names.
         fn in_use(&self) -> PathBuf {
-            settings::effective_plans_dir(&self.config, Path::new("/unset"))
+            settings::effective_plans_dir(&self.config, Path::new("/unset")).unwrap()
         }
     }
 
@@ -869,9 +869,9 @@ mod tests {
     fn a_setting_that_cannot_be_written_undoes_the_copy() {
         let m = Move::new("move-setting-fails");
         let new = m.root.0.join("New");
-        // A file where the settings folder should be.
-        let config = m.root.0.join("not-a-folder");
-        fs::write(&config, "").unwrap();
+        // No settings file, and a folder in the way of writing one.
+        let config = m.root.0.join("stuck-config");
+        fs::create_dir_all(config.join("settings.json.tmp")).unwrap();
 
         change_storage_dir(&config, &m.old, &new).unwrap_err();
         assert!(contents(&new).is_empty());

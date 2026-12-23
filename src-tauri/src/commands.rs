@@ -113,7 +113,7 @@ fn default_plans_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// hardcoded `app_data_dir`-only `data_dir`.
 fn plans_base_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let default = default_plans_dir(app)?;
-    Ok(settings::effective_plans_dir(&config_dir(app)?, &default))
+    settings::effective_plans_dir(&config_dir(app)?, &default)
 }
 
 /// The yearly tax figures every projection runs under, read fresh from the
