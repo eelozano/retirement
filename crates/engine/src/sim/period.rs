@@ -238,9 +238,15 @@ pub(super) struct PeriodState {
     /// plan, which like the employer match never passes through household
     /// cash.
     pub one_time_contributions: f64,
-    /// Pre-tax dollars deposited this period, employee and match alike:
-    /// what reduces the period's ordinary income.
+    /// The employee's own pre-tax deposits this period: what comes out of
+    /// salary before it is ordinary income. The employer's pre-tax money is
+    /// not here — it was never in salary, so it is neither income nor a
+    /// deduction from it.
     pub pretax_contributions: f64,
+    /// Employer money deposited into Roth accounts this period. Also never
+    /// in salary, but income to the employee in the year it is allocated
+    /// (IRS Notice 2024-2, Q&A L-2), so `base_income` adds it on top.
+    pub roth_employer_contributions: f64,
     /// Gross required minimum distributions forced out of pre-tax accounts
     /// this period. Already counted inside `withdrawals` — this is the
     /// forced share of them, not an addition to them.
@@ -280,7 +286,8 @@ pub(super) struct PeriodState {
 
 impl PeriodState {
     /// The period's income as the tax model sees it, before any
-    /// discretionary drawdown. Pre-tax deferrals reduce ordinary income;
+    /// discretionary drawdown. Pre-tax deferrals reduce ordinary income,
+    /// Roth employer money adds to it;
     /// Social Security is carried separately since it is only partially
     /// taxable.
     ///
@@ -289,14 +296,15 @@ impl PeriodState {
     /// re-entering the brackets at $0 (#54).
     fn base_income(&self) -> IncomeBreakdown {
         IncomeBreakdown {
-            // A required distribution — and a savings account's interest —
-            // is ordinary income added after the clamp, not inside it:
-            // pre-tax deferrals offset earned income, and a household
-            // deferring more than it earns must not shelter unrelated
-            // income as a side effect.
+            // A required distribution — like a savings account's interest
+            // and an employer's Roth money — is ordinary income added after
+            // the clamp, not inside it: pre-tax deferrals offset earned
+            // income, and a household deferring more than it earns must not
+            // shelter unrelated income as a side effect.
             ordinary: (self.income - self.ss_income - self.pretax_contributions).max(0.0)
                 + self.required_distributions
-                + self.taxable_interest,
+                + self.taxable_interest
+                + self.roth_employer_contributions,
             social_security: self.ss_income,
             // Qualified dividends take the long-term capital gains schedule,
             // and stack under any gain a withdrawal realizes on top of them.
@@ -477,10 +485,10 @@ fn contribute(
     );
 
     for (idx, account) in plan.accounts.iter().enumerate() {
-        // Matched dollars land in whichever account the destination routed
-        // them to, so they are deposited alongside — and taxed by — that
-        // account's own kind. A Roth match therefore never reduces ordinary
-        // income, which is the point of the choice.
+        // Employer dollars land in whichever account the destination routed
+        // them to, so they are deposited alongside the employee's — and
+        // that account's kind decides how they are taxed going in: pre-tax
+        // not at all, Roth as income.
         let amount = allowed[idx] + matched[idx];
         if amount <= 0.0 {
             continue;
@@ -488,8 +496,8 @@ fn contribute(
         state.accounts[idx].balance += amount;
         // After-tax dollars in: a taxable account's basis, and a Roth's
         // contributions — what it can later pay out before 59½ free of tax
-        // and penalty. A Roth match counts too: it is taxed to the employee
-        // going in, so it is not earnings coming out.
+        // and penalty. Roth employer money counts too: it is taxed to the
+        // employee going in, so it is not earnings coming out.
         if matches!(account.kind, AccountKind::Taxable | AccountKind::Roth) {
             state.accounts[idx].cost_basis += amount;
         }
@@ -497,7 +505,10 @@ fn contribute(
             account.kind,
             AccountKind::TraditionalPreTax | AccountKind::Hsa
         ) {
-            period.pretax_contributions += amount;
+            period.pretax_contributions += allowed[idx];
+        }
+        if account.kind == AccountKind::Roth {
+            period.roth_employer_contributions += matched[idx];
         }
         period.contributions += allowed[idx];
         if allowed[idx] > 0.0 {

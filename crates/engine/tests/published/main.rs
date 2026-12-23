@@ -26,8 +26,14 @@
 //! - IRS Publication 915 (2025), Worksheet 1 (taxable Social Security)
 //! - 20 CFR 404.409 (full retirement age), 404.410 (early reduction),
 //!   404.313 (delayed retirement credits)
+//!
+//! Verified against the documents on 2026-12-23:
+//! - IRS Publication 525 (2025), "Retirement Plan Contributions" (employer
+//!   money into a qualified plan)
+//! - IRS Notice 2024-2, Q&A L-2 (designated Roth employer contributions)
 
 mod analytic_floor;
+mod employer_contributions;
 mod social_security;
 mod tax_figures_2026;
 mod uniform_lifetime;
