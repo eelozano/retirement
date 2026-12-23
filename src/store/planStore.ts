@@ -19,8 +19,10 @@ import {
   refreshHousehold as refreshHouseholdApi,
   restoreSnapshot as restoreSnapshotApi,
   runProjection,
+  type StorageChange,
   savePlan,
   setActivePlan,
+  setStorageDir as setStorageDirApi,
 } from "../lib/api";
 import {
   createMonteCarloRunner,
@@ -128,6 +130,12 @@ interface PlanStore {
   showMonteCarloBand: boolean;
 
   init: () => Promise<void>;
+  /** Points the app at another storage folder and reloads everything from
+   * it, as at launch. An unsaved edit is saved to the current folder first.
+   *
+   * Rejects without having switched when that save fails or the folder is
+   * refused, so the settings window can say why. */
+  changeStorageDir: (path: string) => Promise<StorageChange>;
   /** Creates a plan for `people` — no accounts, no income, no spending —
    * and opens it. The "start from scratch" half of the welcome screen. */
   createPlan: (name: string, people: NewPerson[]) => Promise<void>;
@@ -184,6 +192,26 @@ interface PlanStore {
 
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** The last plan sent to disk, and whether it got there. A plan just opened
+ * counts, being what the disk already has. */
+let lastSave: { plan: Plan; saved: Promise<boolean> } | undefined;
+
+/** True while the storage folder is being changed. An edit made then would
+ * be saved into the new folder, so `updatePlan` ignores it. */
+let changingStorage = false;
+
+function save(plan: Plan): Promise<void> {
+  const saving = savePlan(plan);
+  lastSave = {
+    plan,
+    saved: saving.then(
+      () => true,
+      () => false,
+    ),
+  };
+  return saving;
+}
+
 /** Cancels any pending debounced save and persists it immediately. Called
  * before switching away from or duplicating the active scenario, so an
  * in-flight edit is never silently dropped or duplicated from a stale
@@ -194,7 +222,7 @@ async function flushPendingSave(get: () => PlanStore) {
   debounceTimer = undefined;
   const latest = get().plan;
   if (latest) {
-    await savePlan(latest).catch(() => {});
+    await save(latest).catch(() => {});
   }
 }
 
@@ -294,6 +322,7 @@ async function activate(
   get: () => PlanStore,
   plan: Plan,
 ): Promise<void> {
+  lastSave = { plan, saved: Promise.resolve(true) };
   set({
     plan,
     projecting: true,
@@ -374,6 +403,46 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     }
   },
 
+  changeStorageDir: async (path) => {
+    const editPending = debounceTimer !== undefined;
+    let switched = false;
+    changingStorage = true;
+    try {
+      clearTimeout(debounceTimer);
+      debounceTimer = undefined;
+      // Waits for a save already on its way, so it can't arrive after the
+      // folder has changed. Unlike `flushPendingSave`, an edit whose save
+      // failed earlier is tried again, and a failure stops the switch.
+      const saved = await lastSave?.saved;
+      const { plan } = get();
+      if (plan && !(saved && lastSave?.plan === plan)) await save(plan);
+
+      const change = await setStorageDirApi(path);
+      if (change === "unchanged") return change;
+      switched = true;
+      // Back to how the store starts, so no screen keeps anything it worked
+      // out from the old folder: the two can hold plans with the same ids.
+      set({
+        scenarios: [],
+        plan: null,
+        household: null,
+        initialized: false,
+        projection: null,
+        projecting: false,
+        monteCarlo: null,
+        monteCarloStale: false,
+        error: null,
+      });
+      await get().init();
+      return change;
+    } finally {
+      changingStorage = false;
+      // Staying put, the edit whose timer was cleared above still needs its
+      // projection.
+      if (editPending && !switched) get().updatePlan(() => {});
+    }
+  },
+
   createPlan: async (name, people) => {
     try {
       const plan = await createPlanApi(name, people);
@@ -398,7 +467,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
 
   updatePlan: (mutate) => {
     const current = get().plan;
-    if (!current) return;
+    if (!current || changingStorage) return;
     const draft: Plan = structuredClone(current);
     mutate(draft);
     const nameChanged = draft.name !== current.name;
@@ -423,7 +492,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
         // however many paths the user has asked for. The previous success
         // rate stays on screen until the new one lands.
         if (!demand) void startMonteCarlo(set, get, latest);
-        const [projection] = await Promise.all([runProjection(latest), savePlan(latest)]);
+        const [projection] = await Promise.all([runProjection(latest), save(latest)]);
         // Drop stale results if another edit landed meanwhile.
         if (get().plan === latest) {
           set({ projection, projecting: false, error: null });

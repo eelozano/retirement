@@ -264,8 +264,15 @@ export function chooseStorageDir(): Promise<string | null> {
   return invoke<string | null>("choose_storage_dir");
 }
 
-export function setStorageDir(path: string): Promise<void> {
-  return invoke<void>("set_storage_dir", { path });
+/** What a change of folder did — `migrate::StorageChange`. `unchanged`: it is
+ * the folder already in use. `opened_existing`: it had plans, and nothing was
+ * copied. `copied`: it had none, and received a copy of the current ones. */
+export type StorageChange = "unchanged" | "opened_existing" | "copied";
+
+/** Only `planStore.changeStorageDir` should call this: a pending edit has to
+ * be saved before the folder changes, and everything reloaded after. */
+export function setStorageDir(path: string): Promise<StorageChange> {
+  return invoke<StorageChange>("set_storage_dir", { path });
 }
 
 export function revealStorageDir(): Promise<void> {

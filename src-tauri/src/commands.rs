@@ -33,6 +33,13 @@ impl SnapshotState {
     fn first_this_session(&self, id: &str) -> bool {
         self.0.lock().unwrap().insert(id.to_string())
     }
+
+    /// Forgets every id, as at launch. The gate is keyed by id alone, and
+    /// another storage folder can hold a plan with the same one, whose first
+    /// edit needs its own snapshot.
+    fn start_over(&self) {
+        self.0.lock().unwrap().clear();
+    }
 }
 
 /// The Monte Carlo run currently in flight, if any: its id and the handle
@@ -653,15 +660,21 @@ pub async fn choose_storage_dir(app: tauri::AppHandle) -> Result<Option<PathBuf>
     Ok(picked.and_then(|fp| fp.into_path().ok()))
 }
 
-/// Points plan storage at a new folder, copying any existing plans forward
-/// (never deleting the old copy — same copy-forward-only principle as the
-/// legacy migration in `load_plan`).
+/// Points plan storage at a new folder: see `migrate::change_storage_dir`,
+/// which decides whether the plans are copied there. The caller must save any
+/// pending edit first and reload everything after, because every command
+/// resolves the folder afresh.
 #[tauri::command]
-pub fn set_storage_dir(app: tauri::AppHandle, path: PathBuf) -> Result<(), String> {
-    let old_base = plans_base_dir(&app)?;
-    migrate::copy_yaml_dir(&old_base, &path)?;
-    tax_figures::copy(&old_base, &path)?;
-    settings::set_plans_dir(&config_dir(&app)?, &path)
+pub fn set_storage_dir(
+    app: tauri::AppHandle,
+    state: tauri::State<SnapshotState>,
+    path: PathBuf,
+) -> Result<migrate::StorageChange, String> {
+    let change = migrate::change_storage_dir(&config_dir(&app)?, &plans_base_dir(&app)?, &path)?;
+    if change != migrate::StorageChange::Unchanged {
+        state.start_over();
+    }
+    Ok(change)
 }
 
 /// Opens a native folder picker and writes a timestamped copy of the whole
@@ -903,5 +916,13 @@ mod tests {
         assert!(state.first_this_session("base-plan"));
         assert!(state.first_this_session("retire-early"));
         assert!(!state.first_this_session("retire-early"));
+    }
+
+    #[test]
+    fn a_change_of_folder_makes_the_next_save_a_first_one_again() {
+        let state = SnapshotState::default();
+        assert!(state.first_this_session("base-plan"));
+        state.start_over();
+        assert!(state.first_this_session("base-plan"));
     }
 }
