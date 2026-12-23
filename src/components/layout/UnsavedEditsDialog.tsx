@@ -16,15 +16,15 @@ export function UnsavedEditsDialog() {
       open={prompt !== null}
       onClose={() => prompt?.answer("stay")}
       title={prompt ? `Changes to “${prompt.planName}” can't be saved` : ""}
+      closeLabel="Stay and fix it"
       actions={
-        <div className="storage-actions">
-          <button type="button" onClick={() => prompt?.answer("stay")}>
-            Stay and fix it
-          </button>
-          <button type="button" onClick={() => prompt?.answer("discard")}>
-            Discard changes
-          </button>
-        </div>
+        <button
+          type="button"
+          className="modal-destructive"
+          onClick={() => prompt?.answer("discard")}
+        >
+          Discard changes
+        </button>
       }
     >
       {prompt && (

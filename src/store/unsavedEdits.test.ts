@@ -207,6 +207,12 @@ const leaving: {
     does: "create sample",
     opens: "Example",
   },
+  {
+    name: "deleting the open scenario",
+    run: () => store().deleteScenario("base"),
+    does: "delete base",
+    opens: "Sell the home",
+  },
 ];
 
 describe.each(leaving)("$name", ({ run, does, opens }) => {
@@ -293,6 +299,7 @@ describe.each(leaving)("$name", ({ run, does, opens }) => {
       "change folder": api.setStorageDir,
       create: api.createPlan,
       "create sample": api.createSamplePlan,
+      "delete base": api.deletePlan,
     }[does];
     vi.mocked(failing as () => Promise<unknown>).mockRejectedValue("the disk is gone");
     const done = Promise.resolve(run()).catch(() => {});
@@ -325,22 +332,45 @@ describe("deleting", () => {
     expect(onDisk("base").assumptions.inflation).toBe(0.05);
   });
 
-  it("saves the deleted scenario's own edits first, for what the household shares", async () => {
+  it("asks when one refused edit holds back a balance the others share", async () => {
+    store().updatePlan((draft) => {
+      const [first] = draft.accounts;
+      if (first) first.balance = 123_456;
+    });
+    setInflation(9);
+    const done = store().deleteScenario("base");
+    await settle();
+    expect(store().unsavedPrompt?.action).toBe("delete the scenario");
+    store().unsavedPrompt?.answer("stay");
+    await done;
+
+    expect([...disk.keys()]).toEqual(["base", "other"]);
+    setInflation(0.04);
+    await store().deleteScenario("base");
+    // Saved before the delete, so the household has the balance.
+    expect(calls.slice(-3)).toEqual(["save base", "delete base", "load other"]);
+    expect(vi.mocked(api.savePlan).mock.lastCall?.[0].accounts[0]?.balance).toBe(123_456);
+  });
+
+  it("leaves a working app with no plan once the last one is deleted", async () => {
+    await store().deleteScenario("other");
     setInflation(0.05);
     await store().deleteScenario("base");
     await settle();
-    expect(calls).toEqual(["save base", "delete base", "load other"]);
-    expect(store().plan?.id).toBe("other");
-    expect(store().error).toBeNull();
-  });
+    expect(store()).toMatchObject({
+      plan: null,
+      projection: null,
+      projecting: false,
+      saveState: "saved",
+      error: null,
+      initialized: true,
+    });
 
-  it("asks nothing about a scenario's own edits when it is the one deleted", async () => {
-    setInflation(9);
-    await store().deleteScenario("base");
+    // Nothing is left holding the queue, and edits save again.
+    await store().createPlan("My plan", []);
+    setInflation(0.04);
     await settle();
-    expect(store().unsavedPrompt).toBeNull();
-    expect(store().plan?.id).toBe("other");
-    expect([...disk.keys()]).toEqual(["other"]);
+    expect(onDisk("new").assumptions.inflation).toBe(0.04);
   });
 });
 
@@ -461,17 +491,92 @@ describe("an edit made while another action is running", () => {
       error: "the disk is full",
     });
   });
+});
 
-  it("runs a second action only once the first has opened its plan", async () => {
+describe("an action asked for while another is running", () => {
+  it("waits until the first has opened its plan", async () => {
     const release = hold(api.loadPlanNamed);
     const first = store().switchScenario("other");
-    const second = store().duplicateActive("A copy");
+    const second = store().createPlan("My plan", []);
     await settle();
     expect(calls).toEqual(["load other"]);
     release();
     await Promise.all([first, second]);
-    expect(calls).toEqual(["load other", "duplicate other"]);
-    expect(store().plan?.name).toBe("A copy");
+    expect(calls).toEqual(["load other", "create"]);
+    expect(store().plan?.name).toBe("My plan");
+  });
+
+  // Each of these carries something worked out from the scenario that was
+  // open: its id, its balances, its knobs, its list of snapshots.
+  it.each([
+    ...leaving.filter(({ name }) =>
+      ["duplicating", "saving a What-if", "updating balances"].includes(name),
+    ),
+    ...leaving.filter(({ name }) => name === "restoring a snapshot"),
+  ])("is refused when $name and another scenario has opened", async ({ run, does }) => {
+    const release = hold(api.loadPlanNamed);
+    const first = store().switchScenario("other");
+    const second = run();
+    await settle();
+    release();
+    await Promise.all([first, second]);
+    await settle();
+
+    // Nothing was done to either scenario.
+    expect(calls).toEqual(["load other"]);
+    expect(store().plan?.id).toBe("other");
+    // The message outlives the other scenario's own projection.
+    expect(store().error).toMatch(/Another scenario opened/);
+    expect(store().projecting).toBe(false);
+
+    // It is about that one attempt: the same action now goes ahead.
+    await run();
+    expect(calls[1]).toBe(does.replace("base", "other"));
+    expect(store().error).toBeNull();
+  });
+
+  it("goes ahead when the same scenario is still open", async () => {
+    const release = hold(api.refreshHousehold);
+    const first = refresh();
+    const second = store().duplicateActive("A copy");
+    await settle();
+    release();
+    await Promise.all([first, second]);
+    expect(calls).toEqual(["refresh base", "duplicate base"]);
+  });
+
+  // The new folder's plan has the same id here, so the id alone can't tell.
+  it.each([
+    { name: "saving a What-if", run: () => store().promoteToScenario("W", () => {}) },
+    { name: "deleting", run: () => store().deleteScenario("base") },
+  ])("is refused when $name and the folder has changed", async ({ run }) => {
+    const release = hold(api.setStorageDir);
+    const first = store().changeStorageDir("/new");
+    const second = run();
+    await settle();
+    release();
+    await Promise.all([first, second]);
+    await settle();
+    expect(calls).toEqual(["change folder"]);
+    expect(store().plan?.name).toBe("In the new folder");
+    expect(store().error).toMatch(/Another scenario opened/);
+  });
+
+  it("waits for a new folder's plan to open, not just for the old one to go", async () => {
+    const releaseChange = hold(api.setStorageDir);
+    const change = store().changeStorageDir("/new");
+    const create = store().createPlan("My plan", []);
+    await settle();
+    const releaseLoad = hold(api.loadPlan);
+    releaseChange();
+    await settle();
+    expect(store().plan).toBeNull();
+    expect(calls).toEqual(["change folder"]);
+
+    releaseLoad();
+    await Promise.all([change, create]);
+    expect(calls).toEqual(["change folder", "create"]);
+    expect(store().plan?.name).toBe("My plan");
   });
 });
 

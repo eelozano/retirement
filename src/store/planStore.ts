@@ -233,6 +233,13 @@ let lastSave: Promise<unknown> = Promise.resolve();
  * collect in `edits`, and the action decides where they go. */
 let leaving: { edits: Edit[]; over: Promise<void>; end: () => void } | undefined;
 
+/** Goes up each time the app moves to another storage folder, which can hold
+ * a different plan under the same id. */
+let folderChanges = 0;
+
+const ANOTHER_OPENED =
+  "Another scenario opened before this could be done, so nothing was changed. Open the one you meant and try again.";
+
 /** Writes the open plan. Resolves to why it failed, or null if it was saved. */
 function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> {
   const attempt = async () => {
@@ -292,12 +299,11 @@ async function projectAndSave(
 /** Gets the open plan's edits onto disk, or the user's word that they can go.
  * False means the user chose to stay.
  *
- * With nothing unsaved it does nothing at all. `action` is null when the edits
- * are going whatever happens, and there is nothing to ask. */
+ * With nothing unsaved it does nothing at all. */
 async function settleEdits(
   set: SetState,
   get: GetState,
-  action: string | null,
+  action: string,
 ): Promise<boolean> {
   while (get().plan && get().saveState !== "saved") {
     // One already on its way must not land after what comes next.
@@ -307,7 +313,7 @@ async function settleEdits(
     // Tried again even if it failed before: the cause may have gone away.
     const reason = await save(set, get, plan);
     if (get().plan !== plan) continue;
-    if (reason === null || action === null) break;
+    if (reason === null) break;
     const choice = await new Promise<"stay" | "discard">((resolve) => {
       const answer = (given: "stay" | "discard") => {
         set({ unsavedPrompt: null });
@@ -328,15 +334,24 @@ async function settleEdits(
  * are settled. Every action that does so comes through here, one at a time.
  *
  * `go` is given the edits made since it began, and has left the plan once it
- * calls `activate` or `closePlan`. If it never does, because the user stayed
- * or something failed, the plan carries on with every edit it had. */
+ * calls `activate`. If it never does, because the user stayed or something
+ * failed, the plan carries on with every edit it had.
+ *
+ * `about` says whether what was asked for is about the scenario open at the
+ * time. If so, and another one opened while this waited its turn, it rejects
+ * with `ANOTHER_OPENED` before anything is asked, saved or done. */
 async function leavePlan(
   set: SetState,
   get: GetState,
-  action: string | null,
+  action: string,
+  about: "this scenario" | "any scenario",
   go: (late: Edit[]) => Promise<void>,
 ): Promise<void> {
+  const asked = { id: get().plan?.id, folder: folderChanges };
   while (leaving) await leaving.over;
+  const moved = get().plan?.id !== asked.id || folderChanges !== asked.folder;
+  if (about === "this scenario" && moved) throw ANOTHER_OPENED;
+
   let end = () => {};
   const over = new Promise<void>((resolve) => {
     end = resolve;
@@ -355,7 +370,8 @@ async function leavePlan(
   } finally {
     if (leaving === mine) {
       hasLeft();
-      // Still here, so what the cleared timer was for is still owed.
+      // Still here, so what the cleared timer was for is still owed. With no
+      // plan left open there is nothing to do.
       if (interrupted || get().plan !== before) void projectAndSave(set, get, true);
     }
   }
@@ -416,9 +432,9 @@ async function openReplacement(
   if (lost) set({ error: LATE_EDIT_LOST });
 }
 
-/** Leaves no plan open. */
+/** Leaves no plan open. The next action still waits for this one to end, which
+ * after a change of folder is when the new folder's plan has opened. */
 function closePlan(set: SetState) {
-  hasLeft();
   set({
     plan: null,
     saveState: "saved",
@@ -495,7 +511,7 @@ async function branch(
   mutate?: Edit,
 ): Promise<void> {
   try {
-    await leavePlan(set, get, action, async (late) => {
+    await leavePlan(set, get, action, "this scenario", async (late) => {
       const current = get().plan;
       if (!current) return;
       const copy = await duplicatePlan(current.id, newName);
@@ -526,6 +542,9 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
     plan,
     saveState: "saved",
     projecting: true,
+    // Cleared here and not once projected, so a message raised meanwhile
+    // stays: an action that waited for this plan to open may be refused.
+    error: null,
     realDollars: plan.sim_config.display_real_dollars,
     // Cleared rather than left standing: this is a different scenario, so the
     // outgoing success rate would be wrong, not merely stale. An *edit* keeps
@@ -558,7 +577,7 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
       setActivePlan(plan.id).catch(() => {}),
     ]);
     // An edit or another switch made meanwhile brings its own results.
-    if (get().plan === plan) set({ projection, projecting: false, error: null });
+    if (get().plan === plan) set({ projection, projecting: false });
   } catch (e) {
     if (get().plan === plan) set({ error: String(e), projecting: false });
   }
@@ -608,24 +627,31 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
 
   changeStorageDir: async (path) => {
     let change = null as StorageChange | null;
-    await leavePlan(set, get, "change the storage folder", async (late) => {
-      change = await setStorageDirApi(path);
-      if (change === "unchanged") return;
-      const lost = late.length > 0;
-      // Back to how the store starts, so no screen keeps anything it worked
-      // out from the old folder: the two can hold plans with the same ids.
-      closePlan(set);
-      set({ scenarios: [], initialized: false });
-      await get().init();
-      if (lost) set({ error: LATE_EDIT_LOST });
-    });
+    await leavePlan(
+      set,
+      get,
+      "change the storage folder",
+      "any scenario",
+      async (late) => {
+        change = await setStorageDirApi(path);
+        if (change === "unchanged") return;
+        folderChanges++;
+        const lost = late.length > 0;
+        // Back to how the store starts, so no screen keeps anything it worked
+        // out from the old folder: the two can hold plans with the same ids.
+        closePlan(set);
+        set({ scenarios: [], initialized: false });
+        await get().init();
+        if (lost) set({ error: LATE_EDIT_LOST });
+      },
+    );
     return change;
   },
 
   createPlan: async (name, people) => {
     const action = "create a plan";
     try {
-      await leavePlan(set, get, action, async (late) => {
+      await leavePlan(set, get, action, "any scenario", async (late) => {
         const plan = await createPlanApi(name, people);
         set({ scenarios: await listPlans(), error: null });
         await openOther(set, get, action, late, plan);
@@ -639,7 +665,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   loadSample: async () => {
     const action = "open the example";
     try {
-      await leavePlan(set, get, action, async (late) => {
+      await leavePlan(set, get, action, "any scenario", async (late) => {
         const plan = await createSamplePlanApi();
         set({ scenarios: await listPlans(), error: null });
         await openOther(set, get, action, late, plan);
@@ -742,7 +768,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     if (!current || id === current.id) return;
     const action = "switch scenario";
     try {
-      await leavePlan(set, get, action, async (late) => {
+      await leavePlan(set, get, action, "any scenario", async (late) => {
         await openOther(set, get, action, late, await loadPlanNamed(id));
       });
     } catch (e) {
@@ -756,19 +782,21 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     branch(set, get, "save the What-if as a scenario", newName, mutate),
 
   deleteScenario: async (id) => {
+    const folder = folderChanges;
     // Lets a switch under way finish, so which plan is open is known.
     while (leaving) await leaving.over;
     try {
+      if (folderChanges !== folder) throw ANOTHER_OPENED;
       if (get().plan?.id !== id) {
         // The open plan stays open, and so do its edits.
         await deletePlan(id);
         set({ scenarios: await listPlans() });
         return;
       }
-      // Its own edits are saved if they can be, because a balance among them
-      // belongs to the whole household. If they can't, there is nothing to
-      // ask: the user is deleting the scenario they are in.
-      await leavePlan(set, get, null, async () => {
+      // Its own edits matter even now: a balance among them belongs to the
+      // whole household, and one edit that can't be saved holds back the rest.
+      const action = "delete the scenario";
+      await leavePlan(set, get, action, "this scenario", async () => {
         await deletePlan(id);
         const scenarios = await listPlans();
         set({ scenarios });
@@ -790,7 +818,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
 
   refreshHousehold: async (request) => {
     try {
-      await leavePlan(set, get, "update the balances", async (late) => {
+      await leavePlan(set, get, "update the balances", "this scenario", async (late) => {
         const current = get().plan;
         if (!current) return;
         const refreshed = await refreshHouseholdApi({
@@ -803,6 +831,12 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
         await openReplacement(set, get, late, refreshed);
       });
     } catch (e) {
+      // The form this came from went with its scenario, so the banner has to
+      // say it.
+      if (e === ANOTHER_OPENED) {
+        set({ error: ANOTHER_OPENED });
+        return;
+      }
       // Deliberately not stored as `error`: the screen has the request the
       // user typed and is the right place to say what was refused, without
       // a banner over every other screen they navigate to.
@@ -812,7 +846,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
 
   restoreSnapshot: async (timestamp) => {
     try {
-      await leavePlan(set, get, "restore the snapshot", async (late) => {
+      await leavePlan(set, get, "restore the snapshot", "this scenario", async (late) => {
         const current = get().plan;
         if (!current) return;
         const restored = await restoreSnapshotApi(current.id, timestamp);
