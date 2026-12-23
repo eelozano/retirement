@@ -387,10 +387,15 @@ pub fn compose(household: &Household, scenario: &Scenario) -> Result<Plan, Compo
 /// merging, which is what lets a deleted account actually disappear and a
 /// reordered list stay reordered.
 ///
-/// A changed balance **amends** the account's current observation instead of
-/// appending a new one: an edit on the Accounts screen is a correction to
-/// what was written down, not a new reading. Appending — the "I sat down and
-/// refreshed everything" gesture, which also moves `as_of` — is #111's job.
+/// A changed balance or cost basis **amends** the account's current
+/// observation, dating it `as_of`, instead of appending a new one: an edit on
+/// the Accounts screen is a correction to what was written down, not a new
+/// reading. Appending — the "I sat down and refreshed everything" gesture,
+/// which also moves `as_of` — is #111's job.
+///
+/// An account whose two figures are both as stored keeps its observation as
+/// it is. Every save comes through here, and re-dating then would claim a
+/// balance had been read when it hadn't (#226).
 pub fn decompose(plan: &Plan, previous: &Household) -> (Household, Scenario) {
     // Exhaustive on purpose: a new `Plan` field fails to compile here until
     // someone has decided whether it is a fact or a policy. That decision is
@@ -426,11 +431,6 @@ pub fn decompose(plan: &Plan, previous: &Household) -> (Household, Scenario) {
         accounts: accounts
             .iter()
             .map(|a| {
-                let current = Observation {
-                    as_of,
-                    balance: a.balance,
-                    cost_basis: a.cost_basis,
-                };
                 let mut observations = previous
                     .accounts
                     .iter()
@@ -440,7 +440,13 @@ pub fn decompose(plan: &Plan, previous: &Household) -> (Household, Scenario) {
                 // Amend the newest reading rather than append: the history
                 // behind it is untouched, and an account the household has
                 // never seen before starts with exactly one.
+                let current = Observation {
+                    as_of,
+                    balance: a.balance,
+                    cost_basis: a.cost_basis,
+                };
                 match observations.last_mut() {
+                    Some(last) if last.balance == a.balance && last.cost_basis == a.cost_basis => {}
                     Some(last) => *last = current,
                     None => observations.push(current),
                 }
@@ -587,6 +593,7 @@ mod tests {
         );
 
         let mut edited = plan.clone();
+        edited.sim_config.start = YearMonth::new(2026, 9);
         edited.accounts[0].balance = 999_000.0;
         let (after, _) = decompose(&edited, &household);
 
@@ -597,6 +604,103 @@ mod tests {
         );
         assert_eq!(after.accounts[0].observations[0].balance, 1.0);
         assert_eq!(after.accounts[0].current().unwrap().balance, 999_000.0);
+        assert_eq!(
+            after.accounts[0].current().unwrap().as_of,
+            YearMonth::new(2026, 9)
+        );
+    }
+
+    /// The seed household split, then moved on to September as a refresh that
+    /// re-read none of these accounts would leave it: every reading is older
+    /// than the household's `as_of`.
+    fn read_before_the_start() -> (Household, Plan) {
+        let mut plan = seed_plan();
+        let (mut household, _) = split(&plan);
+        plan.sim_config.start = YearMonth::new(2026, 9);
+        household.as_of = plan.sim_config.start;
+        (household, plan)
+    }
+
+    /// A save is not a reading (#226).
+    #[test]
+    fn an_unchanged_balance_keeps_its_observation_and_its_date() {
+        let (household, mut plan) = read_before_the_start();
+        plan.name = "Renamed".to_string();
+
+        let (after, _) = decompose(&plan, &household);
+        assert_eq!(after.accounts, household.accounts);
+    }
+
+    #[test]
+    fn either_figure_changing_redates_that_account_alone() {
+        let (household, plan) = read_before_the_start();
+        let based = plan
+            .accounts
+            .iter()
+            .position(|a| a.cost_basis.is_some())
+            .expect("the seed plan has an account with a cost basis");
+
+        let mut balance_edited = plan.clone();
+        balance_edited.accounts[based].balance += 1.0;
+        let mut basis_edited = plan.clone();
+        basis_edited.accounts[based].cost_basis = plan.accounts[based].cost_basis.map(|b| b + 1.0);
+        let mut basis_removed = plan.clone();
+        basis_removed.accounts[based].cost_basis = None;
+
+        for edited in [balance_edited, basis_edited, basis_removed] {
+            let (after, _) = decompose(&edited, &household);
+            for (index, (account, before)) in
+                after.accounts.iter().zip(&household.accounts).enumerate()
+            {
+                if index == based {
+                    assert_eq!(
+                        account.observations,
+                        vec![Observation {
+                            as_of: edited.sim_config.start,
+                            balance: edited.accounts[based].balance,
+                            cost_basis: edited.accounts[based].cost_basis,
+                        }]
+                    );
+                } else {
+                    assert_eq!(account, before);
+                }
+            }
+        }
+    }
+
+    /// "Unchanged" means equal to what is stored, not to what was once typed:
+    /// an edit and its undo saved one after the other leaves the later date.
+    #[test]
+    fn a_saved_edit_undone_is_dated_as_of() {
+        let (household, plan) = read_before_the_start();
+        let mut edited = plan.clone();
+        edited.accounts[0].balance += 1.0;
+        let (saved, _) = decompose(&edited, &household);
+
+        let (after, _) = decompose(&plan, &saved);
+        let current = after.accounts[0].current().unwrap();
+        assert_eq!(current.balance, plan.accounts[0].balance);
+        assert_eq!(current.as_of, plan.sim_config.start);
+    }
+
+    #[test]
+    fn an_account_with_no_reading_yet_gets_one_dated_as_of() {
+        let (mut household, plan) = read_before_the_start();
+        // Never seen before, and hand-edited down to no observations.
+        let mut edited = plan.clone();
+        let mut opened = edited.accounts[0].clone();
+        opened.id = "new-account".to_string();
+        edited.accounts.push(opened);
+        household.accounts[1].observations.clear();
+        edited.accounts[1].balance = 0.0;
+        edited.accounts[1].cost_basis = None;
+
+        let (after, _) = decompose(&edited, &household);
+        for id in ["new-account", edited.accounts[1].id.as_str()] {
+            let account = after.accounts.iter().find(|a| a.id == id).unwrap();
+            assert_eq!(account.observations.len(), 1, "{id}");
+            assert_eq!(account.observations[0].as_of, plan.sim_config.start, "{id}");
+        }
     }
 
     #[test]

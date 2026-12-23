@@ -251,7 +251,10 @@ function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> 
       failure = String(e);
     }
     // An edit made meanwhile has its own save to wait for.
-    if (get().plan === plan) set({ saveState: failure === null ? "saved" : "failed" });
+    if (get().plan === plan) {
+      set({ saveState: failure === null ? "saved" : "failed" });
+      if (failure === null) void rereadHousehold(set, get, plan);
+    }
     // The switcher shows names, so keep it in sync after a rename.
     const listed = get().scenarios.find((s) => s.id === plan.id);
     if (failure === null && listed && listed.name !== plan.name) {
@@ -264,6 +267,20 @@ function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> 
   const saving = attempt();
   lastSave = saving;
   return saving;
+}
+
+/** Reads the household again after a save, which may have re-dated a balance
+ * or changed who is in it. After every save rather than only those: it is one
+ * small file, and nothing waits for it.
+ *
+ * An answer is dropped unless `saved` is still the plan on screen: after
+ * another scenario opens it is the wrong household, and after another edit
+ * that edit's own save reads a newer one. A failed read keeps what is there. */
+async function rereadHousehold(set: SetState, get: GetState, saved: Plan) {
+  try {
+    const household = await getHousehold(saved.id);
+    if (get().plan === saved) set({ household });
+  } catch {}
 }
 
 /** Re-projects the plan on screen, and saves it if it has an edit waiting.
