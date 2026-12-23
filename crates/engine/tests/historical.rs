@@ -245,8 +245,12 @@ fn an_account_earning_each_years_inflation_is_flat_in_every_cohort() {
 /// The Trinity study (Cooley, Hubbard and Walz, 1998) found a 4% inflation-
 /// adjusted withdrawal from a 50/50 portfolio lasted 30 years in about 95%
 /// of historical windows (1926–1995, corporate bonds). Shiller's longer
-/// record and Treasury bonds are not the same data, so the band is loose;
-/// a replay outside it would mean the machinery, not the data, is off.
+/// record and Treasury bonds are not the same data, so the replay is not
+/// expected to match that figure exactly. It is pinned to its own count
+/// instead: 120 of the 126 complete windows that start 1871–1996 (95.2%).
+/// The start years are fixed, so a later year of history adds a window
+/// without moving the count. A change in the machinery or the data moves
+/// it, and this test says so.
 #[test]
 fn the_four_percent_rule_lasts_about_as_often_as_trinity_found() {
     let plan = retiree(30, 40_000.0, AllocationRef::Moderate);
@@ -261,11 +265,12 @@ fn the_four_percent_rule_lasts_about_as_often_as_trinity_found() {
     let result = backtest(&plan, history(), half, &|prices, returns| {
         run_with(&plan, &figures, prices, returns, 0)
     });
-    // Trinity counts complete windows only.
+    // Trinity counts complete windows only. Pinned to the start years 1871
+    // through 1996, the ones whose window the record covers today.
     let complete: Vec<_> = result
         .cohorts
         .iter()
-        .filter(|c| c.periods_covered == 30)
+        .filter(|c| c.periods_covered == 30 && (1871..=1996).contains(&c.start_year))
         .collect();
     let lasted = complete
         .iter()
@@ -278,9 +283,14 @@ fn the_four_percent_rule_lasts_about_as_often_as_trinity_found() {
         rate * 100.0,
         result.success_rate
     );
-    assert!(
-        (0.88..=1.0).contains(&rate),
-        "4% / 50-50 / 30y success {rate} is far from Trinity's ~95%"
+    assert_eq!(
+        complete.len(),
+        126,
+        "complete 30-year windows, starts 1871–1996"
+    );
+    assert_eq!(
+        lasted, 120,
+        "windows that lasted 30 years, starts 1871–1996"
     );
 }
 

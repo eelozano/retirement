@@ -1011,10 +1011,13 @@ fn json_difference(path: &str, actual: &Value, expected: &Value) -> Option<Strin
 /// returns; these cannot, because a change to the shape fails here until the
 /// files are regenerated.
 ///
-/// This pins **shape**, not numbers — figures compare within `close`, and
-/// `golden-projections.csv` is what pins them. A deliberate projection change
-/// regenerates both (`UPDATE_GOLDEN=1` and `UPDATE_FIXTURES=1`), and the PR
-/// still measures the change from the CSV.
+/// This pins the **shape** and every **number** the engine returns for these
+/// screens: figures compare within `close` (a relative 1e-9), so a changed
+/// number fails here as a changed shape does. Regenerating writes the new
+/// numbers too, so read the fixture diff before committing it. The demo
+/// scenarios' projections are pinned separately, in `golden-projections.csv`:
+/// a deliberate projection change regenerates both (`UPDATE_GOLDEN=1` and
+/// `UPDATE_FIXTURES=1`), and the PR still measures the change from the CSV.
 ///
 /// ```text
 /// UPDATE_FIXTURES=1 cargo test -p retirement --test demo_fixtures

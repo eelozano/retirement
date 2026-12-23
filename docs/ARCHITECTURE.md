@@ -137,9 +137,11 @@ retirement/
 ├── package.json               # pnpm scripts: demo, check, app:build, …
 ├── crates/engine/
 │   ├── src/
-│   │   ├── lib.rs             # run_deterministic, run_monte_carlo(_with), tax_model()
+│   │   ├── lib.rs             # run_deterministic, run_monte_carlo(_with),
+│   │   │                      # run_backtest(_cohort), tax_model()
 │   │   ├── model/             # plan, person, account, stream, assumptions,
-│   │   │                      # strategy (StrategyRates), social_security,
+│   │   │                      # strategy (StrategyRates), drawdown (policy),
+│   │   │                      # social_security,
 │   │   │                      # tax_profile, tax_figures, household
 │   │   │                      # (facts/policy split, compose/decompose),
 │   │   │                      # validation, year_month, price_level (the
@@ -148,10 +150,12 @@ retirement/
 │   │   │                      # by migration)
 │   │   ├── sim/               # mod.rs (simulate: setup + the loop), period
 │   │   │                      # (the per-period steps), contributions,
+│   │   │                      # early_access (the early-withdrawal penalty),
 │   │   │                      # required_distributions, survivor,
 │   │   │                      # monte_carlo, historical (backtest),
 │   │   │                      # projection (snapshot types)
-│   │   ├── strategies/        # returns.rs, tax.rs, drawdown.rs (traits + impls)
+│   │   ├── strategies/        # returns.rs, tax.rs, drawdown.rs (traits + impls),
+│   │   │                      # phased.rs (PhasedDrawdown)
 │   │   ├── presets.rs         # index_to, rmd_age, Uniform Lifetime table,
 │   │   │                      # default assumptions, strategy stock shares,
 │   │   │                      # seed_plan, new_plan
@@ -161,6 +165,7 @@ retirement/
 │                              # per-feature tests
 ├── src-tauri/
 │   ├── src/
+│   │   ├── main.rs            # the binary: calls retirement_lib::run()
 │   │   ├── lib.rs             # command registration
 │   │   ├── commands.rs        # every #[tauri::command]
 │   │   ├── storage.rs         # household YAML I/O, compose/decompose at the edge
@@ -401,6 +406,9 @@ pub struct Assumptions {
     // Which accounts fund a shortfall, and in what order. Proportional is
     // the default and what every plan saved before it loads as.
     pub drawdown: DrawdownPolicy,
+    pub dividend_yield: f64,         // taxable accounts' yield, taxed as it arrives (#148)
+    // An assumed cut to Social Security; see "Social Security".
+    pub social_security_reduction: Option<SocialSecurityReduction>,
 }
 
 pub enum DrawdownPolicy { Proportional, Phased(Vec<DrawdownPhase>) }
@@ -543,7 +551,8 @@ pub trait DrawdownStrategy {
 }
 
 // Impls in the crate:
-//   ReturnModel       FixedReturns, StochasticReturns (seeded, per path)
+//   ReturnModel       FixedReturns, StochasticReturns (seeded, per path),
+//                     HistoricalReturns (one start year's record, per cohort)
 //   TaxModel          BracketTax (federal + state), SurvivorTax (two
 //                     BracketTax switching at a period index); FlatTax
 //                     survives only as a test fixture
@@ -1166,6 +1175,7 @@ pub struct PeriodSnapshot {
     pub surplus: f64,
     pub withdrawals: BTreeMap<AccountId, f64>,
     pub growth: f64,                          // market growth and savings interest (#61)
+    pub magi: f64,                            // ACA MAGI for the period (#186; see "Social Security")
     pub net_worth: f64,
     pub deflator: f64,                        // price level at period start: divide flows by it
     pub deflator_end: f64,                    // at period end: divide balances and net worth by it
@@ -1214,7 +1224,7 @@ A backtest replays the plan against every start year in the bundled record (#178
 
 **What it returns.** `run_backtest` returns a `BacktestResult`: one `CohortSummary` per start year (status, the periods covered, the depletion period, net worth in plan-start dollars per period), the counts, the rate, and what each tier's mix compounded at after inflation over the whole record (`historical_real_return`, the figure the History screen holds against the plan's typed return). A cohort's figures are deflated by its own history, so two cohorts are both in today's dollars but not by the same road. `run_backtest_cohort` re-runs one start year for its ledger and returns a `CohortDetail`: the projection, cut to the covered periods, and a `MarketYear` per period (the historical year's stock, bond and CPI figures, and each strategy's blended return). Re-running is cheaper than shipping every cohort's projection over IPC.
 
-**Speed.** A replay of every start year on the demo plans takes 10–20 ms in a release build (a dev build runs the engine unoptimized, roughly 8× slower), so there is no progress channel or cancel.
+**Speed.** A replay of every start year on the demo plans takes 10–20 ms in a release build, and about the same in a development build: the workspace `Cargo.toml` compiles the engine optimized in development builds (`[profile.dev.package.engine]`, #283), so only the other crates run unoptimized. That speed is why there is no progress channel or cancel.
 
 **It reads far kinder than Monte Carlo, and that is mostly the inputs.** On the seed plan, every complete window succeeds while Monte Carlo reports 54%; the demo's "retire at 55 on a bridge" scenario is 69% historically against 27%. Over the record, history compounds at 6.4% *real* for the 80/20 mix, while the shipped Aggressive default is 6.35% *nominal*, 3.25% real after 3% inflation: about three points a year less, by design, because the defaults are a forecast and not a replay. Volatility drag widens the gap further, since Monte Carlo's median path compounds below its typed mean, and so does mean reversion, which history has and i.i.d. draws do not. Neither number is wrong. They answer "has this plan survived the past?" and "does it survive the future I typed?", and a screen showing both has to say which is which.
 
@@ -1284,7 +1294,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 - **One store.** `store/planStore.ts` (Zustand) holds the active scenario's plan and projection, the scenario list for the switcher, Monte Carlo state and UI state. Inputs and results are separate, so a stale projection is detectable. Edits debounce (300 ms) into a re-projection and an autosave, and the previous projection stays on screen while the next computes. Only the active scenario is held in memory; switching, duplicating and deleting round-trip through the backend.
 - **Monte Carlo runs beside the deterministic projection**, never awaited with it, on the path count and auto-run threshold the backend reports. The chart's Monte Carlo band toggle is session-only.
 - **One road to the run slot.** The backend runs one Monte Carlo at a time, and starting a run cancels the one before it. `lib/monteCarloRunner.ts` is the only caller of those commands: it hands out run ids from one counter, passes on progress only from the run that is current, and reports how each run ended — finished with one outcome per plan, cancelled, or replaced. It knows nothing of the store. The store owns the Plan screen's Monte Carlo fields and one runner, and decides what a finished run means, such as dropping a result whose plan was edited meanwhile. `store/useMonteCarloBatch.ts` serves the Scenarios and What-if screens: a screen passes key and plan pairs and gets back answers, progress, whether Run is needed, and Run and Cancel, while path count, seed and limits come from the store. It runs only what has no answer yet, applies the auto-run threshold to paths times plans, remembers 12 answers (a failure counts as one, so it is not retried) and never drops one currently asked for. The Plan screen's run always goes first: a batch waits for it, gives way if one starts, and retries when the slot frees.
-- **Pure view-models.** Chart components draw from `*Data.ts` builders in `components/charts/` — plain functions from a `Projection` to chart rows, tested with vitest — so the charting library is not load-bearing. What composes them is covered by one smoke suite (`components/layout/screens.smoke.test.tsx`): every screen is rendered in three states — the demo household with Monte Carlo finished, a household `create_plan` just made (people and nothing else), and a run in flight — and must not throw and must show its landmark. The data is `fixtures/demo/screens/*.json`, written by `demo_fixtures.rs` from the engine's own output and checked there, so it cannot drift from the shape the engine returns the way a hand-built projection does. It pins shape, not numbers; `golden-projections.csv` pins those.
+- **Pure view-models.** Chart components draw from `*Data.ts` builders in `components/charts/` — plain functions from a `Projection` to chart rows, tested with vitest — so the charting library is not load-bearing. What composes them is covered by one smoke suite (`components/layout/screens.smoke.test.tsx`): every screen is rendered in three states — the demo household with Monte Carlo finished, a household `create_plan` just made (people and nothing else), and a run in flight — and must not throw and must show its landmark. The data is `fixtures/demo/screens/*.json`, written by `demo_fixtures.rs` from the engine's own output and checked there, so it cannot drift from the shape the engine returns the way a hand-built projection does. It pins the shape and every number in it, so regenerating it writes any new numbers too and its diff has to be read before committing; `golden-projections.csv` pins the demo's projections separately.
 - **The rail is labelled, and collapses to icons.** `Rail.tsx` holds the destinations in two named groups (`NAV_GROUPS`, Plan and Setup) with Report and Settings below them; collapsing is the same component with the labels dropped, not a second one. Which destination is current is `Dashboard`'s `destination` state — there is no router. Whether the rail is collapsed is a per-user display preference kept in the webview's `localStorage` (`lib/railPreference.ts`), not in `settings.json`: it is read synchronously, so the first paint is already the right width, where a value fetched over IPC would arrive after the rail had rendered at the default. It holds no financial data, so it sits outside the `RETIREMENT_DATA_DIR` root on purpose.
 - **Real dollars are a division.** The today's-dollars toggle divides each flow by its snapshot's `deflator` and each balance or net worth by its `deflator_end` client-side (`lib/deflate.ts`); no engine round-trip.
 - **Warnings are text.** `src/lib/warnings.ts` renders each `SimWarning` from the numbers it carries.
