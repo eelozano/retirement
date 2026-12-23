@@ -818,6 +818,7 @@ employer_match: null
         let account: Account = serde_yaml_ng::from_str(yaml).expect("account parses");
         assert!(account.one_time_contributions.is_empty());
         assert_eq!(account.contributions[0].name, "");
+        assert!(!account.rule_of_55);
     }
 
     /// The dated list wins over any older key left beside it.

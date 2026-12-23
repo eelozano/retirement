@@ -19,6 +19,7 @@ vi.mock("../../lib/api");
 
 import * as api from "../../lib/api";
 import { usePlanStore } from "../../store/planStore";
+import { InputsScreen, type InputsSection } from "../inputs/InputsScreen";
 import { CashFlowScreen } from "./CashFlowScreen";
 import { ComparisonView } from "./ComparisonView";
 import { Dashboard } from "./Dashboard";
@@ -49,7 +50,7 @@ interface ScreenFixture {
   monte_carlo: MonteCarloResult | null;
   backtest: BacktestResult;
   cohort: CohortDetail;
-  strategy_stock_share: Presets["strategy_stock_share"];
+  presets: Presets;
 }
 
 const demo = demoBaseJson as unknown as ScreenFixture;
@@ -131,7 +132,7 @@ function open(state: State) {
     initialized: true,
     plan: fixture.plan,
     projection: fixture.projection,
-    presets: { strategy_stock_share: fixture.strategy_stock_share } as Presets,
+    presets: fixture.presets,
     scenarios: state.scenarios,
     monteCarlo: state.monteCarlo === "finished" ? fixture.monte_carlo : null,
     monteCarloRun:
@@ -163,7 +164,26 @@ interface Screen {
 
 const region = (name: string) => () => screen.getByRole("region", { name });
 
+/** One entry per Inputs section: the pane holds all five, and only the chosen
+ * one is in the accessibility tree, under its own heading. */
+const inputsSections = (
+  [
+    ["people", "People"],
+    ["accounts", "Accounts"],
+    ["spending", "Spending"],
+    ["withdrawals", "Withdrawals"],
+    ["assumptions", "Assumptions"],
+  ] satisfies [InputsSection, string][]
+).map(
+  ([section, heading]): Screen => ({
+    name: `Inputs ${heading}`,
+    element: () => <InputsScreen section={section} onSectionChange={noop} />,
+    landmark: () => () => screen.getByRole("heading", { level: 3, name: heading }),
+  }),
+);
+
 const screens: Screen[] = [
+  ...inputsSections,
   {
     name: "Plan",
     element: () => (

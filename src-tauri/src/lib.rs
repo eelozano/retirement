@@ -3,6 +3,8 @@ mod migrate;
 #[cfg(target_os = "macos")]
 mod pdf;
 mod refresh;
+#[cfg(test)]
+mod released_files;
 mod settings;
 mod storage;
 mod tax_figures;

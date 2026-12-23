@@ -76,6 +76,7 @@ export function InputsScreen(props: {
 
   const tab = (id: InputsSection, label: string, quiet = false) => (
     <button
+      key={id}
       type="button"
       id={`inputs-tab-${id}`}
       className={`inputs-tab${quiet ? " inputs-tab-quiet" : ""}`}
