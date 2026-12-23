@@ -730,6 +730,59 @@ mod tests {
         assert_eq!(ledger[1].balance, 156_000.0);
     }
 
+    /// A save is not a reading: whichever scenario it comes from, it leaves
+    /// every balance it didn't change dated as it was (#226).
+    #[test]
+    fn a_save_after_a_refresh_keeps_every_other_accounts_date() {
+        let base = TempBase::new("save-after");
+        store(&base.0, household_plan());
+        storage::duplicate_plan(&base.0, "base-plan", "Retire early").unwrap();
+
+        let mut request = sitting("base-plan", YearMonth::new(2026, 9));
+        request.accounts = vec![reading("taxable-brokerage", 165_000.0, Some(110_000.0))];
+        refresh_household(&base.0, &request, LATER).unwrap();
+        let refreshed = storage::load_household(&base.0, "base-plan").unwrap();
+
+        for id in ["base-plan", "retire-early"] {
+            let mut plan = storage::load_plan(&base.0, id).unwrap();
+            plan.name = format!("{} renamed", plan.name);
+            storage::save_plan(&base.0, &plan).unwrap();
+
+            let saved = storage::load_household(&base.0, id).unwrap();
+            assert_eq!(saved.accounts, refreshed.accounts, "saved from {id}");
+        }
+    }
+
+    /// What re-dating cost: a second sitting that month took January's reading
+    /// for one of its own and replaced it (#226).
+    #[test]
+    fn a_second_refresh_that_month_keeps_the_reading_a_save_left_alone() {
+        let base = TempBase::new("save-between");
+        store(&base.0, household_plan());
+        let september = YearMonth::new(2026, 9);
+
+        let mut request = sitting("base-plan", september);
+        request.accounts = vec![reading("taxable-brokerage", 165_000.0, Some(110_000.0))];
+        refresh_household(&base.0, &request, LATER).unwrap();
+
+        let mut plan = storage::load_plan(&base.0, "base-plan").unwrap();
+        plan.name = "Renamed".to_string();
+        storage::save_plan(&base.0, &plan).unwrap();
+
+        let mut request = sitting("base-plan", september);
+        request.accounts = vec![reading("alex-401k", 425_000.0, None)];
+        refresh_household(&base.0, &request, LATER).unwrap();
+
+        let ledger: Vec<_> = observations(&base.0, "base-plan", "alex-401k")
+            .iter()
+            .map(|o| (o.as_of, o.balance))
+            .collect();
+        assert_eq!(
+            ledger,
+            vec![(YearMonth::new(2026, 1), 400_000.0), (september, 425_000.0)]
+        );
+    }
+
     #[test]
     fn the_statement_figure_for_a_benefit_is_replaced_in_place() {
         let base = TempBase::new("benefit");

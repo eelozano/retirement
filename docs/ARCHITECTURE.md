@@ -251,6 +251,13 @@ invested today — is a household fact; a choice or an assumption is scenario
 policy. A balance is therefore written once however many scenarios exist,
 and two scenarios can differ only on the decisions being compared.
 
+Every save goes through `decompose`, and a save is not a reading: an account
+whose balance and cost basis both equal its newest observation keeps that
+observation, date included. A change to either is a correction to it — the
+observation is amended, not added to, and dated the household's `as_of`
+(#226). The comparison is with what is stored, so an edit and its undo saved
+one after the other leave the later date.
+
 ### The `Plan`
 
 ```rust
@@ -1283,7 +1290,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 - **Projection.** `run_projection(plan) -> Result<Projection, String>` is stateless: the frontend sends the whole plan (a few KB), the adapter validates it first and reads `tax-figures.yaml` on every call. `run_projections(plans) -> Vec<Result<Projection, String>>` does the same for several scenarios in one round-trip, one result each, so one invalid scenario does not blank the rest.
 - **Monte Carlo.** `run_monte_carlos(plans, config, run_id, on_progress) -> Result<Option<Vec<Result<MonteCarloResult, String>>>, String>` is async and runs on a blocking thread so the window stays live; it clamps `n_paths`, `None` means cancelled, and one invalid plan gets its own `Err`. `cancel_monte_carlo(run_id)`, `get_monte_carlo_limits()` (the clamp range and the auto-run threshold), and `get_monte_carlo_paths()` / `set_monte_carlo_paths(paths)`.
 - **Plans and scenarios.** `load_plan() -> Option<Plan>` loads the active scenario, falling back to the first stored one, after running the one-shot migrations (legacy JSON only when the plans folder does not exist yet, then version 1 → 2 keyed on the active id as it was *before* migrating, then cleanup); `load_plan_named(id)`, `save_plan(plan)`, `list_plans() -> Vec<PlanSummary>` (with `household_id`, `household_name` and `sample`, so the switcher groups by household without loading anything), `list_ignored_files()` (household files not in use; see "Storage and composition"), `create_plan(name, people)`, `create_sample_plan()`, `duplicate_plan(id, new_name)`, `delete_plan(id)` (the household is snapshotted first, every time, outside the once-per-session gate; the household file moves to `.trash` when its last scenario goes, never unlinked) and `set_active_plan(id)`.
-- **Household.** `get_household(id)` — the facts behind a scenario, including each balance's as-of date, which the `Plan` does not carry (#110) — and `refresh_household(request)`.
+- **Household.** `get_household(id)` — the facts behind a scenario, including each balance's as-of date, which the `Plan` does not carry (#110) — and `refresh_household(request)`. The store reads the household when a scenario opens and again after each save.
 - **Snapshots.** `list_snapshots(id)` / `restore_snapshot(id, timestamp)`, for the household holding scenario `id`.
 - **Tax figures.** `get_tax_figures()` returns the path, the figures in force, the built-in set and any load error; `save_tax_figures(figures)` validates and writes.
 - **Historical backtest.** `run_backtest(plan) -> BacktestResult` replays every start year; `run_backtest_cohort(plan, start_year) -> CohortDetail` re-runs one for its ledger. Both validate the plan, read the tax figures in force, and run on a blocking thread, like Monte Carlo, but with no progress channel: a whole replay is a few percent of a default Monte Carlo run.
