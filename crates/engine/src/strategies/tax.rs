@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use crate::model::{
     bracket_tax, FederalSchedule, FilingStatus, PriceLevel, StateTaxProfile, TaxBracket, TaxFigures,
 };
@@ -189,6 +191,22 @@ fn filers_on_return(status: FilingStatus) -> usize {
     }
 }
 
+/// How many periods' tables a `BracketTax` keeps once built: more years than
+/// any lifetime a plan projects. A period past them is taxed all the same,
+/// with its tables built for that one call.
+const STORED_PERIODS: usize = 128;
+
+/// Every figure `BracketTax::tax` uses that depends on the period and not on
+/// the income: the indexed federal and state deductions and schedules.
+struct PeriodTables {
+    /// Federal, including the age-65 additional amounts.
+    standard_deduction: f64,
+    ordinary_brackets: Vec<TaxBracket>,
+    capital_gains_brackets: Vec<TaxBracket>,
+    state_standard_deduction: f64,
+    state_brackets: Vec<TaxBracket>,
+}
+
 /// Federal + state tax from real bracket tables (#9), replacing the V1 flat
 /// rate. Ordinary income and capital gains are taxed federally via their own
 /// bracket schedules (gains stacked on top of ordinary taxable income, the
@@ -198,12 +216,17 @@ fn filers_on_return(status: FilingStatus) -> usize {
 /// `state_tax`'s bracket schedule to ordinary income plus capital gains —
 /// Social Security is excluded from the state base as a simplification
 /// (most states with an income tax exempt it, fully or in large part).
+///
+/// Each period's tables are built the first time the period is taxed and
+/// kept, because the drawdown's gross-up calls `tax` many times a year on
+/// every Monte Carlo path. The fields are private so that nothing can change
+/// the figures those tables were built from.
 pub struct BracketTax {
-    pub filing_status: FilingStatus,
+    filing_status: FilingStatus,
     /// The federal deduction and schedules for `filing_status`, as published
     /// for `TaxFigures::tax_year`.
-    pub federal: FederalSchedule,
-    pub state_tax: StateTaxProfile,
+    federal: FederalSchedule,
+    state_tax: StateTaxProfile,
     /// The run's price level. Indexes the federal brackets, the
     /// federal standard deduction, and the state schedule the same way
     /// `TaxFigures::annual_limit` indexes statutory contribution caps —
@@ -218,24 +241,27 @@ pub struct BracketTax {
     /// have not moved since 1993. State indexing is a default a per-state
     /// override could turn off in the future — some states do not index —
     /// but that flag is out of scope here.
-    pub prices: PriceLevel,
+    prices: PriceLevel,
     /// Calendar years from the federal figures' tax year to period 0's.
     /// Federal figures index from their own tax year, like the contribution
     /// limits, so a plan starting in 2027 on 2026 figures is taxed on 2026's
     /// table grown a year rather than on it unchanged. The state schedule is
     /// the plan's own and has no tax year, so it indexes from period 0.
-    pub federal_years_at_start: i32,
+    federal_years_at_start: i32,
     /// The calendar year of period 0. Periods are calendar years, so
     /// period `n` is `start_year + n`; the age a filer has attained in it is
     /// that year less their birth year.
-    pub start_year: i32,
+    start_year: i32,
     /// The birth year of each person this model files for: everyone on the
     /// plan for the joint return, the survivor(s) for the Single one after a
     /// death (`lib::tax_model`). Each who has turned 65 by a period adds the
     /// additional standard deduction to it, up to what one return can carry
     /// (`filers_on_return`). Empty is a valid answer — a plan with nobody on
     /// it, or a test that wants no age term — and takes no additional amount.
-    pub filer_birth_years: Vec<i32>,
+    filer_birth_years: Vec<i32>,
+    /// Indexed by period. `OnceLock`, because Monte Carlo and the backtest
+    /// tax many paths at once through one model.
+    tables: Vec<OnceLock<PeriodTables>>,
 }
 
 impl BracketTax {
@@ -258,7 +284,16 @@ impl BracketTax {
             federal_years_at_start: start_year - figures.tax_year,
             start_year,
             filer_birth_years,
+            tables: std::iter::repeat_with(OnceLock::new)
+                .take(STORED_PERIODS)
+                .collect(),
         }
+    }
+
+    /// The birth years this model files for.
+    #[cfg(test)]
+    pub(crate) fn filer_birth_years(&self) -> &[i32] {
+        &self.filer_birth_years
     }
 
     /// How many of the filers have attained 65 by the end of `year`.
@@ -269,11 +304,14 @@ impl BracketTax {
             .count()
             .min(filers_on_return(self.filing_status))
     }
-}
 
-impl TaxModel for BracketTax {
-    fn tax(&self, income: &IncomeBreakdown, period: PeriodIndex) -> TaxResult {
-        let status = self.filing_status;
+    /// The figures in force in `period`, indexed from the published ones.
+    ///
+    /// Kept out of line, as `tax_past_stored_tables` is: both run rarely, and
+    /// `tax`, which runs constantly, is left with the arithmetic.
+    #[cold]
+    #[inline(never)]
+    fn tables_for(&self, period: PeriodIndex) -> PeriodTables {
         let year = self.start_year + period as i32;
         let tax_year = self.start_year - self.federal_years_at_start;
         // `None` in the figures' own tax year: see `indexed_federal_amount`.
@@ -281,6 +319,47 @@ impl TaxModel for BracketTax {
             (year != tax_year).then(|| self.prices.over_calendar_years(tax_year, year));
         let state_factor = self.prices.over_calendar_years(self.start_year, year);
 
+        // The age-65 additional amount is per filer and indexes on its own,
+        // like the base: each is a separately published figure.
+        let seniors = self.seniors_in(year);
+        PeriodTables {
+            standard_deduction: indexed_federal_amount(
+                self.federal.standard_deduction,
+                federal_factor,
+            ) + seniors as f64
+                * indexed_federal_amount(
+                    self.federal.additional_standard_deduction_65,
+                    federal_factor,
+                ),
+            ordinary_brackets: indexed_federal_brackets(
+                &self.federal.ordinary_brackets,
+                federal_factor,
+            ),
+            capital_gains_brackets: indexed_federal_brackets(
+                &self.federal.capital_gains_brackets,
+                federal_factor,
+            ),
+            state_standard_deduction: scaled_state_amount(
+                self.state_tax.standard_deduction,
+                state_factor,
+            ),
+            state_brackets: scaled_state_brackets(&self.state_tax.brackets, state_factor),
+        }
+    }
+
+    /// `tax` for a period past `STORED_PERIODS`, on tables built for the one
+    /// call.
+    #[cold]
+    #[inline(never)]
+    fn tax_past_stored_tables(&self, income: &IncomeBreakdown, period: PeriodIndex) -> TaxResult {
+        self.tables_for(period).tax_on(income, self.filing_status)
+    }
+}
+
+impl PeriodTables {
+    /// The tax on `income`, filed as `status`, under these tables.
+    #[inline]
+    fn tax_on(&self, income: &IncomeBreakdown, status: FilingStatus) -> TaxResult {
         // Pub 915 Worksheet 1 line 3 is *all* other income in AGI, so realized
         // gains count toward provisional income alongside ordinary income.
         let gains = income.capital_gains.max(0.0);
@@ -296,39 +375,35 @@ impl TaxModel for BracketTax {
         // Tax Worksheet then bounds the gain taxed by what is left. Whatever
         // deduction ordinary income cannot absorb therefore shelters gain,
         // instead of being discarded.
-        //
-        // The age-65 additional amount is per filer and indexes on its own,
-        // like the base: each is a separately published figure.
-        let seniors = self.seniors_in(year);
-        let std_deduction = indexed_federal_amount(self.federal.standard_deduction, federal_factor)
-            + seniors as f64
-                * indexed_federal_amount(
-                    self.federal.additional_standard_deduction_65,
-                    federal_factor,
-                );
-        let taxable_income = (federal_ordinary_income + gains - std_deduction).max(0.0);
+        let taxable_income = (federal_ordinary_income + gains - self.standard_deduction).max(0.0);
         let gains_taxed = gains.min(taxable_income);
         let taxable_ordinary = taxable_income - gains_taxed;
-        let ordinary_brackets =
-            indexed_federal_brackets(&self.federal.ordinary_brackets, federal_factor);
-        let federal_ordinary_tax = bracket_tax(taxable_ordinary, &ordinary_brackets);
+        let federal_ordinary_tax = bracket_tax(taxable_ordinary, &self.ordinary_brackets);
 
         // Capital gains stack on top of ordinary taxable income: tax the
         // combined total through the LTCG schedule, then back out the
         // portion attributable to ordinary income alone.
-        let ltcg_brackets =
-            indexed_federal_brackets(&self.federal.capital_gains_brackets, federal_factor);
-        let federal_gains_tax = bracket_tax(taxable_ordinary + gains_taxed, &ltcg_brackets)
-            - bracket_tax(taxable_ordinary, &ltcg_brackets);
+        let federal_gains_tax =
+            bracket_tax(taxable_ordinary + gains_taxed, &self.capital_gains_brackets)
+                - bracket_tax(taxable_ordinary, &self.capital_gains_brackets);
 
-        let state_std_deduction =
-            scaled_state_amount(self.state_tax.standard_deduction, state_factor);
-        let state_base = (income.ordinary + income.capital_gains - state_std_deduction).max(0.0);
-        let state_brackets = scaled_state_brackets(&self.state_tax.brackets, state_factor);
-        let state_tax = bracket_tax(state_base, &state_brackets);
+        let state_base =
+            (income.ordinary + income.capital_gains - self.state_standard_deduction).max(0.0);
+        let state_tax = bracket_tax(state_base, &self.state_brackets);
 
         TaxResult {
             tax: federal_ordinary_tax + federal_gains_tax + state_tax,
+        }
+    }
+}
+
+impl TaxModel for BracketTax {
+    fn tax(&self, income: &IncomeBreakdown, period: PeriodIndex) -> TaxResult {
+        match self.tables.get(period) {
+            Some(stored) => stored
+                .get_or_init(|| self.tables_for(period))
+                .tax_on(income, self.filing_status),
+            None => self.tax_past_stored_tables(income, period),
         }
     }
 }
@@ -341,8 +416,8 @@ impl TaxModel for BracketTax {
 /// hits, and a `BracketTax` built once could not express it.
 ///
 /// It stays behind the `TaxModel` trait as a new impl, per the architecture
-/// invariants: two stateless `BracketTax`es and the period the household
-/// switches between them. Selecting on `period` — rather than widening
+/// invariants: two `BracketTax`es, each fixed once built, and the period the
+/// household switches between them. Selecting on `period` — rather than widening
 /// `IncomeBreakdown` to carry filing status — is what keeps
 /// `DrawdownStrategy` out of it: the drawdown grosses withdrawals up through
 /// `tax()` and has no business knowing the household's mortality schedule.
@@ -903,6 +978,54 @@ mod tests {
             starting_a_year_later.tax(&income, 0).tax < starting_in_tax_year.tax(&income, 0).tax,
             "a year of indexing must widen the brackets"
         );
+    }
+
+    /// A `BracketTax` on the 2026 figures at 3% inflation, no state tax,
+    /// with period 0 in `start_year`.
+    fn inflating_from(start_year: i32) -> BracketTax {
+        BracketTax::new(
+            &TaxFigures::tax_year_2026(),
+            FilingStatus::Single,
+            StateTaxProfile::none(),
+            PriceLevel::Constant(0.03),
+            start_year,
+            vec![1990],
+        )
+    }
+
+    /// Only so many periods' tables are kept; a later period is still taxed,
+    /// on its own year's figures. The expected side reaches the same calendar
+    /// year as its period 0, which is stored — federal figures only, since
+    /// those index from their tax year wherever the projection starts.
+    #[test]
+    fn a_period_past_the_stored_tables_is_taxed_on_its_own_year() {
+        let income = IncomeBreakdown {
+            ordinary: 5_000_000.0,
+            capital_gains: 2_000_000.0,
+            ..Default::default()
+        };
+        let model = inflating_from(2026);
+        for period in [STORED_PERIODS - 1, STORED_PERIODS, STORED_PERIODS + 40] {
+            let expected = inflating_from(2026 + period as i32).tax(&income, 0).tax;
+            assert_eq!(model.tax(&income, period).tax, expected, "period {period}");
+            assert_eq!(model.tax(&income, period).tax, expected, "period {period}");
+        }
+    }
+
+    /// Kept tables belong to the period they were built for, in whatever
+    /// order the periods are asked for.
+    #[test]
+    fn each_period_keeps_its_own_tables() {
+        let income = IncomeBreakdown {
+            ordinary: 90_000.0,
+            capital_gains: 40_000.0,
+            ..Default::default()
+        };
+        let model = inflating_from(2026);
+        for period in [30, 0, 12, 30, 0, 12] {
+            let expected = inflating_from(2026 + period as i32).tax(&income, 0).tax;
+            assert_eq!(model.tax(&income, period).tax, expected, "period {period}");
+        }
     }
 
     /// The standard deduction a `BracketTax` applies, read back off the

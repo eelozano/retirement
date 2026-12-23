@@ -50,13 +50,14 @@ const MONTHS_PER_PERIOD: i64 = 12;
 /// itself uses.
 fn tax_model(plan: &Plan, figures: &TaxFigures, prices: &PriceLevel) -> SurvivorTax {
     let start_year = plan.sim_config.start.year;
+    let everyone = birth_years(plan.people.iter());
     let household = BracketTax::new(
         figures,
         plan.assumptions.filing_status,
         plan.assumptions.state_tax.clone(),
         prices.clone(),
         start_year,
-        birth_years(plan.people.iter()),
+        everyone.clone(),
     );
     let survivor_from = match (plan.assumptions.filing_status, plan.first_death()) {
         (FilingStatus::MarriedFilingJointly, Some((month, _))) => {
@@ -66,13 +67,13 @@ fn tax_model(plan: &Plan, figures: &TaxFigures, prices: &PriceLevel) -> Survivor
     };
     let survivors = match plan.first_death() {
         Some((month, _)) => birth_years(plan.survivors_after(month)),
-        None => household.filer_birth_years.clone(),
+        None => everyone,
     };
     SurvivorTax {
         survivor: BracketTax::new(
             figures,
             FilingStatus::Single,
-            household.state_tax.clone(),
+            plan.assumptions.state_tax.clone(),
             prices.clone(),
             start_year,
             survivors,
@@ -231,8 +232,8 @@ mod tests {
             &TaxFigures::tax_year_2026(),
             &PriceLevel::Constant(plan.assumptions.inflation),
         );
-        assert_eq!(tax.household.filer_birth_years, vec![1983, 1987]);
-        assert_eq!(tax.survivor.filer_birth_years, vec![1987]);
+        assert_eq!(tax.household.filer_birth_years(), vec![1983, 1987]);
+        assert_eq!(tax.survivor.filer_birth_years(), vec![1987]);
         assert!(tax.survivor_from.is_some());
     }
 
@@ -247,8 +248,8 @@ mod tests {
             &TaxFigures::tax_year_2026(),
             &PriceLevel::Constant(plan.assumptions.inflation),
         );
-        assert_eq!(tax.household.filer_birth_years, vec![1983]);
-        assert_eq!(tax.survivor.filer_birth_years, vec![1983]);
+        assert_eq!(tax.household.filer_birth_years(), vec![1983]);
+        assert_eq!(tax.survivor.filer_birth_years(), vec![1983]);
         assert!(tax.survivor_from.is_none());
     }
 }
