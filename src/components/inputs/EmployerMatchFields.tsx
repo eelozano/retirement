@@ -59,7 +59,7 @@ export function EmployerMatchFields(props: {
             label="Employer money goes in as"
             value={match.destination}
             options={MATCH_DESTINATIONS}
-            tooltip="Pre-tax employer money reduces this year's taxable income; Roth does not. It lands in an employer-plan account of that kind."
+            tooltip="Pre-tax employer money isn't taxed until you withdraw it. Roth employer money is taxable income in the year it goes in, on top of your salary. Either way it lands in an employer-plan account of that kind."
             onChange={(destination: MatchDestination) =>
               updatePlan((d) => {
                 const draft = d.accounts[i].employer_match;

@@ -239,9 +239,10 @@ fn the_match_is_not_reduced_when_the_employee_hits_the_deferral_limit() {
     );
 }
 
-/// Two accounts, identical but for where the match is sent. Only the
-/// destination differs, so the whole tax difference is the deduction.
-fn taxes_with(destination: MatchDestination) -> f64 {
+/// The first year's tax with the match sent to `destination`, or with no
+/// employer contribution at all. Everything else is identical, so any
+/// difference is what the employer's money does to the bill.
+fn taxes_with(destination: Option<MatchDestination>) -> f64 {
     let mut plan = plan_with(vec![
         account(
             "401k",
@@ -260,7 +261,7 @@ fn taxes_with(destination: MatchDestination) -> f64 {
             },
         ),
     ]);
-    plan.accounts[0].employer_match = Some(EmployerMatch {
+    plan.accounts[0].employer_match = destination.map(|destination| EmployerMatch {
         nonelective_percent: 0.0,
         tiers: two_tier(),
         destination,
@@ -268,31 +269,89 @@ fn taxes_with(destination: MatchDestination) -> f64 {
     });
     let projection = run(&plan);
     let p0 = &projection.snapshots[0];
-    assert_close(p0.employer_match, 0.04 * SALARY, "match paid either way");
-    // Whichever way it is sent, it lands in the account whose tax treatment
-    // matches — never merely labelled as one thing while sitting in another.
-    let landed = if destination == MatchDestination::Roth {
-        &p0.balances["roth-401k"]
-    } else {
-        &p0.balances["401k"]
-    };
-    assert!(
-        *landed >= 0.04 * SALARY,
-        "match landed in the right account"
-    );
+    if let Some(destination) = destination {
+        assert_close(p0.employer_match, 0.04 * SALARY, "match paid either way");
+        // Whichever way it is sent, it lands in the account whose tax
+        // treatment matches — never merely labelled as one thing while
+        // sitting in another.
+        let landed = if destination == MatchDestination::Roth {
+            &p0.balances["roth-401k"]
+        } else {
+            &p0.balances["401k"]
+        };
+        assert!(
+            *landed >= 0.04 * SALARY,
+            "match landed in the right account"
+        );
+    }
     p0.taxes
 }
 
 #[test]
-fn a_roth_match_does_not_reduce_ordinary_income() {
-    let pretax = taxes_with(MatchDestination::PreTax);
-    let roth = taxes_with(MatchDestination::Roth);
-    // A pre-tax match is deductible; a Roth match is not. The gap is exactly
-    // the tax on the matched dollars.
+fn a_pretax_match_leaves_the_years_tax_unchanged() {
+    // The employer's money was never in salary, so there is nothing to
+    // deduct it from: the bill is what it would be with no match at all.
     assert_close(
-        roth - pretax,
+        taxes_with(Some(MatchDestination::PreTax)),
+        taxes_with(None),
+        "a pre-tax match is neither income nor a deduction",
+    );
+}
+
+#[test]
+fn a_roth_match_is_taxed_on_top_of_salary() {
+    // Roth employer money is income to the employee in the year it goes in.
+    assert_close(
+        taxes_with(Some(MatchDestination::Roth)) - taxes_with(None),
         0.04 * SALARY * TAX_RATE,
-        "Roth match is taxed, pre-tax match is deducted",
+        "a Roth match adds its own amount to ordinary income",
+    );
+}
+
+#[test]
+fn a_roth_match_is_taxed_even_when_deferrals_exceed_pay() {
+    // Deferrals cannot push earned income below zero, and that floor must
+    // not swallow the employer's Roth money, which is separate income. A
+    // $20,000 salary deferring a flat $24,000 leaves no taxable wages, and
+    // the 4%-of-salary match is still taxed.
+    let taxes_at = |destination: Option<MatchDestination>| {
+        let mut plan = plan_with(vec![
+            account(
+                "401k",
+                AccountKind::TraditionalPreTax,
+                ContributionRule::FlatAmount {
+                    amount: 24_000.0,
+                    growth: GrowthRule::None,
+                },
+            ),
+            account(
+                "roth-401k",
+                AccountKind::Roth,
+                ContributionRule::FlatAmount {
+                    amount: 0.0,
+                    growth: GrowthRule::None,
+                },
+            ),
+        ]);
+        plan.streams[0].annual_amount = 20_000.0;
+        plan.accounts[0].employer_match = destination.map(|destination| EmployerMatch {
+            nonelective_percent: 0.0,
+            tiers: two_tier(),
+            destination,
+            deposit_into: None,
+        });
+        let p0 = &run(&plan).snapshots[0];
+        // Deferring more than pay means drawing on the portfolio to cover
+        // it. This test is about the bill on income, so the draw's own tax
+        // comes out.
+        p0.taxes - p0.withdrawal_taxes
+    };
+
+    assert_close(taxes_at(None), 0.0, "deferrals cover the whole salary");
+    assert_close(
+        taxes_at(Some(MatchDestination::Roth)),
+        0.04 * 20_000.0 * TAX_RATE,
+        "the Roth match is taxed regardless",
     );
 }
 
