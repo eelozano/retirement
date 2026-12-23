@@ -20,3 +20,7 @@ rayon = "1"
 # cost is that stepping through the engine in a debugger is harder.
 [profile.dev.package.engine]
 opt-level = 3
+
+# Tests stay unoptimized: they run no faster optimized, and build much slower.
+[profile.test.package.engine]
+opt-level = 0

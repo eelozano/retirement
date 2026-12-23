@@ -292,6 +292,15 @@ fn the_four_percent_rule_lasts_about_as_often_as_trinity_found() {
         lasted, 120,
         "windows that lasted 30 years, starts 1871–1996"
     );
+    // The count only moves when a window crosses the line. What the windows
+    // end with moves on any change to the replay.
+    let ending: f64 = complete.iter().map(|c| c.end_net_worth_real).sum();
+    near(
+        ending,
+        200_784_800.0,
+        100_000.0,
+        "what the 126 windows end with",
+    );
 }
 
 /// The ledger's shape on a real plan: the market rows line up with the
