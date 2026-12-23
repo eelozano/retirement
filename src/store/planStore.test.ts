@@ -137,6 +137,8 @@ beforeEach(() => {
     monteCarloPaths: null,
     projecting: false,
     error: null,
+    saveState: "saved",
+    unsavedPrompt: null,
     realDollars: false,
   });
 });
@@ -948,47 +950,39 @@ describe("changeStorageDir", () => {
     expect(api.savePlan).toHaveBeenCalledTimes(1);
   });
 
-  it("stays put when the pending edit can't be saved", async () => {
-    const { inUse } = twoFolders();
+  it("keeps an edit made while the folder is changing if it stays put", async () => {
+    const { wrote } = twoFolders();
     await usePlanStore.getState().init();
-    vi.mocked(api.savePlan).mockRejectedValue("the plan is invalid");
-    rename("Can't be saved");
+    const switching = deferred<api.StorageChange>();
+    vi.mocked(api.setStorageDir).mockReturnValueOnce(switching.promise);
 
-    await expect(usePlanStore.getState().changeStorageDir("/new")).rejects.toBe(
-      "the plan is invalid",
-    );
-    expect(inUse()).toBe("/old");
-    expect(usePlanStore.getState().plan?.name).toBe("Can't be saved");
-  });
-
-  it("stays put when an earlier save failed and still does", async () => {
-    const { inUse } = twoFolders();
-    await usePlanStore.getState().init();
-    vi.mocked(api.savePlan).mockRejectedValue("the plan is invalid");
-    rename("Can't be saved");
+    const change = usePlanStore.getState().changeStorageDir("/old");
+    await vi.advanceTimersByTimeAsync(0);
+    rename("Typed meanwhile");
+    switching.resolve("unchanged");
+    await change;
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
-    expect(usePlanStore.getState().error).toBe("the plan is invalid");
 
-    await expect(usePlanStore.getState().changeStorageDir("/new")).rejects.toBe(
-      "the plan is invalid",
-    );
-    expect(inUse()).toBe("/old");
-    expect(usePlanStore.getState().plan?.name).toBe("Can't be saved");
+    expect(usePlanStore.getState().plan?.name).toBe("Typed meanwhile");
+    expect(wrote).toEqual(["/old: Typed meanwhile"]);
   });
 
-  it("ignores an edit made while the folder is changing", async () => {
+  it("never writes an edit made while the folder is changing into the new one", async () => {
     const { wrote } = twoFolders();
     await usePlanStore.getState().init();
     const switching = deferred<api.StorageChange>();
     vi.mocked(api.setStorageDir).mockReturnValueOnce(switching.promise);
 
     const change = usePlanStore.getState().changeStorageDir("/new");
+    await vi.advanceTimersByTimeAsync(0);
     rename("Typed during the copy");
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
     switching.resolve("copied");
     await change;
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
     expect(wrote).toEqual([]);
+    // The old folder can no longer be written to, so the user is told.
+    expect(usePlanStore.getState().error).toMatch(/couldn't be kept/);
 
     // Only while it is changing.
     rename("Typed after");

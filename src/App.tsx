@@ -10,6 +10,7 @@ import "@fontsource/ibm-plex-mono/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "@fontsource/ibm-plex-mono/latin-600.css";
 import { Dashboard } from "./components/layout/Dashboard";
+import { UnsavedEditsDialog } from "./components/layout/UnsavedEditsDialog";
 import { usePlanStore } from "./store/planStore";
 import "./App.css";
 
@@ -19,7 +20,12 @@ function App() {
     void init();
   }, [init]);
 
-  return <Dashboard />;
+  return (
+    <>
+      <Dashboard />
+      <UnsavedEditsDialog />
+    </>
+  );
 }
 
 export default App;

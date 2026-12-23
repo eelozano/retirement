@@ -19,6 +19,9 @@ export const Modal = forwardRef<
     /** "lg" for content that outgrows the small settings-panel width — a
      * report full of charts and a year table, not a form. */
     size?: "sm" | "lg";
+    /** Takes the place of the Close button, for a question whose answers are
+     * its own. The first button gets the focus, so put the safe one first. */
+    actions?: React.ReactNode;
   }
 >(function Modal(props, forwardedRef) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -50,9 +53,11 @@ export const Modal = forwardRef<
       <div className="modal-body">
         <h2>{props.title}</h2>
         {props.children}
-        <button type="button" className="modal-close" onClick={props.onClose}>
-          Close
-        </button>
+        {props.actions ?? (
+          <button type="button" className="modal-close" onClick={props.onClose}>
+            Close
+          </button>
+        )}
       </div>
     </dialog>
   );
