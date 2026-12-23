@@ -46,6 +46,7 @@ export function Dashboard() {
   // People every time the screen remounts.
   const [inputsSection, setInputsSection] = useState<InputsSection>("people");
   const [storageOpen, setStorageOpen] = useState(false);
+  const [locationNotice, setLocationNotice] = useState<string | null>(null);
   const [reportMenuOpen, setReportMenuOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [railCollapsed, toggleRailCollapsed] = useRailCollapsed();
@@ -152,7 +153,15 @@ export function Dashboard() {
           onOpenReport={() => setReportMenuOpen(true)}
           onOpenStorage={() => setStorageOpen(true)}
         />
-        <StorageSettings open={storageOpen} onClose={() => setStorageOpen(false)} />
+        <StorageSettings
+          open={storageOpen}
+          onClose={() => {
+            setStorageOpen(false);
+            setLocationNotice(null);
+          }}
+          locationNotice={locationNotice}
+          onLocationNotice={setLocationNotice}
+        />
         <ReportMenu
           open={reportMenuOpen}
           onClose={() => setReportMenuOpen(false)}

@@ -6,8 +6,8 @@ import {
   getTaxFigures,
   listSnapshots,
   revealStorageDir,
+  type StorageChange,
   type StorageInfo,
-  setStorageDir,
   type TaxFiguresState,
 } from "../../lib/api";
 import { usePlanStore } from "../../store/planStore";
@@ -17,6 +17,10 @@ import { TaxFiguresEditor } from "./TaxFiguresEditor";
 interface StorageSettingsProps {
   open: boolean;
   onClose: () => void;
+  /** What the last change of folder did. Held by the shell, because the
+   * change reloads everything and this window with it. */
+  locationNotice: string | null;
+  onLocationNotice: (notice: string | null) => void;
 }
 
 /** The offered path counts, and roughly what each costs.
@@ -40,6 +44,15 @@ const PATH_PRESETS: { paths: number; label: string; cost: string }[] = [
   { paths: 100_000, label: "100,000", cost: "~3.3 s" },
 ];
 
+/** What to say once the folder has changed, given the one just left. */
+const LOCATION_NOTICES: Record<StorageChange, (left: string) => string> = {
+  unchanged: () => "That is the folder already in use, so nothing changed.",
+  opened_existing: (left) =>
+    `This folder already had plans, so the app opened those and copied nothing. The plans you were using are still in ${left}.`,
+  copied: (left) =>
+    `Your plans were copied here, and edits are now saved only here. The copies in ${left} stay as they were.`,
+};
+
 /** "2026-09-01T14-23-45-123Z" (a filesystem-safe stand-in for a colon-bearing
  * ISO timestamp) into a locale-formatted date, falling back to the raw
  * string if it doesn't match — the display is best-effort, not load-bearing. */
@@ -51,9 +64,15 @@ function formatSnapshotTimestamp(timestamp: string): string {
   return Number.isNaN(parsed.getTime()) ? timestamp : parsed.toLocaleString();
 }
 
-export function StorageSettings({ open, onClose }: StorageSettingsProps) {
+export function StorageSettings({
+  open,
+  onClose,
+  locationNotice,
+  onLocationNotice,
+}: StorageSettingsProps) {
   const plan = usePlanStore((s) => s.plan);
   const restoreSnapshot = usePlanStore((s) => s.restoreSnapshot);
+  const changeStorageDir = usePlanStore((s) => s.changeStorageDir);
   const monteCarloPaths = usePlanStore((s) => s.monteCarloPaths);
   const monteCarloLimits = usePlanStore((s) => s.monteCarloLimits);
   const setMonteCarloPaths = usePlanStore((s) => s.setMonteCarloPaths);
@@ -93,14 +112,17 @@ export function StorageSettings({ open, onClose }: StorageSettingsProps) {
   }, [open, plan]);
 
   const handleChangeLocation = async () => {
+    if (!info) return;
     setBusy(true);
     setError(null);
+    onLocationNotice(null);
     try {
       const picked = await chooseStorageDir();
       if (picked) {
-        await setStorageDir(picked);
-        setInfo(await getStorageInfo());
-        setTaxFigures(await getTaxFigures());
+        const change = await changeStorageDir(picked);
+        // Unless it was the same folder, this window has been reloaded by
+        // now and has read the new location itself.
+        onLocationNotice(LOCATION_NOTICES[change](info.effective_dir));
       }
     } catch (e) {
       setError(String(e));
@@ -184,6 +206,17 @@ export function StorageSettings({ open, onClose }: StorageSettingsProps) {
             <p className="storage-path">{info.effective_dir}</p>
             <p className="storage-badge">
               {info.is_default ? "Default location" : "Custom location"}
+            </p>
+            {locationNotice && (
+              <p role="status" className="storage-badge">
+                {locationNotice}
+              </p>
+            )}
+            <p className="storage-badge">
+              A folder that already has plans is opened as it is, and nothing is copied
+              into it. Otherwise your plans are copied there. Either way this folder keeps
+              its files, so moving back to it later shows the plans as you left them here,
+              without any changes made since.
             </p>
             <div className="storage-actions">
               <button type="button" onClick={handleChangeLocation} disabled={busy}>

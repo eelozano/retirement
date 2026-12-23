@@ -247,7 +247,7 @@ pub fn load_household_file(path: &Path) -> Result<HouseholdFile, String> {
     Ok(file)
 }
 
-fn household_file_paths(base: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn household_file_paths(base: &Path) -> Result<Vec<PathBuf>, String> {
     let dir = plans_dir(base);
     if !dir.exists() {
         return Ok(Vec::new());
@@ -621,6 +621,25 @@ pub fn restore_snapshot(base: &Path, scenario_id: &str, timestamp: &str) -> Resu
             .ok_or_else(|| "snapshot holds no scenarios".to_string())?,
     };
     compose_scenario(&restored, &id)
+}
+
+/// Copies `from` to `to`, failing if anything is already there: the check and
+/// the create are one step, so an existing file is never opened for writing.
+/// A copy that fails partway is removed rather than left looking complete.
+pub(crate) fn copy_new(from: &Path, to: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("copying {} to {}: {e}", from.display(), to.display());
+    let mut source = fs::File::open(from).map_err(failed)?;
+    let mut dest = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)
+        .map_err(failed)?;
+    if let Err(e) = std::io::copy(&mut source, &mut dest) {
+        drop(dest);
+        let _ = fs::remove_file(to);
+        return Err(failed(e));
+    }
+    Ok(())
 }
 
 fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
@@ -1501,6 +1520,21 @@ mod tests {
             restored.id, "base-plan",
             "the scenario we were on did not exist yet, so the first one opens"
         );
+    }
+
+    #[test]
+    fn copy_new_never_touches_an_existing_file() {
+        let base = TempBase::new("copy-new");
+        let (from, to) = (base.0.join("from.yaml"), base.0.join("to.yaml"));
+        fs::write(&from, "ours").unwrap();
+        copy_new(&from, &to).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "ours");
+
+        fs::write(&to, "theirs").unwrap();
+        assert!(copy_new(&from, &to).is_err());
+        assert_eq!(fs::read_to_string(&to).unwrap(), "theirs");
+        assert!(copy_new(&from, &from).is_err(), "nor itself");
+        assert_eq!(fs::read_to_string(&from).unwrap(), "ours");
     }
 
     #[test]
