@@ -252,3 +252,26 @@ fn every_released_file_is_listed() {
     let listed: Vec<&str> = RELEASED.iter().map(|r| r.tag).collect();
     assert_eq!(found, listed);
 }
+
+/// No file from before v1.0 states `rule_of_55`, and the pins cannot see a
+/// wrong default: nobody in those files retires between 55 and 59½. So check
+/// what they load as.
+#[test]
+fn files_from_before_the_rule_of_55_elect_nothing() {
+    for tag in ["v0.6", "v0.7", "v0.8"] {
+        let path = released_dir().join(format!("{tag}.yaml"));
+        assert!(
+            !fs::read_to_string(&path).unwrap().contains("rule_of_55"),
+            "{tag} states the field, so this would prove nothing"
+        );
+        let file = storage::load_household_file(&path).unwrap();
+        for scenario in &file.scenarios {
+            let plan = engine::model::compose(&file.household(), scenario).unwrap();
+            assert!(
+                plan.accounts.iter().all(|a| !a.rule_of_55),
+                "{tag} {}: an account elects the Rule of 55",
+                scenario.id
+            );
+        }
+    }
+}

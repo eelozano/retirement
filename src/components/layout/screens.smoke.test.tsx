@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../../fixtures/demo/screens/demo-base.json";
 import newHouseholdJson from "../../../fixtures/demo/screens/new-household.json";
 import type { PlanSummary } from "../../lib/api";
@@ -235,30 +235,17 @@ const screens: Screen[] = [
   },
 ];
 
-/** A known fault, left for an application change: `InputsScreen`'s `tab()`
- * builds the mapped section tabs without a `key`. It moves nothing on screen.
- * React says so once per process. Delete this when the key is added. */
-function isKnownInputsKeyWarning(args: unknown[]): boolean {
-  return (
-    String(args[0]).startsWith('Each child in a list should have a unique "key"') &&
-    args.some((a) => String(a).includes("passed a child from InputsScreen"))
-  );
-}
-
-let consoleError: Mock;
+let consoleError: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   vi.clearAllMocks();
   // React reports an error it caught — an error boundary, a failed effect —
   // here rather than throwing, so a render that "passes" can still have failed.
-  consoleError = vi.fn();
-  vi.spyOn(console, "error").mockImplementation((...args) => {
-    if (!isKnownInputsKeyWarning(args)) consoleError(...args);
-  });
+  consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  consoleError.mockRestore();
 });
 
 describe.each(states)("with $name", (state) => {
