@@ -215,7 +215,9 @@ export type RateTarget =
 export interface RateChange {
   target: RateTarget;
   amount: number;
-  apply_to_siblings: boolean;
+  /** The sibling scenarios to write it into as well. The backend writes one
+   * only if its figure still matches the one being replaced. */
+  sibling_ids: string[];
 }
 
 /** What the Refresh screen sends back (#111). A command-only input shape

@@ -3034,6 +3034,11 @@ button.remove:disabled {
   margin-left: calc(var(--sp-4) * -1 + var(--sp-2));
 }
 
+/* The notes under a row's name and its choice. */
+.refresh-rates p {
+  margin: var(--sp-1) 0 0;
+}
+
 .refresh-rate-siblings {
   display: flex;
   align-items: center;

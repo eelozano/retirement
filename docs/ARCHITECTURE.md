@@ -1257,10 +1257,10 @@ A fresh install bootstraps nothing: `load_plan` returns `None` and the frontend 
 3. Replace each benefit's statement figure.
 4. **Pin** every `PlanStart` contribution entry to `Date(old as_of)` before the start moves, so a `StepUp` that had escalated to 12% does not re-resolve to the new start and fall back to 10%.
 5. Move `as_of`, which every scenario composes its `sim_config.start` from.
-6. Write the re-affirmed rates — a stream's amount, a flat contribution's, a one-time contribution's — into the active scenario and, where asked, into every sibling whose figure for the same target still matched.
+6. Write the re-affirmed rates — a stream's amount, a flat contribution's, a one-time contribution's — into the active scenario and into each sibling the request names whose figure for the same target still matched.
 7. Validate the composed plan, copy the outgoing household whole into `plans/.refreshes/<household id>/<the month it is leaving>.yaml`, and save.
 
-The pre-refresh copies are deliberately unpruned, unlike `.history`: each is the projection the household was living with the last time they looked, recorded at the only moments that matter, and together they are the baseline a plan-versus-actual view would read. Nothing here grows a figure on its own: the screen shows the inflation-grown number beside each rate and sends whichever one the user chose, so "keep" is the default and the honest act is typing the real one.
+The pre-refresh copies are deliberately unpruned, unlike `.history`: each is the projection the household was living with the last time they looked, recorded at the only moments that matter, and together they are the baseline a plan-versus-actual view would read. Nothing here grows a figure on its own: the screen shows the inflation-grown number beside each rate the move re-states and sends whichever one the user chose, so "keep" is the default and the honest act is typing the real one. A flat amount, and a pension not yet paying (its amount is its first payment), pays the same wherever the start is: the screen offers no growth for it, and does not name a sibling holding it that way when a grown figure is copied across (#279).
 
 ### Commands (`commands.rs`)
 

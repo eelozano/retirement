@@ -16,7 +16,9 @@
 //!   without changing a digit: an untouched $150,000 that meant January
 //!   dollars now means December dollars. So the screen shows every one of
 //!   them and the user re-affirms or retypes; [`RateChange`] is what comes
-//!   back. Nothing here grows a figure on its own.
+//!   back. Nothing here grows a figure on its own. (A flat amount and a
+//!   pension not yet paying are not re-stated by the move; the screen lists
+//!   them but offers no growth.)
 //! - **Intent** — a percent of salary, a federal maximum, a step-up, a
 //!   claiming age, an allocation — is untouched. It is not denominated in
 //!   dollars of any month, so the start moving cannot make it wrong.
@@ -117,11 +119,14 @@ pub struct BenefitReading {
 pub struct RateChange {
     pub target: RateTarget,
     pub amount: f64,
-    /// Write the same figure into every sibling scenario whose figure for
-    /// this same target is still what the active scenario's was before this
-    /// change. Offered per rate, because a household that deliberately gave
-    /// one scenario a different salary meant it.
-    pub apply_to_siblings: bool,
+    /// The sibling scenarios to write the same figure into, offered per
+    /// rate. Each is written only if its figure for this same target is
+    /// still what the active scenario's was before this change, because a
+    /// household that deliberately gave one scenario a different salary
+    /// meant it. Named by the screen rather than "all that match", since a
+    /// figure grown for inflation must not reach a matching sibling that
+    /// holds it as fixed dollars (#279).
+    pub sibling_ids: Vec<PlanId>,
 }
 
 /// Which start-dollar figure a [`RateChange`] is about. The kinds the screen
@@ -389,8 +394,8 @@ fn pin_plan_start(scenario: &mut Scenario, previous_as_of: YearMonth) {
     }
 }
 
-/// Writes each re-affirmed figure into the active scenario, and — where the
-/// user asked — into every sibling that still agreed with it.
+/// Writes each re-affirmed figure into the active scenario, and into each
+/// sibling the request names that still agreed with it.
 ///
 /// "Still agreed" is exact equality on the stored figure. Both sides are
 /// numbers a person typed and the app has only ever copied, never computed,
@@ -417,11 +422,10 @@ fn apply_rates(
         })?;
 
         for scenario in &mut file.scenarios {
-            // The active scenario always; a sibling only where the user
-            // asked and the sibling's figure still matches the one being
-            // replaced.
+            // The active scenario always; a sibling only where the request
+            // names it and its figure still matches the one being replaced.
             let wanted = scenario.id == scenario_id
-                || (change.apply_to_siblings
+                || (change.sibling_ids.contains(&scenario.id)
                     && rate_of(scenario, &change.target) == Some(previous));
             if wanted {
                 set_rate(scenario, &change.target, change.amount);
@@ -513,11 +517,11 @@ mod tests {
         }
     }
 
-    fn stream_rate(id: &str, amount: f64, apply_to_siblings: bool) -> RateChange {
+    fn stream_rate(id: &str, amount: f64, sibling_ids: &[&str]) -> RateChange {
         RateChange {
             target: RateTarget::Stream { id: id.to_string() },
             amount,
-            apply_to_siblings,
+            sibling_ids: sibling_ids.iter().map(|s| s.to_string()).collect(),
         }
     }
 
@@ -834,9 +838,10 @@ mod tests {
 
         let mut request = sitting("base-plan", YearMonth::new(2026, 12));
         request.rates = vec![
-            stream_rate("alex-salary", 152_800.0, true),
+            // "differs" is named too: naming it is not enough on its own.
+            stream_rate("alex-salary", 152_800.0, &["agrees", "differs"]),
             // Changed, but not offered to the siblings.
-            stream_rate("household-spending", 99_000.0, false),
+            stream_rate("household-spending", 99_000.0, &[]),
         ];
         refresh_household(&base.0, &request, LATER).unwrap();
 
@@ -860,6 +865,32 @@ mod tests {
         assert_eq!(spending("agrees"), 96_000.0, "not offered, not written");
     }
 
+    /// A grown salary must not reach a branch that holds the same figure flat,
+    /// so the screen leaves that one out and it has to stay out (#279).
+    #[test]
+    fn a_sibling_the_request_does_not_name_is_left_alone() {
+        let base = TempBase::new("unnamed-sibling");
+        store(&base.0, household_plan());
+        storage::duplicate_plan(&base.0, "base-plan", "Named").unwrap();
+        let mut flat = storage::duplicate_plan(&base.0, "base-plan", "Flat").unwrap();
+        flat.streams
+            .iter_mut()
+            .find(|s| s.id == "alex-salary")
+            .unwrap()
+            .growth = GrowthRule::None;
+        storage::save_plan(&base.0, &flat).unwrap();
+
+        let mut request = sitting("base-plan", YearMonth::new(2026, 12));
+        request.rates = vec![stream_rate("alex-salary", 143_205.0, &["named"])];
+        refresh_household(&base.0, &request, LATER).unwrap();
+
+        let salary =
+            |id: &str| stream_amount(&storage::load_plan(&base.0, id).unwrap(), "alex-salary");
+        assert_eq!(salary("base-plan"), 143_205.0);
+        assert_eq!(salary("named"), 143_205.0);
+        assert_eq!(salary("flat"), 140_000.0);
+    }
+
     #[test]
     fn a_flat_contribution_is_a_rate_the_sitting_can_re_affirm() {
         let base = TempBase::new("contribution-rate");
@@ -873,7 +904,7 @@ mod tests {
                 id: "taxable-brokerage-contribution".to_string(),
             },
             amount: 44_000.0,
-            apply_to_siblings: true,
+            sibling_ids: vec!["agrees".to_string()],
         }];
         refresh_household(&base.0, &request, LATER).unwrap();
 
@@ -920,7 +951,7 @@ mod tests {
                 id: "house-sale".to_string(),
             },
             amount: 380_000.0,
-            apply_to_siblings: true,
+            sibling_ids: vec!["agrees".to_string()],
         }];
         refresh_household(&base.0, &request, LATER).unwrap();
 
