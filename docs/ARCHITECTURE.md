@@ -1175,7 +1175,7 @@ pub struct PeriodSnapshot {
     pub surplus: f64,
     pub withdrawals: BTreeMap<AccountId, f64>,
     pub growth: f64,                          // market growth and savings interest (#61)
-    pub magi: f64,                            // ACA MAGI for the period (#186; see "Social Security")
+    pub magi: f64,                            // ACA MAGI for the period (#186; see "Pre-Medicare healthcare is exogenous")
     pub net_worth: f64,
     pub deflator: f64,                        // price level at period start: divide flows by it
     pub deflator_end: f64,                    // at period end: divide balances and net worth by it
