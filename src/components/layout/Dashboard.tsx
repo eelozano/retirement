@@ -6,6 +6,7 @@ import { CashFlowScreen } from "./CashFlowScreen";
 import { CommandPalette } from "./CommandPalette";
 import { GrowthScreen } from "./GrowthScreen";
 import { HistoryScreen } from "./HistoryScreen";
+import { IgnoredFilesNotice } from "./IgnoredFilesNotice";
 import { PlanScreen } from "./PlanScreen";
 import { type Destination, Rail } from "./Rail";
 import { RefreshScreen } from "./RefreshScreen";
@@ -179,6 +180,8 @@ export function Dashboard() {
             {error}
           </p>
         )}
+
+        <IgnoredFilesNotice />
 
         <div className="content">
           {destination === "cashflow" ? (

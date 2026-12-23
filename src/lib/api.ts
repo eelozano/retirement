@@ -155,6 +155,18 @@ export function listPlans(): Promise<PlanSummary[]> {
   return invoke<PlanSummary[]>("list_plans");
 }
 
+/** A household file in the plans folder that the app is not using, because
+ * `used` holds the same household — `storage::IgnoredFile`. */
+export interface IgnoredFile {
+  file: string;
+  used: string;
+  household_id: string;
+}
+
+export function listIgnoredFiles(): Promise<IgnoredFile[]> {
+  return invoke<IgnoredFile[]>("list_ignored_files");
+}
+
 /** The household behind a scenario: its people, accounts, and the dated
  * balance observations every scenario of that household projects from.
  *

@@ -4,6 +4,7 @@ import { usePlanStore } from "../../store/planStore";
 import type { Plan } from "../../types/generated/Plan";
 import { InfoTooltip } from "../inputs/fields";
 import { ComparisonView } from "./ComparisonView";
+import { useIgnoredFiles } from "./IgnoredFilesNotice";
 import { Modal } from "./Modal";
 import { ScenarioChanges, useScenarioPlans } from "./ScenarioChanges";
 
@@ -62,6 +63,9 @@ function ConfirmDelete(props: {
 }) {
   const { scenario, household } = props;
   const last = household.scenarios.length === 1;
+  // Other files holding this household. One takes over once the one in use
+  // is gone, which has to be said before it looks like the delete failed.
+  const copies = useIgnoredFiles().filter((f) => f.household_id === household.id);
   return (
     <Modal
       open
@@ -75,11 +79,22 @@ function ConfirmDelete(props: {
       }
     >
       {last ? (
-        <p>
-          This is the only scenario of {household.name}, so the household goes with it,
-          balances included. Its file is moved to the hidden .trash folder inside the
-          plans folder. The app can't bring it back by itself.
-        </p>
+        <>
+          <p>
+            This is the only scenario of {household.name}, so the household goes with it,
+            balances included. Its file is moved to the hidden .trash folder inside the
+            plans folder. The app can't bring it back by itself.
+          </p>
+          {copies.length > 0 && (
+            <p>
+              The plans folder also holds {copies.map((c) => `“${c.file}”`).join(", ")},
+              with the same household in it, so the app will open{" "}
+              {copies.length === 1 ? "that file" : "one of those files"} next. Move{" "}
+              {copies.length === 1 ? "it" : "them"} out of the folder first if the
+              household should be gone.
+            </p>
+          )}
+        </>
       ) : (
         <>
           <p>

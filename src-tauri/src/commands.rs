@@ -349,6 +349,13 @@ pub fn list_plans(app: tauri::AppHandle) -> Result<Vec<PlanSummary>, String> {
         .collect())
 }
 
+/// Household files in the plans directory that the app is not using because
+/// another holds the same household, for the frontend to name (#241).
+#[tauri::command]
+pub fn list_ignored_files(app: tauri::AppHandle) -> Result<Vec<storage::IgnoredFile>, String> {
+    storage::ignored_files(&plans_base_dir(&app)?)
+}
+
 /// The household behind a scenario: its facts, and the month its balances
 /// are as of. The `Plan` a scenario composes to carries the balances
 /// themselves, but not how old they are — that lives here, and is what the

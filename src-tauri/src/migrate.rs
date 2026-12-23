@@ -271,7 +271,8 @@ pub fn migrate_v1_plans(base: &Path, active: Option<&str>) -> Result<usize, Stri
             scenarios.push(scenario);
         }
 
-        storage::save_household_file(base, &HouseholdFile::new(household, scenarios))?;
+        let path = storage::household_path(base, &household.id);
+        storage::save_household_file(&path, &HouseholdFile::new(household, scenarios))?;
         written += 1;
     }
 
@@ -768,6 +769,52 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_whose_only_file_was_renamed_is_opened() {
+        let m = Move::new("move-existing-renamed");
+        let new = m.root.0.join("New");
+        storage::create_plan(&new, engine::presets::seed_plan()).unwrap();
+        let dir = storage::plans_dir(&new);
+        fs::rename(dir.join("base-plan.yaml"), dir.join("Our plan.yaml")).unwrap();
+        let before = contents(&new);
+
+        assert_eq!(m.to(&new).unwrap(), StorageChange::OpenedExisting);
+        assert_eq!(contents(&new), before);
+    }
+
+    /// Stray copies go along, and the same file is in use at the other end:
+    /// which of two renamed files that is goes by when they were written, so
+    /// a copy made now would hand it to whichever was copied last.
+    #[test]
+    fn a_copy_leaves_the_same_files_in_use() {
+        let m = Move::new("move-strays");
+        let dir = storage::plans_dir(&m.old);
+        fs::copy(dir.join("base-plan.yaml"), dir.join("base-plan copy.yaml")).unwrap();
+        storage::create_sample_plan(&m.old, YearMonth::new(2026, 1)).unwrap();
+        let newer = dir.join("A.yaml");
+        let older = dir.join("B.yaml");
+        fs::rename(dir.join("example-household.yaml"), &newer).unwrap();
+        fs::copy(&newer, &older).unwrap();
+        for (path, seconds) in [(&newer, 2_000_000), (&older, 1_000_000)] {
+            fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
+        }
+        let ignored = storage::ignored_files(&m.old).unwrap();
+        assert_eq!(
+            ignored.iter().map(|i| i.file.as_str()).collect::<Vec<_>>(),
+            ["B.yaml", "base-plan copy.yaml"]
+        );
+
+        let new = m.root.0.join("New");
+        assert_eq!(m.to(&new).unwrap(), StorageChange::Copied);
+
+        assert_eq!(storage::ignored_files(&new).unwrap(), ignored);
+    }
+
+    #[test]
     fn an_empty_or_missing_folder_receives_a_copy() {
         let m = Move::new("move-empty");
         let before = contents(&m.old);
@@ -1092,6 +1139,11 @@ mod tests {
         // household, so the plan opens as a version-2 scenario.
         assert_eq!(opened.id, "base-plan");
         assert_eq!(storage::list_plans(&base.0).unwrap().len(), 1);
+        // Named after the household in it, like every file the app writes.
+        for path in storage::household_file_paths(&base.0).unwrap() {
+            let file = storage::load_household_file(&path).unwrap();
+            assert_eq!(path, storage::household_path(&base.0, &file.id));
+        }
         assert!(
             legacy_plans.join("base-plan.json").exists(),
             "never deleted"

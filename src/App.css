@@ -1048,6 +1048,14 @@ button.remove:disabled {
   font-size: 13px;
 }
 
+.banner.notice {
+  border: 1px solid var(--status-warn);
+}
+
+.banner.notice p {
+  margin: 2px 0;
+}
+
 .banner.critical {
   border: 1px solid var(--status-critical);
   color: var(--status-critical);

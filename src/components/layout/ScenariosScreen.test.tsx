@@ -64,6 +64,23 @@ describe("deleting a scenario", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("says a stray copy will be opened after the only scenario goes", async () => {
+    vi.mocked(api.listIgnoredFiles).mockResolvedValue([
+      {
+        file: "my-household copy.yaml",
+        used: "my-household.yaml",
+        household_id: "my-household",
+      },
+    ]);
+    open();
+
+    await userEvent.click(deleteButton("Base plan"));
+
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "also holds “my-household copy.yaml”, with the same household in it, so the app will open that file next",
+    );
+  });
+
   it("says the household goes with its only scenario", async () => {
     open();
 
