@@ -19,6 +19,12 @@ export const Modal = forwardRef<
     /** "lg" for content that outgrows the small settings-panel width — a
      * report full of charts and a year table, not a form. */
     size?: "sm" | "lg";
+    /** What the closing button says: "Cancel" where `actions` holds the
+     * thing being confirmed. */
+    closeLabel?: string;
+    /** Buttons after the closing one, which therefore keeps the focus
+     * showModal() gives the first button: Enter closes rather than acts. */
+    actions?: React.ReactNode;
   }
 >(function Modal(props, forwardedRef) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -31,6 +37,12 @@ export const Modal = forwardRef<
     if (props.open && !dialog.open) dialog.showModal();
     if (!props.open && dialog.open) dialog.close();
   }, [props.open]);
+
+  const close = (
+    <button type="button" className="modal-close" onClick={props.onClose}>
+      {props.closeLabel ?? "Close"}
+    </button>
+  );
 
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: showModal() handles Escape natively; a key handler on the backdrop would be dead code
@@ -50,9 +62,14 @@ export const Modal = forwardRef<
       <div className="modal-body">
         <h2>{props.title}</h2>
         {props.children}
-        <button type="button" className="modal-close" onClick={props.onClose}>
-          Close
-        </button>
+        {props.actions ? (
+          <div className="modal-actions">
+            {close}
+            {props.actions}
+          </div>
+        ) : (
+          close
+        )}
       </div>
     </dialog>
   );

@@ -248,7 +248,7 @@ pub fn refresh_household(
     request: &RefreshRequest,
     now: YearMonth,
 ) -> Result<Plan, String> {
-    let mut file = storage::household_of(base, &request.scenario_id)?;
+    let (path, mut file) = storage::household_of(base, &request.scenario_id)?;
     let previous_as_of = file.as_of;
 
     if request.as_of < previous_as_of {
@@ -341,8 +341,8 @@ pub fn refresh_household(
     // `.history` snapshot is the caller's — taken before this function so it
     // captures the same pre-refresh state under the same once-per-session
     // gate every other edit obeys.
-    keep_pre_refresh_copy(base, &file.id, previous_as_of)?;
-    storage::save_household_file(base, &file)?;
+    keep_pre_refresh_copy(base, &path, &file.id, previous_as_of)?;
+    storage::save_household_file(&path, &file)?;
     Ok(plan)
 }
 
@@ -353,13 +353,10 @@ pub fn refresh_household(
 /// timestamp rather than overwrite: no copy is ever lost.
 fn keep_pre_refresh_copy(
     base: &Path,
+    source: &Path,
     household_id: &str,
     previous_as_of: YearMonth,
 ) -> Result<(), String> {
-    let source = storage::household_path(base, household_id);
-    if !source.exists() {
-        return Ok(());
-    }
     let dir = refreshes_dir(base, household_id);
     fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let mut dest = dir.join(format!("{previous_as_of}.yaml"));
@@ -369,7 +366,7 @@ fn keep_pre_refresh_copy(
             storage::iso_stamp_now()
         ));
     }
-    fs::copy(&source, &dest).map_err(|e| format!("copying {}: {e}", source.display()))?;
+    fs::copy(source, &dest).map_err(|e| format!("copying {}: {e}", source.display()))?;
     Ok(())
 }
 
@@ -799,6 +796,28 @@ mod tests {
         let plan = compose(&file.household(), &file.scenarios[0]).unwrap();
         assert_eq!(plan.sim_config.start, YearMonth::new(2026, 1));
         assert!(plan.validate().is_empty());
+    }
+
+    #[test]
+    fn a_refresh_writes_a_renamed_file_and_keeps_a_copy_of_it() {
+        let base = TempBase::new("renamed-file");
+        store(&base.0, escalating_plan());
+        let original = storage::household_path(&base.0, "base-plan");
+        let renamed = storage::plans_dir(&base.0).join("Our plan.yaml");
+        fs::rename(&original, &renamed).unwrap();
+        let before = fs::read_to_string(&renamed).unwrap();
+
+        refresh_household(
+            &base.0,
+            &sitting("base-plan", YearMonth::new(2026, 12)),
+            YearMonth::new(2026, 12),
+        )
+        .unwrap();
+
+        assert!(!original.exists(), "no second copy");
+        assert_ne!(fs::read_to_string(&renamed).unwrap(), before);
+        let kept = refreshes_dir(&base.0, "base-plan").join("2026-01.yaml");
+        assert_eq!(fs::read_to_string(kept).unwrap(), before);
     }
 
     #[test]

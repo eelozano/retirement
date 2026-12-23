@@ -1048,6 +1048,14 @@ button.remove:disabled {
   font-size: 13px;
 }
 
+.banner.notice {
+  border: 1px solid var(--status-warn);
+}
+
+.banner.notice p {
+  margin: 2px 0;
+}
+
 .banner.critical {
   border: 1px solid var(--status-critical);
   color: var(--status-critical);
@@ -1580,6 +1588,23 @@ button.remove:disabled {
 .modal-close:hover {
   color: var(--text-primary);
   border-color: var(--muted);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.modal-destructive {
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--status-critical);
+  background: none;
+  color: var(--status-critical);
+  cursor: pointer;
 }
 
 /* Command palette (Cmd/Ctrl-K) — a search box over a short result list,

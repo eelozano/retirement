@@ -11,11 +11,17 @@
 //! it on the way in, so a balance is written down once however many
 //! scenarios a household keeps.
 //!
+//! The app names each file after the household in it, but a file can be
+//! renamed or duplicated outside the app. One file per household is in use —
+//! see `claim_on` — and everything that changes a household writes back to
+//! the file it was read from, never to a second one (#241).
+//!
 //! Functions take an explicit base directory so they are unit-testable
 //! without a Tauri runtime; commands.rs resolves the real, user-configurable
 //! base path (see settings.rs).
 
-use std::collections::BTreeSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -126,6 +132,9 @@ pub(crate) fn taken_ids(base: &Path) -> BTreeSet<String> {
     for path in household_file_paths(base).unwrap_or_default() {
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
             taken.insert(stem.to_string());
+            // The default macOS disk ignores case, so a new household's file
+            // would replace a renamed one that differs only in that.
+            taken.insert(stem.to_lowercase());
         }
         if let Ok(file) = load_household_file(&path) {
             taken.insert(file.id);
@@ -206,7 +215,10 @@ fn from_yaml<T: serde::de::DeserializeOwned>(yaml: &str) -> Result<T, String> {
 
 /// Atomic write: a temp file, the previous version kept as `.bak`, then a
 /// rename into place so a crash never leaves a torn file.
-pub fn save_household_file(base: &Path, file: &HouseholdFile) -> Result<(), String> {
+///
+/// `path` is `household_path` for a new household, and otherwise the file the
+/// household was read from, which need not be named after it.
+pub fn save_household_file(path: &Path, file: &HouseholdFile) -> Result<(), String> {
     if file.schema_version != SCHEMA_VERSION {
         return Err(format!(
             "household schema version {} does not match supported version {}",
@@ -216,19 +228,19 @@ pub fn save_household_file(base: &Path, file: &HouseholdFile) -> Result<(), Stri
     if file.id.trim().is_empty() {
         return Err("household is missing an id".to_string());
     }
-    let dir = plans_dir(base);
-    fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    }
 
-    let path = household_path(base, &file.id);
     let yaml = to_yaml(file).map_err(|e| format!("serializing household: {e}"))?;
 
     let tmp = path.with_extension("yaml.tmp");
     fs::write(&tmp, &yaml).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
     if path.exists() {
         let bak = path.with_extension("yaml.bak");
-        fs::copy(&path, &bak).map_err(|e| format!("backing up {}: {e}", path.display()))?;
+        fs::copy(path, &bak).map_err(|e| format!("backing up {}: {e}", path.display()))?;
     }
-    fs::rename(&tmp, &path).map_err(|e| format!("replacing {}: {e}", path.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("replacing {}: {e}", path.display()))?;
     Ok(())
 }
 
@@ -261,22 +273,99 @@ pub(crate) fn household_file_paths(base: &Path) -> Result<Vec<PathBuf>, String> 
     Ok(paths)
 }
 
-/// Every household on disk, in file order. Files that fail to parse are
-/// skipped rather than failing the whole read — the same silent-skip policy
-/// `list_plans` has always had.
-fn households(base: &Path) -> Result<Vec<(PathBuf, HouseholdFile)>, String> {
-    Ok(household_file_paths(base)?
-        .into_iter()
-        .filter_map(|path| load_household_file(&path).ok().map(|file| (path, file)))
-        .collect())
+/// A household file the app reads past, because another file holds the same
+/// household. Both are names within the plans directory. The frontend mirrors
+/// it as `IgnoredFile` in `src/lib/api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct IgnoredFile {
+    pub file: String,
+    /// The file in use instead.
+    pub used: String,
+    pub household_id: HouseholdId,
 }
 
-/// The household holding scenario `id`.
-pub(crate) fn household_of(base: &Path, id: &str) -> Result<HouseholdFile, String> {
+/// Which of several files holding household `id` is in use: the greatest of
+/// these. The file named after the household wins, being the only name the
+/// app gives. With none, the one written last; and among copies of the same
+/// moment, which is what Finder's "Duplicate" makes, the shortest name.
+fn claim_on(path: &Path, id: &str) -> (bool, bool, SystemTime, Reverse<usize>, Reverse<PathBuf>) {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let modified = fs::metadata(path)
+        .and_then(|m| m.modified())
+        .unwrap_or(UNIX_EPOCH);
+    (
+        stem == id,
+        stem.eq_ignore_ascii_case(id),
+        modified,
+        Reverse(stem.len()),
+        Reverse(path.to_path_buf()),
+    )
+}
+
+/// The household files in use, in file order.
+type InUse = Vec<(PathBuf, HouseholdFile)>;
+
+/// Splits the household files on disk into the one in use for each household
+/// and the rest. Files that fail to parse are skipped rather than failing the
+/// whole read — the same silent-skip policy `list_plans` has always had.
+fn sort_households(base: &Path) -> Result<(InUse, Vec<IgnoredFile>), String> {
+    let readable: InUse = household_file_paths(base)?
+        .into_iter()
+        .filter_map(|path| load_household_file(&path).ok().map(|file| (path, file)))
+        .collect();
+
+    let mut chosen: BTreeMap<HouseholdId, PathBuf> = BTreeMap::new();
+    for (path, file) in &readable {
+        let better = chosen
+            .get(&file.id)
+            .is_none_or(|best| claim_on(path, &file.id) > claim_on(best, &file.id));
+        if better {
+            chosen.insert(file.id.clone(), path.clone());
+        }
+    }
+
+    let name = |path: &Path| {
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let mut in_use = Vec::new();
+    let mut ignored = Vec::new();
+    for (path, file) in readable {
+        let used = &chosen[&file.id];
+        if *used == path {
+            in_use.push((path, file));
+        } else {
+            ignored.push(IgnoredFile {
+                file: name(&path),
+                used: name(used),
+                household_id: file.id,
+            });
+        }
+    }
+    Ok((in_use, ignored))
+}
+
+/// Every household on disk, each once, with the file it was read from.
+fn households(base: &Path) -> Result<InUse, String> {
+    Ok(sort_households(base)?.0)
+}
+
+/// The household files that are on disk but not in use, for the app to name
+/// on screen.
+pub fn ignored_files(base: &Path) -> Result<Vec<IgnoredFile>, String> {
+    Ok(sort_households(base)?.1)
+}
+
+/// The household holding scenario `id`, and the file it was read from.
+pub(crate) fn household_of(base: &Path, id: &str) -> Result<(PathBuf, HouseholdFile), String> {
     households(base)?
         .into_iter()
-        .map(|(_, file)| file)
-        .find(|file| file.scenario(id).is_some())
+        .find(|(_, file)| file.scenario(id).is_some())
         .ok_or_else(|| format!("no scenario {id:?} in any household"))
 }
 
@@ -323,13 +412,13 @@ pub fn list_plans(base: &Path) -> Result<Vec<PlanSummary>, String> {
 /// The household holding scenario `id` — the facts half, for the UI that
 /// says how old the balances are (#110).
 pub fn load_household(base: &Path, scenario_id: &str) -> Result<Household, String> {
-    Ok(household_of(base, scenario_id)?.household())
+    Ok(household_of(base, scenario_id)?.1.household())
 }
 
 /// Loads one scenario as a `Plan`: its household's facts composed with its
 /// own policy.
 pub fn load_plan(base: &Path, id: &str) -> Result<Plan, String> {
-    let file = household_of(base, id)?;
+    let (_, file) = household_of(base, id)?;
     compose_scenario(&file, id)
 }
 
@@ -373,7 +462,7 @@ pub fn save_plan(base: &Path, plan: &Plan) -> Result<(), String> {
     if plan.id.trim().is_empty() {
         return Err("plan is missing an id".to_string());
     }
-    let mut file = household_of(base, &plan.id)?;
+    let (path, mut file) = household_of(base, &plan.id)?;
     let (household, scenario) = decompose(plan, &file.household());
 
     for sibling in &mut file.scenarios {
@@ -389,7 +478,7 @@ pub fn save_plan(base: &Path, plan: &Plan) -> Result<(), String> {
         .expect("household_of found this scenario");
     *slot = scenario;
 
-    save_household_file(base, &HouseholdFile::new(household, file.scenarios))
+    save_household_file(&path, &HouseholdFile::new(household, file.scenarios))
 }
 
 /// Brings `sibling` into line with the household `saved` just described:
@@ -502,7 +591,8 @@ fn store_new_household(base: &Path, mut plan: Plan) -> Result<Plan, String> {
 
     let skeleton = empty_household(id, plan.name.clone(), plan.sim_config.start);
     let (household, scenario) = decompose(&plan, &skeleton);
-    save_household_file(base, &HouseholdFile::new(household, vec![scenario]))?;
+    let path = household_path(base, &plan.id);
+    save_household_file(&path, &HouseholdFile::new(household, vec![scenario]))?;
     Ok(plan)
 }
 
@@ -510,7 +600,7 @@ fn store_new_household(base: &Path, mut plan: Plan) -> Result<Plan, String> {
 /// policy, a new name and a fresh id. No balances are copied, because there
 /// were never two copies of them to begin with.
 pub fn duplicate_plan(base: &Path, id: &str, new_name: &str) -> Result<Plan, String> {
-    let mut file = household_of(base, id)?;
+    let (path, mut file) = household_of(base, id)?;
     let mut copy = file
         .scenario(id)
         .ok_or_else(|| format!("no scenario {id:?}"))?
@@ -519,25 +609,29 @@ pub fn duplicate_plan(base: &Path, id: &str, new_name: &str) -> Result<Plan, Str
     copy.name = new_name.to_string();
     let plan = compose(&file.household(), &copy).map_err(|e| e.to_string())?;
     file.scenarios.push(copy);
-    save_household_file(base, &file)?;
+    save_household_file(&path, &file)?;
     Ok(plan)
 }
 
-/// Removes a scenario. When it was the household's last, the whole file
-/// moves into `.trash` rather than being unlinked — the same
-/// never-actually-delete posture as the storage-relocation migration in
-/// `migrate.rs`, but landing outside the plans directory so deleted
-/// households don't linger among the live ones.
+/// Removes a scenario, after snapshotting the household — every time, not
+/// once a session like the pre-edit snapshot. A scenario cut out of the file
+/// survives only in the `.bak`, which the next save but one overwrites
+/// (#240). A snapshot that can't be taken stops the delete.
+///
+/// When it was the household's last, the whole file moves into `.trash`
+/// rather than being unlinked — the same never-actually-delete posture as the
+/// storage-relocation migration in `migrate.rs`, but landing outside the
+/// plans directory so deleted households don't linger among the live ones.
 pub fn delete_plan(base: &Path, id: &str) -> Result<(), String> {
-    let Ok(mut file) = household_of(base, id) else {
+    let Ok((path, mut file)) = household_of(base, id) else {
         return Ok(());
     };
+    snapshot_plan(base, id)?;
     file.scenarios.retain(|s| s.id != id);
     if !file.scenarios.is_empty() {
-        return save_household_file(base, &file);
+        return save_household_file(&path, &file);
     }
 
-    let path = household_path(base, &file.id);
     let dir = trash_dir(base);
     fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let dest = dir.join(format!("{}-{}.yaml", file.id, iso_stamp_now()));
@@ -550,28 +644,33 @@ pub fn delete_plan(base: &Path, id: &str) -> Result<(), String> {
 /// because that is what the caller has; a no-op if that scenario has no
 /// household on disk.
 pub fn snapshot_plan(base: &Path, scenario_id: &str) -> Result<(), String> {
-    let Ok(file) = household_of(base, scenario_id) else {
+    let Ok((path, file)) = household_of(base, scenario_id) else {
         return Ok(());
     };
-    let path = household_path(base, &file.id);
-    if !path.exists() {
-        return Ok(());
-    }
     let dir = history_dir(base, &file.id);
     fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let dest = dir.join(format!("{}.yaml", iso_stamp_now()));
+    // A stamp is only as fine as a millisecond: wait one out rather than
+    // replace the snapshot that has it.
+    let mut dest = dir.join(format!("{}.yaml", iso_stamp_now()));
+    while dest.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        dest = dir.join(format!("{}.yaml", iso_stamp_now()));
+    }
     fs::copy(&path, &dest).map_err(|e| format!("snapshotting {}: {e}", path.display()))?;
-    prune_history(&dir)
+    prune_history(&dir, &dest)
 }
 
-fn prune_history(dir: &Path) -> Result<(), String> {
+/// Removes the oldest snapshots past the cap, by name. `taken`, the one just
+/// written, counts towards the cap but is never removed, whatever its name
+/// sorts after.
+fn prune_history(dir: &Path, taken: &Path) -> Result<(), String> {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|e| format!("reading {}: {e}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("yaml"))
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("yaml") && p != taken)
         .collect();
     entries.sort();
-    while entries.len() > MAX_SNAPSHOTS_PER_HOUSEHOLD {
+    while entries.len() >= MAX_SNAPSHOTS_PER_HOUSEHOLD {
         let oldest = entries.remove(0);
         fs::remove_file(&oldest).map_err(|e| format!("pruning {}: {e}", oldest.display()))?;
     }
@@ -581,7 +680,7 @@ fn prune_history(dir: &Path) -> Result<(), String> {
 /// The snapshot timestamps of the household holding `scenario_id`, newest
 /// first — the stem of each `<timestamp>.yaml` file in its history folder.
 pub fn list_snapshots(base: &Path, scenario_id: &str) -> Result<Vec<String>, String> {
-    let Ok(file) = household_of(base, scenario_id) else {
+    let Ok((_, file)) = household_of(base, scenario_id) else {
         return Ok(Vec::new());
     };
     let dir = history_dir(base, &file.id);
@@ -606,11 +705,11 @@ pub fn list_snapshots(base: &Path, scenario_id: &str) -> Result<Vec<String>, Str
 /// Returns the scenario the caller was on, or the restored household's first
 /// if that scenario did not exist yet at `timestamp`.
 pub fn restore_snapshot(base: &Path, scenario_id: &str, timestamp: &str) -> Result<Plan, String> {
-    let current = household_of(base, scenario_id)?;
+    let (path, current) = household_of(base, scenario_id)?;
     let snapshot_path = history_dir(base, &current.id).join(format!("{timestamp}.yaml"));
     let restored = load_household_file(&snapshot_path)?;
     snapshot_plan(base, scenario_id)?;
-    save_household_file(base, &restored)?;
+    save_household_file(&path, &restored)?;
 
     let id = match restored.scenario(scenario_id) {
         Some(_) => scenario_id.to_string(),
@@ -638,6 +737,11 @@ pub(crate) fn copy_new(from: &Path, to: &Path) -> Result<(), String> {
         drop(dest);
         let _ = fs::remove_file(to);
         return Err(failed(e));
+    }
+    // When it was last written goes with it, where the disk allows: that is
+    // what decides between two files holding one household (`claim_on`).
+    if let Ok(modified) = source.metadata().and_then(|m| m.modified()) {
+        let _ = dest.set_modified(modified);
     }
     Ok(())
 }
@@ -948,7 +1052,7 @@ mod tests {
         let reloaded = load_plan(&base.0, &sibling.id).unwrap();
         assert!(reloaded.accounts.iter().all(|a| a.id != "jordan-roth"));
 
-        let file = household_of(&base.0, &sibling.id).unwrap();
+        let (_, file) = household_of(&base.0, &sibling.id).unwrap();
         for scenario in &file.scenarios {
             assert!(
                 !scenario.accounts.contains_key("jordan-roth"),
@@ -1416,6 +1520,57 @@ mod tests {
         delete_plan(&base.0, "base-plan").unwrap();
     }
 
+    /// The pre-edit snapshot is once per session, so a scenario branched
+    /// after it is in no snapshot at all until the delete takes its own, and
+    /// the `.bak` the delete leaves is gone two saves later (#240).
+    #[test]
+    fn a_deleted_scenario_is_restored_from_its_snapshot_after_two_edits() {
+        let base = TempBase::new("delete-restore");
+        let mut plan = seed(&base.0);
+        snapshot_plan(&base.0, "base-plan").unwrap();
+        let branch = duplicate_plan(&base.0, "base-plan", "Retire early").unwrap();
+
+        delete_plan(&base.0, &branch.id).unwrap();
+        for inflation in [0.031, 0.032] {
+            plan.assumptions.inflation = inflation;
+            save_plan(&base.0, &plan).unwrap();
+        }
+        assert!(load_plan(&base.0, &branch.id).is_err(), "it is gone");
+
+        let newest = list_snapshots(&base.0, "base-plan").unwrap().remove(0);
+        restore_snapshot(&base.0, "base-plan", &newest).unwrap();
+        let restored = load_plan(&base.0, &branch.id).unwrap();
+        assert_eq!(restored.name, "Retire early");
+        assert_eq!(
+            serde_json::to_value(&restored).unwrap(),
+            serde_json::to_value(&branch).unwrap()
+        );
+    }
+
+    /// Pruning goes by name, and a clock that was set back, or a snapshot
+    /// synced from a machine that runs ahead, leaves names that sort after
+    /// the one being taken.
+    #[test]
+    fn the_snapshot_a_delete_takes_survives_pruning() {
+        let base = TempBase::new("delete-prune");
+        seed(&base.0);
+        let branch = duplicate_plan(&base.0, "base-plan", "Retire early").unwrap();
+        let dir = history_dir(&base.0, "base-plan");
+        fs::create_dir_all(&dir).unwrap();
+        for n in 0..MAX_SNAPSHOTS_PER_HOUSEHOLD {
+            fs::write(dir.join(format!("9999-01-01T00-00-00-{n:03}Z.yaml")), "").unwrap();
+        }
+
+        delete_plan(&base.0, &branch.id).unwrap();
+
+        let stamps = list_snapshots(&base.0, "base-plan").unwrap();
+        assert_eq!(stamps.len(), MAX_SNAPSHOTS_PER_HOUSEHOLD);
+        let taken = stamps.last().unwrap();
+        assert!(!taken.starts_with("9999"), "the new one was pruned");
+        let snapshot = load_household_file(&dir.join(format!("{taken}.yaml"))).unwrap();
+        assert!(snapshot.scenario(&branch.id).is_some());
+    }
+
     #[test]
     fn snapshot_plan_is_noop_without_an_existing_file() {
         let base = TempBase::new("snapshot-noop");
@@ -1520,6 +1675,198 @@ mod tests {
             restored.id, "base-plan",
             "the scenario we were on did not exist yet, so the first one opens"
         );
+    }
+
+    /// Sets `alex-401k`'s balance and saves.
+    fn save_balance(base: &Path, plan: &Plan, balance: f64) {
+        let mut edited = plan.clone();
+        edited
+            .accounts
+            .iter_mut()
+            .find(|a| a.id == "alex-401k")
+            .unwrap()
+            .balance = balance;
+        save_plan(base, &edited).unwrap();
+    }
+
+    /// Finder's "Duplicate" names a copy so that it sorts before the original.
+    /// The app read the copy and saved to the original, so one save put the
+    /// copy's old balance over a newer one (#241).
+    #[test]
+    fn an_older_copy_beside_the_original_is_neither_read_nor_written() {
+        let base = TempBase::new("finder-copy");
+        let plan = seed(&base.0);
+        let copy = plans_dir(&base.0).join("base-plan copy.yaml");
+        fs::copy(household_path(&base.0, "base-plan"), &copy).unwrap();
+        let copied = fs::read(&copy).unwrap();
+
+        save_balance(&base.0, &plan, 411_000.0);
+        let mut reloaded = load_plan(&base.0, "base-plan").unwrap();
+        assert_eq!(account(&reloaded, "alex-401k").balance, 411_000.0);
+
+        reloaded.assumptions.inflation = 0.035;
+        save_plan(&base.0, &reloaded).unwrap();
+        let reloaded = load_plan(&base.0, "base-plan").unwrap();
+        assert_eq!(reloaded.assumptions.inflation, 0.035);
+        assert_eq!(account(&reloaded, "alex-401k").balance, 411_000.0);
+        assert_eq!(list_plans(&base.0).unwrap().len(), 1);
+        assert_eq!(fs::read(&copy).unwrap(), copied, "the copy was written to");
+    }
+
+    fn file_names(base: &Path) -> Vec<String> {
+        household_file_paths(base)
+            .unwrap()
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn ignored(base: &Path) -> Vec<(String, String)> {
+        ignored_files(base)
+            .unwrap()
+            .into_iter()
+            .map(|i| (i.file, i.used))
+            .collect()
+    }
+
+    fn written_at(path: &Path, seconds: u64) {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_stray_copy_is_named_with_the_file_used_instead() {
+        let base = TempBase::new("named-copy");
+        seed(&base.0);
+        for copy in ["base-plan copy.yaml", "base-plan 2.yaml"] {
+            let copy = plans_dir(&base.0).join(copy);
+            fs::copy(household_path(&base.0, "base-plan"), &copy).unwrap();
+            // Edited since, by hand: still not the one in use.
+            written_at(&copy, 4_000_000_000);
+        }
+
+        assert_eq!(
+            ignored_files(&base.0).unwrap(),
+            ["base-plan 2.yaml", "base-plan copy.yaml"].map(|file| IgnoredFile {
+                file: file.to_string(),
+                used: "base-plan.yaml".to_string(),
+                household_id: "base-plan".to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_folder_without_stray_copies_ignores_nothing() {
+        let base = TempBase::new("no-strays");
+        seed(&base.0);
+        duplicate_plan(&base.0, "base-plan", "Retire early").unwrap();
+        create_sample_plan(&base.0, YearMonth::new(2026, 1)).unwrap();
+        snapshot_plan(&base.0, "base-plan").unwrap();
+
+        assert!(ignored(&base.0).is_empty());
+        let households: Vec<_> = list_plans(&base.0)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.household_id)
+            .collect();
+        assert_eq!(households, ["base-plan", "base-plan", "example-household"]);
+    }
+
+    /// The only file holding a household opens whatever it is called, and
+    /// every operation that changes it changes that file: writing
+    /// `<id>.yaml` beside it would make the second copy this is all about.
+    #[test]
+    fn a_renamed_file_that_is_the_only_one_is_used_and_written_back_to() {
+        let base = TempBase::new("renamed");
+        let plan = seed(&base.0);
+        let renamed = plans_dir(&base.0).join("Our plan.yaml");
+        fs::rename(household_path(&base.0, "base-plan"), &renamed).unwrap();
+
+        save_balance(&base.0, &plan, 411_000.0);
+        let branch = duplicate_plan(&base.0, "base-plan", "Retire early").unwrap();
+        snapshot_plan(&base.0, "base-plan").unwrap();
+        let before = list_snapshots(&base.0, "base-plan").unwrap().remove(0);
+        delete_plan(&base.0, &branch.id).unwrap();
+        restore_snapshot(&base.0, "base-plan", &before).unwrap();
+
+        assert_eq!(file_names(&base.0), ["Our plan.yaml"]);
+        assert!(ignored(&base.0).is_empty());
+        let reloaded = load_plan(&base.0, &branch.id).unwrap();
+        assert_eq!(account(&reloaded, "alex-401k").balance, 411_000.0);
+
+        delete_plan(&base.0, &branch.id).unwrap();
+        delete_plan(&base.0, "base-plan").unwrap();
+        assert!(file_names(&base.0).is_empty());
+        assert!(list_plans(&base.0).unwrap().is_empty());
+        assert_eq!(fs::read_dir(trash_dir(&base.0)).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn of_two_renamed_files_the_last_written_is_used() {
+        let base = TempBase::new("two-renamed");
+        let plan = seed(&base.0);
+        let original = plans_dir(&base.0).join("Our plan.yaml");
+        fs::rename(household_path(&base.0, "base-plan"), &original).unwrap();
+        let copy = plans_dir(&base.0).join("Our plan copy.yaml");
+        fs::copy(&original, &copy).unwrap();
+
+        // Finder's copy keeps the time: the shorter name is the original.
+        written_at(&original, 1_000_000);
+        written_at(&copy, 1_000_000);
+        assert_eq!(
+            ignored(&base.0),
+            [("Our plan copy.yaml".into(), "Our plan.yaml".into())]
+        );
+
+        // And it stays the one in use once it is saved.
+        save_balance(&base.0, &plan, 411_000.0);
+        let reloaded = load_plan(&base.0, "base-plan").unwrap();
+        assert_eq!(account(&reloaded, "alex-401k").balance, 411_000.0);
+        assert_eq!(
+            ignored(&base.0),
+            [("Our plan copy.yaml".into(), "Our plan.yaml".into())]
+        );
+        assert_eq!(file_names(&base.0).len(), 2);
+
+        written_at(&copy, 4_000_000_000);
+        assert_eq!(
+            ignored(&base.0),
+            [("Our plan.yaml".into(), "Our plan copy.yaml".into())]
+        );
+    }
+
+    /// On a disk that ignores case, `base-plan.yaml` and `Base-Plan.yaml` are
+    /// one file, so a new household must not take that name.
+    #[test]
+    fn a_new_household_does_not_replace_a_renamed_file() {
+        let base = TempBase::new("case");
+        seed(&base.0);
+        let renamed = plans_dir(&base.0).join("Base-Plan.yaml");
+        fs::rename(household_path(&base.0, "base-plan"), &renamed).unwrap();
+        let text = fs::read_to_string(&renamed)
+            .unwrap()
+            .replace("base-plan", "another");
+        fs::write(&renamed, &text).unwrap();
+
+        let created = seed(&base.0);
+
+        assert_ne!(created.id, "base-plan");
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), text);
+    }
+
+    /// The other side of `claim_on`: every file the app writes is named after
+    /// the household in it. The committed demo household, which `pnpm demo`
+    /// copies in as it is, has to be as well. The migrations have their own
+    /// test in `migrate.rs`.
+    #[test]
+    fn the_demo_household_is_named_after_its_file() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/demo/demo-household.yaml");
+        assert_eq!(load_household_file(&path).unwrap().id, "demo-household");
     }
 
     #[test]

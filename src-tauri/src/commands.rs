@@ -349,6 +349,13 @@ pub fn list_plans(app: tauri::AppHandle) -> Result<Vec<PlanSummary>, String> {
         .collect())
 }
 
+/// Household files in the plans directory that the app is not using because
+/// another holds the same household, for the frontend to name (#241).
+#[tauri::command]
+pub fn list_ignored_files(app: tauri::AppHandle) -> Result<Vec<storage::IgnoredFile>, String> {
+    storage::ignored_files(&plans_base_dir(&app)?)
+}
+
 /// The household behind a scenario: its facts, and the month its balances
 /// are as of. The `Plan` a scenario composes to carries the balances
 /// themselves, but not how old they are — that lives here, and is what the
@@ -387,7 +394,8 @@ pub fn duplicate_plan(app: tauri::AppHandle, id: String, new_name: String) -> Re
 /// example household on first run could not get rid of it without first
 /// duplicating it. Deletion is still not destruction: deleting a household's
 /// last scenario moves its whole file to `.trash`, and deleting any other
-/// leaves the household's facts where they are.
+/// leaves the household's facts where they are. Both snapshot the household
+/// first, outside `SnapshotState`'s once-per-session gate.
 #[tauri::command]
 pub fn delete_plan(app: tauri::AppHandle, id: String) -> Result<(), String> {
     storage::delete_plan(&plans_base_dir(&app)?, &id)

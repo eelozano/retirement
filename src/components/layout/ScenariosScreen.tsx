@@ -4,6 +4,8 @@ import { usePlanStore } from "../../store/planStore";
 import type { Plan } from "../../types/generated/Plan";
 import { InfoTooltip } from "../inputs/fields";
 import { ComparisonView } from "./ComparisonView";
+import { useIgnoredFiles } from "./IgnoredFilesNotice";
+import { Modal } from "./Modal";
 import { ScenarioChanges, useScenarioPlans } from "./ScenarioChanges";
 
 // The scenarios destination: manage the scenario list (switch, duplicate,
@@ -50,6 +52,67 @@ function Changes(props: { plan: Plan | undefined; reference: Plan | undefined })
   return <ScenarioChanges plan={plan} reference={reference} />;
 }
 
+/** Asks before a scenario is deleted, naming it, and says where it can be
+ * got back from (#240). The household's last scenario is a different thing to
+ * lose: the whole household goes, and the app has no list to restore it from. */
+function ConfirmDelete(props: {
+  scenario: PlanSummary;
+  household: HouseholdGroup;
+  onCancel: () => void;
+  onDelete: () => void;
+}) {
+  const { scenario, household } = props;
+  const last = household.scenarios.length === 1;
+  // Other files holding this household. One takes over once the one in use
+  // is gone, which has to be said before it looks like the delete failed.
+  const copies = useIgnoredFiles().filter((f) => f.household_id === household.id);
+  return (
+    <Modal
+      open
+      onClose={props.onCancel}
+      title={`Delete “${scenario.name}”?`}
+      closeLabel="Cancel"
+      actions={
+        <button type="button" className="modal-destructive" onClick={props.onDelete}>
+          Delete
+        </button>
+      }
+    >
+      {last ? (
+        <>
+          <p>
+            This is the only scenario of {household.name}, so the household goes with it,
+            balances included. Its file is moved to the hidden .trash folder inside the
+            plans folder. The app can't bring it back by itself.
+          </p>
+          {copies.length > 0 && (
+            <p>
+              The plans folder also holds {copies.map((c) => `“${c.file}”`).join(", ")},
+              with the same household in it, so the app will open{" "}
+              {copies.length === 1 ? "that file" : "one of those files"} next. Move{" "}
+              {copies.length === 1 ? "it" : "them"} out of the folder first if the
+              household should be gone.
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <p>
+            The scenario is removed from {household.name}. The balances and the other
+            scenarios stay.
+          </p>
+          <p>
+            A snapshot is taken first. To get the scenario back, open Settings with this
+            household open, and under Snapshot history restore the one dated when you
+            deleted it. A restore returns the whole household to that moment, undoing
+            later changes too.
+          </p>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 export function ScenariosScreen() {
   const scenarios = usePlanStore((s) => s.scenarios);
   const plan = usePlanStore((s) => s.plan);
@@ -58,6 +121,7 @@ export function ScenariosScreen() {
   const deleteScenario = usePlanStore((s) => s.deleteScenario);
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState<PlanSummary | null>(null);
   const planFor = useScenarioPlans(scenarios, plan);
 
   useEffect(() => {
@@ -77,6 +141,7 @@ export function ScenariosScreen() {
 
   const groups = groupByHousehold(scenarios);
   const activeHousehold = groups.find((g) => g.scenarios.some((s) => s.id === plan.id));
+  const deletingFrom = groups.find((g) => g.id === deleting?.household_id);
 
   return (
     <main className="charts">
@@ -133,13 +198,9 @@ export function ScenariosScreen() {
                     )}
                     {/* Enabled even for the last scenario: refusing that (#103)
                         left anyone handed the example household unable to get rid
-                        of it. Deleting a household's last scenario returns to the
-                        welcome screen, and its file moves to .trash either way. */}
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => run(() => deleteScenario(s.id))}
-                    >
+                        of it. Deleting the last scenario there is returns to the
+                        welcome screen, and the household's file moves to .trash. */}
+                    <button type="button" disabled={busy} onClick={() => setDeleting(s)}>
                       Delete
                     </button>
                   </li>
@@ -171,6 +232,18 @@ export function ScenariosScreen() {
       </section>
 
       {scenarios.length > 1 && <ComparisonView />}
+
+      {deleting && deletingFrom && (
+        <ConfirmDelete
+          scenario={deleting}
+          household={deletingFrom}
+          onCancel={() => setDeleting(null)}
+          onDelete={() => {
+            setDeleting(null);
+            run(() => deleteScenario(deleting.id));
+          }}
+        />
+      )}
     </main>
   );
 }
