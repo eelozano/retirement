@@ -173,6 +173,7 @@ retirement/
 │   │   ├── tax_figures.rs     # tax-figures.yaml: load, save, copy
 │   │   ├── settings.rs        # settings.json; RETIREMENT_DATA_DIR
 │   │   ├── migrate.rs         # copy-forward migrations
+│   │   ├── released_files.rs  # test only: what released files project to
 │   │   └── pdf.rs             # macOS: headless paginated PDF of the report
 │   ├── tests/demo_fixtures.rs # generates and checks fixtures/demo/
 │   └── tauri.conf.json
@@ -192,8 +193,9 @@ retirement/
 │   │                          # warnings, whatIf, returns, yearBoundary, …
 │   └── types/generated/       # ts-rs output — never hand-edited
 ├── fixtures/demo/             # the committed, invented demo household, its
-│                              # golden projections, and screens/: what the engine
-│                              # returns for it, as JSON the screen tests render
+│                              # golden projections, screens/: what the engine
+│                              # returns for it, as JSON the screen tests render,
+│                              # and released/: the file as each release shipped it
 ├── scripts/
 │   ├── warm-actool.sh         # release bundling workaround; see CLAUDE.md
 │   └── build-historical-data.mjs # ie_data.xls → crates/engine/data/
@@ -1313,7 +1315,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 
 - **A new trait impl.** The historical-sequence `ReturnModel` this predicted landed as `HistoricalReturns` with no trait change. It is built per start year instead of reading the start year from `path_id`, because each cohort needs its own price level too, and a blended per-strategy series carries that year's real cross-asset correlation for free. The ordered `DrawdownStrategy` this predicted — `PhasedDrawdown` — did land as another impl behind the trait, which gained one defaulted method (`phase`) so a snapshot can name the phase in force. A second kind of phase, the MAGI target (#187), landed inside that impl with no trait change: one more field on `WithdrawalResult` carries its overrun out to `settle`.
 - **A new step.** A behavior that moves money because the calendar says so — as RMDs do — is a function over `PeriodState` in `sim/period.rs`, placed in the pipeline where its money has to be. One that feeds the period's income runs before `settle`, so it is inside the single tax pass.
-- **A new field.** Schema changes go through the `*Wire` deserializers (`AccountWire`, `AssumptionsWire`, `PersonWire`) with `#[serde(default)]`, so a file written before the field loads as exactly what it meant and projects identically. That pattern is well established, and none of the extensions below needs a breaking schema change. Each new fact or choice has two possible homes since #109: a figure read off a statement — a loan balance, a property value — goes on the household with a dated observation, and a choice or an assumption — an appreciation rate, a sale year — goes on the scenario. An observation on the scenario side, or a scenario variable on the household, is the mistake to look for in review.
+- **A new field.** Schema changes go through the `*Wire` deserializers (`AccountWire`, `AssumptionsWire`, `PersonWire`) with `#[serde(default)]`, so a file written before the field loads as exactly what it meant and projects identically. That pattern is well established, and none of the extensions below needs a breaking schema change. `src-tauri/src/released_files.rs` opens the demo file of each release since v0.6, as that release committed it, and pins what it projects to (#282); it catches only a default those files happen to exercise, so a new one still needs a test of its own. Each new fact or choice has two possible homes since #109: a figure read off a statement — a loan balance, a property value — goes on the household with a dated observation, and a choice or an assumption — an appreciation rate, a sale year — goes on the scenario. An observation on the scenario side, or a scenario variable on the household, is the mistake to look for in review.
 - **Tests for tax law.** The golden-file and property tests pin engine *mechanics*; they say nothing about whether a threshold is right. Anything that models a rule of tax law lands with hand-computed micro-cases in the style of `strategies/tax.rs`'s test module, where the arithmetic is checkable by reading.
 
 ### Where the current design pushes back
