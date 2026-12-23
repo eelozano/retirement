@@ -42,11 +42,25 @@ pub(crate) fn household_path(base: &Path, id: &str) -> PathBuf {
     plans_dir(base).join(format!("{id}.yaml"))
 }
 
+const HISTORY: &str = ".history";
+const REFRESHES: &str = ".refreshes";
+
+/// The folders under `plans/` that keep files for a household in a folder
+/// named by its id. A change of storage folder brings them along, and an id
+/// with a folder in either is never given out again (#244).
+pub(crate) const KEPT_BY_ID: [&str; 2] = [HISTORY, REFRESHES];
+
 /// Per-household bounded snapshot history:
 /// `plans/.history/<household id>/<timestamp>.yaml`. A snapshot is the whole
 /// file, so a restore brings back the balances and every scenario together.
 fn history_dir(base: &Path, household_id: &str) -> PathBuf {
-    plans_dir(base).join(".history").join(household_id)
+    plans_dir(base).join(HISTORY).join(household_id)
+}
+
+/// Where `refresh` keeps the household as it stood before each refresh:
+/// `plans/.refreshes/<household id>/`.
+pub(crate) fn refreshes_dir(base: &Path, household_id: &str) -> PathBuf {
+    plans_dir(base).join(REFRESHES).join(household_id)
 }
 
 /// Where deleted households and legacy `.yaml.deleted` files are relocated
@@ -127,6 +141,11 @@ pub(crate) fn person_ids(names: &[&str]) -> Vec<String> {
 /// scenario ids (which `settings.json` records as the active plan, and
 /// which the frontend passes back). One namespace, because a scenario id
 /// has to identify a scenario across every household on disk.
+///
+/// History outlives its household, so its folder names are spoken for too:
+/// a new household given a deleted one's id would list that one's snapshots,
+/// and restoring one would replace it. Going by the folder name holds when
+/// the household's file is gone or can't be read.
 pub(crate) fn taken_ids(base: &Path) -> BTreeSet<String> {
     let mut taken = BTreeSet::new();
     for path in household_file_paths(base).unwrap_or_default() {
@@ -139,6 +158,14 @@ pub(crate) fn taken_ids(base: &Path) -> BTreeSet<String> {
         if let Ok(file) = load_household_file(&path) {
             taken.insert(file.id);
             taken.extend(file.scenarios.into_iter().map(|s| s.id));
+        }
+    }
+    for kind in KEPT_BY_ID {
+        let Ok(entries) = fs::read_dir(plans_dir(base).join(kind)) else {
+            continue;
+        };
+        for name in entries.filter_map(|e| e.ok()).map(|e| e.file_name()) {
+            taken.insert(name.to_string_lossy().to_lowercase());
         }
     }
     taken
@@ -260,11 +287,16 @@ pub fn load_household_file(path: &Path) -> Result<HouseholdFile, String> {
 }
 
 pub(crate) fn household_file_paths(base: &Path) -> Result<Vec<PathBuf>, String> {
-    let dir = plans_dir(base);
+    yaml_files(&plans_dir(base))
+}
+
+/// The `.yaml` files directly in `dir`, in name order; none when there is no
+/// such folder.
+pub(crate) fn yaml_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     if !dir.exists() {
         return Ok(Vec::new());
     }
-    let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|e| format!("reading {}: {e}", dir.display()))?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("yaml"))
@@ -1569,6 +1601,46 @@ mod tests {
         assert!(!taken.starts_with("9999"), "the new one was pruned");
         let snapshot = load_household_file(&dir.join(format!("{taken}.yaml"))).unwrap();
         assert!(snapshot.scenario(&branch.id).is_some());
+    }
+
+    /// Gives the example household a snapshot, then a new one the same name.
+    /// What it must not get is the first one's id, and with it the history.
+    fn assert_the_id_is_not_given_again(base: &Path) {
+        let next = create_plan(base, engine::presets::seed_plan()).unwrap();
+        assert_ne!(next.id, "base-plan");
+        assert!(list_snapshots(base, &next.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_new_household_never_takes_a_deleted_ones_history() {
+        let base = TempBase::new("reused-id");
+        seed(&base.0);
+        delete_plan(&base.0, "base-plan").unwrap();
+
+        assert_the_id_is_not_given_again(&base.0);
+    }
+
+    /// The file that owned the history is no help: it can't be read, and is
+    /// no longer named for its id.
+    #[test]
+    fn history_holds_its_id_when_the_household_cannot_be_read() {
+        let base = TempBase::new("reused-id-unreadable");
+        seed(&base.0);
+        snapshot_plan(&base.0, "base-plan").unwrap();
+        fs::write(plans_dir(&base.0).join("Our plan.yaml"), "not a household").unwrap();
+        fs::remove_file(household_path(&base.0, "base-plan")).unwrap();
+
+        assert_the_id_is_not_given_again(&base.0);
+    }
+
+    /// Copies kept before a refresh hold an id too, whatever case the folder
+    /// is in.
+    #[test]
+    fn refresh_copies_hold_their_id() {
+        let base = TempBase::new("reused-id-refreshes");
+        fs::create_dir_all(plans_dir(&base.0).join(".refreshes").join("Base-Plan")).unwrap();
+
+        assert_the_id_is_not_given_again(&base.0);
     }
 
     #[test]

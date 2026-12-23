@@ -42,7 +42,7 @@
 //! keep the two in step.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use engine::model::{
     AccountId, ContributionId, ContributionRule, HouseholdFile, Observation, Plan, PlanId,
@@ -50,21 +50,7 @@ use engine::model::{
 };
 use serde::Deserialize;
 
-use crate::storage;
-
-/// Where the household is copied to, whole, immediately before a refresh
-/// rewrites it: `plans/.refreshes/<household id>/<the as-of it is leaving>.yaml`.
-///
-/// Deliberately **not** pruned, unlike `.history`. Each copy is the
-/// projection the household was living with the last time they looked,
-/// which is the baseline a plan-versus-actual view would need, and it exists
-/// at exactly the moments that matter. A household refreshed
-/// quarterly for thirty years leaves 120 files of a few kilobytes each.
-fn refreshes_dir(base: &Path, household_id: &str) -> PathBuf {
-    storage::plans_dir(base)
-        .join(".refreshes")
-        .join(household_id)
-}
+use crate::storage::{self, refreshes_dir};
 
 /// What the Refresh screen sends back: the month, the balances read off
 /// statements, the statement's Social Security figures, and the rates the
@@ -346,11 +332,18 @@ pub fn refresh_household(
     Ok(plan)
 }
 
+/// Copies the household, whole, immediately before a refresh rewrites it, to
 /// `plans/.refreshes/<id>/<old as-of>.yaml`. Named for the as-of it is
 /// leaving rather than for the wall clock, because that is what identifies
 /// the projection inside it. Two refreshes in the same month — allowed, and
 /// what a correction the following week looks like — disambiguate with a
 /// timestamp rather than overwrite: no copy is ever lost.
+///
+/// Deliberately **not** pruned, unlike `.history`. Each copy is the
+/// projection the household was living with the last time they looked,
+/// which is the baseline a plan-versus-actual view would need, and it exists
+/// at exactly the moments that matter. A household refreshed
+/// quarterly for thirty years leaves 120 files of a few kilobytes each.
 fn keep_pre_refresh_copy(
     base: &Path,
     source: &Path,
@@ -461,6 +454,7 @@ mod tests {
     use engine::model::{compose, Contribution, GrowthRule, OneTimeContribution, Plan, StepUp};
 
     use super::*;
+    use std::path::PathBuf;
 
     struct TempBase(PathBuf);
 
