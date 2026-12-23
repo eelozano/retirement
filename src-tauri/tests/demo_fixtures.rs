@@ -37,7 +37,7 @@ use engine::model::{
     StackSource, StateCode, StepUp, StreamBoundary, StreamDirection, StreamKind, YearMonth,
     SCHEMA_VERSION,
 };
-use engine::presets::{default_assumptions, presets};
+use engine::presets::{default_assumptions, presets, Presets};
 use engine::BacktestResult;
 use serde::Serialize;
 use serde_json::Value;
@@ -857,9 +857,8 @@ fn screens_dir() -> PathBuf {
 
 /// What the frontend's screens are rendered from: one plan and every result
 /// the screens fetch for it, written in the shape Tauri's IPC hands the
-/// frontend. `strategy_stock_share` stands in for the whole `Presets` bundle,
-/// whose state-tax tables would be most of the file and which no screen under
-/// test reads.
+/// frontend. `presets` leaves out the state-tax tables, which would be most of
+/// the file and which a screen reads only when its state is changed.
 #[derive(Serialize)]
 struct ScreenFixture {
     plan: Plan,
@@ -870,7 +869,7 @@ struct ScreenFixture {
     backtest: BacktestResult,
     /// The start year the History screen opens first: its worst.
     cohort: engine::CohortDetail,
-    strategy_stock_share: engine::model::StrategyRates,
+    presets: Presets,
 }
 
 /// The start year History opens first — `rankedCohorts(...)[0]` in
@@ -923,13 +922,18 @@ fn screen_fixture(plan: Plan, monte_carlo: bool) -> ScreenFixture {
     let year = worst_start_year(&backtest).expect("history has a start year with an outcome");
     let cohort = engine::run_backtest_cohort(&plan, &figures, year)
         .expect("the worst start year is inside the bundled history");
+    let presets = Presets {
+        tax_figures: figures,
+        state_tax_profiles: Default::default(),
+        ..presets()
+    };
     ScreenFixture {
         plan,
         projection,
         monte_carlo,
         backtest,
         cohort,
-        strategy_stock_share: engine::presets::strategy_stock_share(),
+        presets,
     }
 }
 
