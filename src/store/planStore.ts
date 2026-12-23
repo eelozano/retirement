@@ -52,7 +52,7 @@ const DEBOUNCE_MS = 300;
 // The path count is a user setting (Settings → Simulation), because the
 // success rate is only as precise as the sample behind it: at 1,000 paths the
 // standard error near a 90% success rate is about a percentage point. Higher
-// counts cost real time — 100,000 paths is ~5s against the seed plan, where
+// counts cost real time — 100,000 paths is ~3s against the seed plan, where
 // the deterministic projection is a few milliseconds — so the two runs are
 // never awaited together (see `startMonteCarlo`), and past
 // `MonteCarloLimits.auto_run_max_paths` an edit only marks the last result
@@ -209,7 +209,7 @@ function onDemand(state: PlanStore): boolean {
  * and whatever it resolves to is ignored here by run id.
  *
  * Deliberately not awaited alongside the projection: the user can ask for
- * 100,000 paths, and holding every deterministic number back behind a ~5s
+ * 100,000 paths, and holding every deterministic number back behind a ~3s
  * run would make editing feel stalled. Never rejects — a Monte Carlo failure
  * must not blank a good projection, and the headline tile degrades to "—" on
  * its own. */
