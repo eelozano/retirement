@@ -593,10 +593,11 @@ because tax law doesn't vary by household.
 
 You can move that folder anywhere from **Settings → Plan storage** inside the
 app; the chosen location is recorded in a small settings file in the OS config
-dir. If the new folder has no plans, yours are copied there, along with the tax
-figures unless it already has its own. If it already has plans, the app opens
-those and copies nothing. Either way the old folder keeps its files, and no
-existing file is overwritten.
+dir. If the new folder has no plans, yours are copied there, along with their
+snapshots, the copies kept before each balance refresh, and the tax figures
+unless it already has its own. If it already has plans, the app opens those and
+copies nothing. Either way the old folder keeps its files, and no existing file
+is overwritten.
 
 If you used a version before this one, your existing plans are converted to
 households on first launch. Nothing is deleted: the old files move to

@@ -13,6 +13,7 @@
 //!   Settings, copying the plans along when that folder has none.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -89,12 +90,13 @@ pub enum StorageChange {
 /// - A folder that already has plans is opened as it is. Copying into it
 ///   could replace a plan of the same name, or mix two sets of plans.
 /// - Only a folder without plans receives a copy, and each file is created
-///   new (`storage::copy_new`).
+///   new (`storage::copy_new`). The copy takes each household's snapshots
+///   and pre-refresh copies along (#244).
 ///
 /// The setting is written last. If anything fails before that, the app still
-/// points at the old folder and the copies made so far are removed: left
-/// behind, they would look like plans the folder already had, and trying
-/// again would open that partial set.
+/// points at the old folder and what the copy did is undone: left behind,
+/// the plans copied so far would look like plans the folder already had, and
+/// trying again would open that partial set.
 pub fn change_storage_dir(
     config_dir: &Path,
     old_base: &Path,
@@ -119,13 +121,11 @@ pub fn change_storage_dir(
         return Ok(StorageChange::OpenedExisting);
     }
 
-    let mut created = Vec::new();
-    let moved = copy_storage(old_base, new_base, &mut created)
+    let mut changes = Changes::default();
+    let moved = copy_storage(old_base, new_base, &mut changes)
         .and_then(|()| settings::set_plans_dir(config_dir, new_base));
     if let Err(e) = moved {
-        for path in created {
-            let _ = fs::remove_file(path);
-        }
+        changes.undo();
         return Err(e);
     }
     Ok(StorageChange::Copied)
@@ -148,19 +148,119 @@ fn opens_a_plan(base: &Path) -> bool {
     }
 }
 
-/// Copies every plan file, then the tax figures, into a folder without
-/// plans. A plain file copy: same format on both ends, no reparse needed.
-/// `created` lists what was written, also when this fails.
-fn copy_storage(from: &Path, to: &Path, created: &mut Vec<PathBuf>) -> Result<(), String> {
+/// What a copy into a folder without plans has done there, so a failure can
+/// take it back.
+#[derive(Default)]
+struct Changes {
+    files: Vec<PathBuf>,
+    /// Folders that were not there before, parents first.
+    dirs: Vec<PathBuf>,
+    /// Folders renamed out of the way: where each was, and where it is now.
+    set_aside: Vec<(PathBuf, PathBuf)>,
+}
+
+impl Changes {
+    fn create_dir(&mut self, dir: &Path) -> Result<(), String> {
+        let missing: Vec<&Path> = dir.ancestors().take_while(|d| !d.exists()).collect();
+        self.dirs
+            .extend(missing.into_iter().rev().map(Path::to_path_buf));
+        fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))
+    }
+
+    fn copy(&mut self, from: &Path, to_dir: &Path) -> Result<(), String> {
+        let dest = to_dir.join(from.file_name().unwrap_or_default());
+        storage::copy_new(from, &dest)?;
+        self.files.push(dest);
+        Ok(())
+    }
+
+    fn undo(self) {
+        for file in self.files {
+            let _ = fs::remove_file(file);
+        }
+        // Only succeeds on a folder with nothing in it.
+        for dir in self.dirs.into_iter().rev() {
+            let _ = fs::remove_dir(dir);
+        }
+        for (was, now) in self.set_aside {
+            let _ = fs::rename(now, was);
+        }
+    }
+}
+
+/// Copies every plan file, what is kept for each household, and the tax
+/// figures into a folder without plans. A plain file copy: same format on
+/// both ends, no reparse needed. `changes` records what was done, also when
+/// this fails.
+fn copy_storage(from: &Path, to: &Path, changes: &mut Changes) -> Result<(), String> {
     let to_dir = storage::plans_dir(to);
+    let mut households = BTreeSet::new();
     for path in storage::household_file_paths(from)? {
-        fs::create_dir_all(&to_dir).map_err(|e| format!("creating {}: {e}", to_dir.display()))?;
-        let dest = to_dir.join(path.file_name().unwrap_or_default());
-        storage::copy_new(&path, &dest)?;
-        created.push(dest);
+        changes.create_dir(&to_dir)?;
+        changes.copy(&path, &to_dir)?;
+        // An unreadable file is taken to be named for its household.
+        match storage::load_household_file(&path) {
+            Ok(file) => households.insert(OsString::from(file.id)),
+            Err(_) => households.insert(path.file_stem().unwrap_or_default().to_os_string()),
+        };
+    }
+    for kind in storage::KEPT_BY_ID {
+        copy_kept(
+            &storage::plans_dir(from).join(kind),
+            &to_dir.join(kind),
+            &households,
+            changes,
+        )?;
     }
     if tax_figures::copy(from, to)? {
-        created.push(tax_figures::path(to));
+        changes.files.push(tax_figures::path(to));
+    }
+    Ok(())
+}
+
+/// Brings along one of `storage::KEPT_BY_ID`: a folder of files per household
+/// id.
+///
+/// The folder being moved to has no plans, so anything it keeps under an id
+/// that is arriving belongs to a household it no longer has, which only
+/// shares the name. It is renamed out of the way first: merged, it would be
+/// listed as the arriving household's, and restoring it would replace that
+/// household (#244).
+fn copy_kept(
+    from: &Path,
+    to: &Path,
+    households: &BTreeSet<OsString>,
+    changes: &mut Changes,
+) -> Result<(), String> {
+    let mut kept = Vec::new();
+    if from.exists() {
+        for entry in fs::read_dir(from).map_err(|e| format!("reading {}: {e}", from.display()))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if entry.path().is_dir() {
+                kept.push((entry.file_name(), storage::yaml_files(&entry.path())?));
+            }
+        }
+    }
+
+    let arriving = households.iter().chain(kept.iter().map(|(id, _)| id));
+    for id in arriving {
+        let dir = to.join(id);
+        if storage::yaml_files(&dir)?.is_empty() {
+            continue;
+        }
+        let mut name = id.clone();
+        name.push(format!(".before-{}", storage::iso_stamp_now()));
+        let aside = to.join(name);
+        fs::rename(&dir, &aside).map_err(|e| format!("moving {}: {e}", dir.display()))?;
+        changes.set_aside.push((dir, aside));
+    }
+
+    for (id, files) in &kept {
+        let dir = to.join(id);
+        changes.create_dir(&dir)?;
+        for file in files {
+            changes.copy(file, &dir)?;
+        }
     }
     Ok(())
 }
@@ -863,6 +963,115 @@ mod tests {
         fs::remove_dir(&stuck).unwrap();
         assert_eq!(m.to(&new).unwrap(), StorageChange::Copied);
         assert_eq!(contents(&new).len(), contents(&m.old).len());
+    }
+
+    /// Writes a snapshot and a pre-refresh copy of the household holding
+    /// `base-plan` in `base`, as `name`.
+    fn keep(base: &Path, name: &str) {
+        let household = storage::household_path(base, "base-plan");
+        for kind in [".history", ".refreshes"] {
+            let dir = storage::plans_dir(base).join(kind).join("base-plan");
+            fs::create_dir_all(&dir).unwrap();
+            fs::copy(&household, dir.join(format!("{name}.yaml"))).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_copy_brings_the_snapshots_and_refresh_copies() {
+        let m = Move::new("move-history");
+        storage::snapshot_plan(&m.old, "base-plan").unwrap();
+        keep(&m.old, "2026-01");
+        let listed = storage::list_snapshots(&m.old, "base-plan").unwrap();
+        let before = contents(&m.old);
+        let new = m.root.0.join("New");
+
+        assert_eq!(m.to(&new).unwrap(), StorageChange::Copied);
+
+        assert_eq!(storage::list_snapshots(&new, "base-plan").unwrap(), listed);
+        for timestamp in &listed {
+            storage::restore_snapshot(&new, "base-plan", timestamp).unwrap();
+        }
+        assert_eq!(contents(&m.old), before);
+        for (path, bytes) in before
+            .iter()
+            .filter(|(p, _)| p.components().any(|c| c.as_os_str() == ".refreshes"))
+        {
+            let copy = new.join(path.strip_prefix(&m.old).unwrap());
+            assert_eq!(&fs::read(copy).unwrap(), bytes);
+        }
+    }
+
+    /// A folder that was emptied of plans can still keep the history of a
+    /// household that had the same id. It is not this household's.
+    #[test]
+    fn a_copy_never_takes_on_the_history_already_there() {
+        for we_have_history in [true, false] {
+            let m = Move::new("move-history-clash");
+            if we_have_history {
+                keep(&m.old, "ours");
+            }
+            let new = m.root.0.join("New");
+            storage::create_plan(&new, engine::presets::seed_plan()).unwrap();
+            keep(&new, "theirs");
+            fs::remove_file(storage::household_path(&new, "base-plan")).unwrap();
+            let theirs = contents(&new);
+
+            assert_eq!(m.to(&new).unwrap(), StorageChange::Copied);
+
+            let expected: &[&str] = if we_have_history { &["ours"] } else { &[] };
+            assert_eq!(
+                storage::list_snapshots(&new, "base-plan").unwrap(),
+                expected
+            );
+            // Kept, under another name.
+            let after = contents(&new);
+            for bytes in theirs.values() {
+                assert!(after.values().any(|b| b == bytes));
+            }
+        }
+    }
+
+    #[test]
+    fn a_copy_that_fails_in_the_history_leaves_the_folder_as_it_was() {
+        let m = Move::new("move-history-partway");
+        keep(&m.old, "ours");
+        // Reading a folder fails, after what sorts before it is copied.
+        fs::create_dir_all(
+            storage::plans_dir(&m.old)
+                .join(".refreshes")
+                .join("base-plan")
+                .join("stuck.yaml"),
+        )
+        .unwrap();
+
+        // A folder with nothing in it, and one keeping a deleted household's
+        // history under the same id.
+        let empty = m.root.0.join("Empty");
+        fs::create_dir_all(&empty).unwrap();
+        let used = m.root.0.join("Used");
+        storage::create_plan(&used, engine::presets::seed_plan()).unwrap();
+        keep(&used, "theirs");
+        fs::remove_file(storage::household_path(&used, "base-plan")).unwrap();
+
+        for new in [empty, used] {
+            let before = tree(&new);
+            m.to(&new).unwrap_err();
+            assert_eq!(tree(&new), before);
+            assert_eq!(m.in_use(), m.old);
+        }
+    }
+
+    /// Every path under `dir`, folders included.
+    fn tree(dir: &Path) -> BTreeSet<PathBuf> {
+        let mut found = BTreeSet::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(tree(&path));
+            }
+            found.insert(path);
+        }
+        found
     }
 
     #[test]
