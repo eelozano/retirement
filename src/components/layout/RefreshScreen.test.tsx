@@ -1,12 +1,17 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { RefreshRequest } from "../../lib/api";
+import { loadPlanNamed, type RefreshRequest } from "../../lib/api";
 import { usePlanStore } from "../../store/planStore";
 import { planSummary } from "../../test/fixtures";
 import type { Household } from "../../types/generated/Household";
 import type { Plan } from "../../types/generated/Plan";
 import { RefreshScreen } from "./RefreshScreen";
+
+vi.mock("../../lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/api")>()),
+  loadPlanNamed: vi.fn(),
+}));
 
 // The screen's job is to send the right request: a dated set of readings, and
 // only the rates the user actually answered. Everything about what those
@@ -81,6 +86,7 @@ beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.setSystemTime(new Date("2026-12-04T12:00:00"));
   refreshHousehold.mockReset();
+  vi.mocked(loadPlanNamed).mockReset();
   refreshHousehold.mockResolvedValue(undefined);
   usePlanStore.setState({
     plan: structuredClone(plan),
@@ -89,6 +95,27 @@ beforeEach(() => {
     refreshHousehold,
   } as Partial<ReturnType<typeof usePlanStore.getState>> as never);
 });
+
+/** Gives the household these scenarios besides the open one, each a copy of
+ * the open plan as `edit` leaves it. */
+function branch(siblings: Record<string, (plan: Plan) => void>) {
+  const plans = Object.fromEntries(
+    Object.entries(siblings).map(([id, edit]) => {
+      const sibling = structuredClone(usePlanStore.getState().plan as Plan);
+      sibling.id = id;
+      edit(sibling);
+      return [id, sibling];
+    }),
+  );
+  vi.mocked(loadPlanNamed).mockImplementation(async (id) => plans[id]);
+  usePlanStore.setState({
+    scenarios: ["base-plan", ...Object.keys(siblings)].map((id) =>
+      planSummary(id, id, { household_id: "base-plan" }),
+    ),
+  } as Partial<ReturnType<typeof usePlanStore.getState>> as never);
+}
+
+const unchanged = () => {};
 
 function sent(): Omit<RefreshRequest, "scenario_id"> {
   expect(refreshHousehold).toHaveBeenCalledTimes(1);
@@ -162,7 +189,7 @@ describe("RefreshScreen", () => {
       {
         target: { Stream: { id: "alex-salary" } },
         amount: 143_205,
-        apply_to_siblings: false,
+        sibling_ids: [],
       },
     ]);
   });
@@ -182,21 +209,90 @@ describe("RefreshScreen", () => {
   });
 
   it("offers the sibling rule per rate once the household has branched", async () => {
-    usePlanStore.setState({
-      scenarios: [
-        planSummary("base-plan", "Base plan", { household_id: "base-plan" }),
-        planSummary("retire-early", "Retire early", { household_id: "base-plan" }),
-      ],
-    } as Partial<ReturnType<typeof usePlanStore.getState>> as never);
+    branch({ "retire-early": unchanged });
     render(<RefreshScreen />);
 
     // Only on a rate that is actually changing — there is nothing to copy
     // across from a figure being kept.
     expect(screen.queryByText(/Apply to the 1 other scenario/)).toBeNull();
     await userEvent.click(screen.getByRole("radio", { name: "Grow to $143,205" }));
-    await userEvent.click(screen.getByRole("checkbox"));
+    await userEvent.click(await screen.findByRole("checkbox"));
     await record();
-    expect(sent().rates[0].apply_to_siblings).toBe(true);
+    expect(sent().rates[0].sibling_ids).toEqual(["retire-early"]);
+  });
+
+  it("counts, and names, only the scenarios whose figure is the same", async () => {
+    branch({
+      "retire-early": unchanged,
+      "lower-pay": (p) => {
+        p.streams[0].annual_amount = 120_000;
+      },
+      "no-salary": (p) => {
+        p.streams = [];
+      },
+      leaner: unchanged,
+    });
+    render(<RefreshScreen />);
+    await userEvent.click(screen.getByRole("radio", { name: "Grow to $143,205" }));
+    await userEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Apply to the 2 other scenarios whose figure is the same",
+      }),
+    );
+    await record();
+    expect(sent().rates[0].sibling_ids).toEqual(["retire-early", "leaner"]);
+  });
+
+  it("makes no sibling offer when no other scenario has the same figure", async () => {
+    branch({
+      "lower-pay": (p) => {
+        p.streams[0].annual_amount = 120_000;
+      },
+    });
+    render(<RefreshScreen />);
+    await userEvent.click(screen.getByRole("radio", { name: "Grow to $143,205" }));
+    await waitFor(() => expect(loadPlanNamed).toHaveBeenCalledWith("lower-pay"));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await record();
+    expect(sent().rates[0].sibling_ids).toEqual([]);
+  });
+
+  it("does not grow a figure into a scenario that holds it flat", async () => {
+    branch({
+      "retire-early": unchanged,
+      "no-raises": (p) => {
+        p.streams[0].growth = "None";
+      },
+    });
+    render(<RefreshScreen />);
+    await userEvent.click(screen.getByRole("radio", { name: "Grow to $143,205" }));
+    await userEvent.click(
+      await screen.findByRole("checkbox", {
+        name: "Apply to the 1 other scenario whose figure is the same",
+      }),
+    );
+    expect(
+      screen.getByText(
+        "1 other scenario holds this figure as fixed dollars, so growing it leaves that one alone.",
+      ),
+    ).toBeTruthy();
+    await record();
+    expect(sent().rates[0].sibling_ids).toEqual(["retire-early"]);
+  });
+
+  it("copies a retyped figure into a scenario that holds it flat too", async () => {
+    branch({
+      "no-raises": (p) => {
+        p.streams[0].growth = "None";
+      },
+    });
+    render(<RefreshScreen />);
+    const field = screen.getByLabelText("Alex salary new amount");
+    await userEvent.clear(field);
+    await userEvent.type(field, "152000");
+    await userEvent.click(await screen.findByRole("checkbox"));
+    await record();
+    expect(sent().rates[0].sibling_ids).toEqual(["no-raises"]);
   });
 
   it("keeps a refused refresh on this screen, with what was typed intact", async () => {
@@ -222,5 +318,119 @@ describe("RefreshScreen", () => {
     expect(
       screen.queryByLabelText(/birth/i, { selector: "input, select, textarea" }),
     ).toBeNull();
+  });
+});
+
+describe("RefreshScreen and amounts that stay flat", () => {
+  const show = (edit: (plan: Plan) => void) => {
+    const edited = structuredClone(plan);
+    edit(edited);
+    usePlanStore.setState({ plan: edited });
+    return render(<RefreshScreen />);
+  };
+
+  /** The one rate row, or the one named. */
+  const row = (label = "Alex salary") =>
+    within(screen.getByRole("group", { name: label }).closest("li") as HTMLElement);
+
+  const flatSalary = (p: Plan) => {
+    p.streams[0].growth = "None";
+  };
+
+  it("offers no growth on a flat stream, and still takes a new figure", async () => {
+    show(flatSalary);
+    expect(screen.queryByRole("radio", { name: /^Grow to/ })).toBeNull();
+    expect(row().getByRole("radio", { name: "Keep $140,000" })).toBeTruthy();
+    expect(row().getByText("Fixed dollars")).toBeTruthy();
+
+    const field = screen.getByLabelText("Alex salary new amount");
+    await userEvent.clear(field);
+    await userEvent.type(field, "152000");
+    await record();
+    expect(sent().rates[0].amount).toBe(152_000);
+  });
+
+  it("offers no growth on a flat one-time amount", () => {
+    show((p) => {
+      p.accounts[0].one_time_contributions = [
+        {
+          id: "house-sale",
+          name: "House sale",
+          amount: 350_000,
+          growth: "None",
+          date: { Date: { year: 2035, month: 6 } },
+        },
+      ];
+    });
+    expect(row("House sale").queryByRole("radio", { name: /^Grow to/ })).toBeNull();
+    expect(row("House sale").getByText("Fixed dollars")).toBeTruthy();
+    // The inflation-growing salary beside it is offered growth as before.
+    expect(row().getByRole("radio", { name: "Grow to $143,205" })).toBeTruthy();
+  });
+
+  it("offers no growth on a flat contribution", () => {
+    show((p) => {
+      p.accounts[0].contributions = [
+        {
+          id: "transfer",
+          name: "Auto-invest",
+          rule: { FlatAmount: { amount: 12_000, growth: "None" } },
+          start: "PlanStart",
+          end: "PlanEnd",
+        },
+      ];
+    });
+    expect(row("Auto-invest").queryByRole("radio", { name: /^Grow to/ })).toBeNull();
+  });
+
+  // A pension's amount is its first check, and its COLA counts from that
+  // month rather than from the plan's start, until it is in payment.
+  const pensionFrom = (month: number) => (p: Plan) => {
+    Object.assign(p.streams[0], {
+      kind: "Pension",
+      growth: { Fixed: 0.02 },
+      start: { Date: { year: 2026, month } },
+    });
+  };
+
+  it("offers no growth on a pension that has not started paying", () => {
+    show(pensionFrom(12));
+    expect(screen.queryByRole("radio", { name: /^Grow to/ })).toBeNull();
+    expect(row().getByText("Set at its first payment, Dec 2026")).toBeTruthy();
+  });
+
+  it("follows the month picked, and drops a growth answer it no longer offers", async () => {
+    show(pensionFrom(6));
+    // In payment by December, so re-stated like any stream.
+    await userEvent.click(screen.getByRole("radio", { name: "Grow to $143,205" }));
+    await userEvent.selectOptions(screen.getByLabelText("Balances as of"), "2026-3");
+    expect(screen.queryByRole("radio", { name: /^Grow to/ })).toBeNull();
+    expect(
+      (row().getByRole("radio", { name: "Keep $140,000" }) as HTMLInputElement).checked,
+    ).toBe(true);
+    await record();
+    expect(sent().rates).toEqual([]);
+  });
+
+  it("says nothing buys less when every figure is flat", () => {
+    show(flatSalary);
+    expect(screen.queryByText(/buy about/)).toBeNull();
+    expect(
+      screen.getByText(/pays the same dollars whenever the plan starts/),
+    ).toBeTruthy();
+  });
+
+  it("leaves flat figures out of the buys-less wording when others grow", () => {
+    show((p) => {
+      p.streams.push({ ...p.streams[0], id: "rent", name: "Rent", growth: "None" });
+    });
+    expect(screen.getByText(/except those marked fixed dollars/)).toBeTruthy();
+    expect(screen.getByText(/buy about/)).toBeTruthy();
+  });
+
+  it("keeps the wording as it was when nothing is flat", () => {
+    show(unchanged);
+    expect(screen.getByText(/re-states each of them/)).toBeTruthy();
+    expect(screen.queryByText(/fixed dollars/i)).toBeNull();
   });
 });
