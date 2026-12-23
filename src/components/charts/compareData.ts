@@ -122,7 +122,8 @@ export interface ComparisonSummaryRow {
   name: string;
   isBase: boolean;
   finalNetWorth: number;
-  deltaVsBase: number;
+  /** Null when the base has no projection to measure against. */
+  deltaVsBase: number | null;
   depletionYear: number | null;
   /** Income tax only; the early-withdrawal penalty is `lifetimePenalty`. */
   lifetimeTaxes: number;
@@ -200,7 +201,7 @@ export function comparisonSummary(
   realDollars: boolean,
 ): ComparisonSummaryRow[] {
   const base = scenarios.find((s) => s.id === baseId);
-  const baseFinal = base ? finalNetWorth(base.projection, realDollars) : 0;
+  const baseFinal = base ? finalNetWorth(base.projection, realDollars) : null;
   const baseSuccess = base?.monteCarlo?.success_rate ?? null;
 
   return scenarios.map((s) => {
@@ -212,7 +213,7 @@ export function comparisonSummary(
       name: s.name,
       isBase,
       finalNetWorth: final,
-      deltaVsBase: final - baseFinal,
+      deltaVsBase: baseFinal === null ? null : final - baseFinal,
       depletionYear: depletionYear(s.projection),
       lifetimeTaxes: lifetimeTaxes(s.projection, realDollars),
       lifetimePenalty: lifetimePenalty(s.projection, realDollars),

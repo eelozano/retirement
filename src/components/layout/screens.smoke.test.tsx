@@ -1,4 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../../fixtures/demo/screens/demo-base.json";
@@ -96,6 +97,30 @@ const states: State[] = [
       planSummary(SECOND, "Second scenario"),
     ],
     monteCarlo: "running",
+  },
+];
+
+/** What each destination shows for a plan that loads but can't project (#246).
+ * Reached through the rail, because it is the shell that decides which of them
+ * need a projection; without one those render nothing of their own. */
+const noFigures = () => screen.getByRole("region", { name: "No figures" });
+const withoutProjection: { destination: string; landmark: () => HTMLElement }[] = [
+  { destination: "Plan", landmark: noFigures },
+  { destination: "Cash flow", landmark: noFigures },
+  { destination: "Growth", landmark: noFigures },
+  { destination: "History", landmark: noFigures },
+  { destination: "What-if", landmark: noFigures },
+  {
+    destination: "Inputs",
+    landmark: () => screen.getByRole("tablist", { name: "Inputs sections" }),
+  },
+  {
+    destination: "Update balances",
+    landmark: () => screen.getByText("Reading the household…"),
+  },
+  {
+    destination: "Scenarios",
+    landmark: () => screen.getByRole("region", { name: "Scenarios" }),
   },
 ];
 
@@ -265,6 +290,48 @@ describe.each(states)("with $name", (state) => {
     render(<Dashboard />);
     await settle();
     expect(screen.getByRole("textbox", { name: "Scenario name" })).toBeInTheDocument();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+});
+
+describe("with a plan that can't project", () => {
+  const REASON = "Contributions run past retirement.";
+  const state = states[0] as State;
+
+  beforeEach(() => {
+    install(state);
+    vi.mocked(api.runProjection).mockRejectedValue(REASON);
+    vi.mocked(api.runProjections).mockImplementation(async (plans) =>
+      plans.map(() => ({ Err: REASON })),
+    );
+    open(state);
+    usePlanStore.setState({
+      projection: null,
+      projectionError: REASON,
+      monteCarlo: null,
+    });
+  });
+
+  it.each(withoutProjection)("renders $destination", async (s) => {
+    render(<Dashboard />);
+    await userEvent.click(screen.getByRole("button", { name: s.destination }));
+    await settle();
+    expect(s.landmark()).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")[0]).toHaveTextContent(REASON);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it.each(inputsSections)("renders $name", async (s) => {
+    render(s.element());
+    await settle();
+    expect(s.landmark(state)()).toBeInTheDocument();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it("renders the report", async () => {
+    render(<ReportView open onClose={noop} />);
+    await settle();
+    expect(screen.getByText("Nothing to report yet.")).toBeInTheDocument();
     expect(consoleError).not.toHaveBeenCalled();
   });
 });

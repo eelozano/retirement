@@ -133,6 +133,27 @@ beforeEach(() => {
   });
 });
 
+describe("switching scenario", () => {
+  // The two are told apart by the row the draft has in the results table.
+  const draftRow = () => screen.queryByRole("row", { name: /^What-if/ });
+
+  it("never shows the last scenario's draft beside the next one (#246)", async () => {
+    render(<WhatIfScreen />);
+    await settle();
+    expect(draftRow()).toBeInTheDocument();
+
+    vi.mocked(api.runProjection).mockReturnValue(new Promise(() => {}));
+    act(() =>
+      usePlanStore.setState({
+        plan: { ...plan, id: "other-plan", name: "Other plan" },
+        projection: { ...projection },
+      }),
+    );
+    expect(screen.getByRole("row", { name: /^Other plan/ })).toBeInTheDocument();
+    expect(draftRow()).not.toBeInTheDocument();
+  });
+});
+
 describe("the sandbox never writes", () => {
   it("moves every knob without persisting anything", async () => {
     render(<WhatIfScreen />);

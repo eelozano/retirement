@@ -71,6 +71,7 @@ export function StorageSettings({
   onLocationNotice,
 }: StorageSettingsProps) {
   const plan = usePlanStore((s) => s.plan);
+  const loadFailed = usePlanStore((s) => s.loadFailure !== null);
   const restoreSnapshot = usePlanStore((s) => s.restoreSnapshot);
   const changeStorageDir = usePlanStore((s) => s.changeStorageDir);
   const monteCarloPaths = usePlanStore((s) => s.monteCarloPaths);
@@ -192,6 +193,10 @@ export function StorageSettings({
       .catch((e) => setError(String(e)));
   };
 
+  // What has not been read yet, or will not be: with the plans unreadable
+  // (#246), some of this is too, and the error above says why.
+  const waiting = loadFailed ? "Not available until your plans open." : "Loading…";
+
   return (
     <>
       <Modal open={open} onClose={onClose} title="Settings">
@@ -228,7 +233,7 @@ export function StorageSettings({
             </div>
           </>
         ) : (
-          <p>Loading…</p>
+          <p className="storage-badge">{waiting}</p>
         )}
 
         <h3>Tax figures</h3>
@@ -255,7 +260,7 @@ export function StorageSettings({
             </div>
           </>
         ) : (
-          <p>Loading…</p>
+          <p className="storage-badge">{waiting}</p>
         )}
 
         <h3>Simulation</h3>
@@ -283,7 +288,7 @@ export function StorageSettings({
           {savingPaths
             ? "Saving…"
             : monteCarloPaths === null
-              ? "Loading…"
+              ? waiting
               : `${PATH_PRESETS.find((p) => p.paths === monteCarloPaths)?.cost ?? "—"} per run, approximately.`}
         </p>
         {monteCarloLimits && (
@@ -325,8 +330,9 @@ export function StorageSettings({
           </ul>
         ) : (
           <p className="storage-badge">
-            No snapshots of this household yet — one is captured the first time you edit
-            any of its scenarios each session.
+            {plan
+              ? "No snapshots of this household yet — one is captured the first time you edit any of its scenarios each session."
+              : waiting}
           </p>
         )}
 
