@@ -523,15 +523,20 @@ pub fn duplicate_plan(base: &Path, id: &str, new_name: &str) -> Result<Plan, Str
     Ok(plan)
 }
 
-/// Removes a scenario. When it was the household's last, the whole file
-/// moves into `.trash` rather than being unlinked — the same
-/// never-actually-delete posture as the storage-relocation migration in
-/// `migrate.rs`, but landing outside the plans directory so deleted
-/// households don't linger among the live ones.
+/// Removes a scenario, after snapshotting the household — every time, not
+/// once a session like the pre-edit snapshot. A scenario cut out of the file
+/// survives only in the `.bak`, which the next save but one overwrites
+/// (#240). A snapshot that can't be taken stops the delete.
+///
+/// When it was the household's last, the whole file moves into `.trash`
+/// rather than being unlinked — the same never-actually-delete posture as the
+/// storage-relocation migration in `migrate.rs`, but landing outside the
+/// plans directory so deleted households don't linger among the live ones.
 pub fn delete_plan(base: &Path, id: &str) -> Result<(), String> {
     let Ok(mut file) = household_of(base, id) else {
         return Ok(());
     };
+    snapshot_plan(base, id)?;
     file.scenarios.retain(|s| s.id != id);
     if !file.scenarios.is_empty() {
         return save_household_file(base, &file);
@@ -559,19 +564,28 @@ pub fn snapshot_plan(base: &Path, scenario_id: &str) -> Result<(), String> {
     }
     let dir = history_dir(base, &file.id);
     fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let dest = dir.join(format!("{}.yaml", iso_stamp_now()));
+    // A stamp is only as fine as a millisecond: wait one out rather than
+    // replace the snapshot that has it.
+    let mut dest = dir.join(format!("{}.yaml", iso_stamp_now()));
+    while dest.exists() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        dest = dir.join(format!("{}.yaml", iso_stamp_now()));
+    }
     fs::copy(&path, &dest).map_err(|e| format!("snapshotting {}: {e}", path.display()))?;
-    prune_history(&dir)
+    prune_history(&dir, &dest)
 }
 
-fn prune_history(dir: &Path) -> Result<(), String> {
+/// Removes the oldest snapshots past the cap, by name. `taken`, the one just
+/// written, counts towards the cap but is never removed, whatever its name
+/// sorts after.
+fn prune_history(dir: &Path, taken: &Path) -> Result<(), String> {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|e| format!("reading {}: {e}", dir.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("yaml"))
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("yaml") && p != taken)
         .collect();
     entries.sort();
-    while entries.len() > MAX_SNAPSHOTS_PER_HOUSEHOLD {
+    while entries.len() >= MAX_SNAPSHOTS_PER_HOUSEHOLD {
         let oldest = entries.remove(0);
         fs::remove_file(&oldest).map_err(|e| format!("pruning {}: {e}", oldest.display()))?;
     }
@@ -1414,6 +1428,57 @@ mod tests {
 
         // Deleting an already-gone scenario is a no-op, not an error.
         delete_plan(&base.0, "base-plan").unwrap();
+    }
+
+    /// The pre-edit snapshot is once per session, so a scenario branched
+    /// after it is in no snapshot at all until the delete takes its own, and
+    /// the `.bak` the delete leaves is gone two saves later (#240).
+    #[test]
+    fn a_deleted_scenario_is_restored_from_its_snapshot_after_two_edits() {
+        let base = TempBase::new("delete-restore");
+        let mut plan = seed(&base.0);
+        snapshot_plan(&base.0, "base-plan").unwrap();
+        let branch = duplicate_plan(&base.0, "base-plan", "Retire early").unwrap();
+
+        delete_plan(&base.0, &branch.id).unwrap();
+        for inflation in [0.031, 0.032] {
+            plan.assumptions.inflation = inflation;
+            save_plan(&base.0, &plan).unwrap();
+        }
+        assert!(load_plan(&base.0, &branch.id).is_err(), "it is gone");
+
+        let newest = list_snapshots(&base.0, "base-plan").unwrap().remove(0);
+        restore_snapshot(&base.0, "base-plan", &newest).unwrap();
+        let restored = load_plan(&base.0, &branch.id).unwrap();
+        assert_eq!(restored.name, "Retire early");
+        assert_eq!(
+            serde_json::to_value(&restored).unwrap(),
+            serde_json::to_value(&branch).unwrap()
+        );
+    }
+
+    /// Pruning goes by name, and a clock that was set back, or a snapshot
+    /// synced from a machine that runs ahead, leaves names that sort after
+    /// the one being taken.
+    #[test]
+    fn the_snapshot_a_delete_takes_survives_pruning() {
+        let base = TempBase::new("delete-prune");
+        seed(&base.0);
+        let branch = duplicate_plan(&base.0, "base-plan", "Retire early").unwrap();
+        let dir = history_dir(&base.0, "base-plan");
+        fs::create_dir_all(&dir).unwrap();
+        for n in 0..MAX_SNAPSHOTS_PER_HOUSEHOLD {
+            fs::write(dir.join(format!("9999-01-01T00-00-00-{n:03}Z.yaml")), "").unwrap();
+        }
+
+        delete_plan(&base.0, &branch.id).unwrap();
+
+        let stamps = list_snapshots(&base.0, "base-plan").unwrap();
+        assert_eq!(stamps.len(), MAX_SNAPSHOTS_PER_HOUSEHOLD);
+        let taken = stamps.last().unwrap();
+        assert!(!taken.starts_with("9999"), "the new one was pruned");
+        let snapshot = load_household_file(&dir.join(format!("{taken}.yaml"))).unwrap();
+        assert!(snapshot.scenario(&branch.id).is_some());
     }
 
     #[test]

@@ -1582,6 +1582,23 @@ button.remove:disabled {
   border-color: var(--muted);
 }
 
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.modal-destructive {
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--status-critical);
+  background: none;
+  color: var(--status-critical);
+  cursor: pointer;
+}
+
 /* Command palette (Cmd/Ctrl-K) — a search box over a short result list,
    hung near the top of the window rather than centred like a form. */
 .palette {
