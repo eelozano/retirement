@@ -21,7 +21,9 @@ invented household and the seven scenarios branched from it, committed so the
 app can be run, screenshotted, and reported against without anyone's real
 finances. It is generated from `src-tauri/tests/demo_fixtures.rs`, which also
 asserts it still parses, composes, validates, and simulates, so a schema
-change fails CI rather than rotting the fixture. **Keep it invented.** The
+change fails CI rather than rotting the fixture. `fixtures/demo/released/`
+holds the same household exactly as earlier releases committed it, never
+regenerated. **Keep it invented.** The
 same rule covers `engine::presets::seed_plan`, the example household the
 welcome screen offers to load: both are public, and neither may be seeded
 from a real plan. So is `fixtures/demo/screens/`, the engine's output for the
@@ -165,6 +167,12 @@ demo run needs no caution at all; see `.claude/skills/run-app/SKILL.md`.
   regenerate `fixtures/demo/golden-projections.csv`, the demo scenarios'
   pinned projections. Only when a projection change is intended; the PR
   and release notes then say by how much (see the upgrade invariant above).
+- `UPDATE_RELEASED_PINS=1 cargo test -p retirement released_files` —
+  re-pin what the released demo files in `fixtures/demo/released/` project
+  to. Only when an intended engine change moves what old plans project; a
+  moved number from a new default or a migration is a bug. It writes the
+  `.csv` pins, never the frozen `.yaml` files. A release whose demo file
+  differs from the newest one there adds its copy.
 - `pnpm types:generate` — regenerate `src/types/generated/`.
 - `pnpm format` — apply Biome formatting and safe fixes.
 

@@ -11820,11 +11820,170 @@
       }
     ]
   },
-  "strategy_stock_share": {
-    "very_aggressive": 1.0,
-    "aggressive": 0.8,
-    "moderate": 0.6,
-    "conservative": 0.4,
-    "very_conservative": 0.2
+  "presets": {
+    "default_assumptions": {
+      "inflation": 0.03,
+      "strategy_returns": {
+        "very_aggressive": 0.0692,
+        "aggressive": 0.0635,
+        "moderate": 0.0573,
+        "conservative": 0.0506,
+        "very_conservative": 0.0435
+      },
+      "strategy_volatility": {
+        "very_aggressive": 0.1303,
+        "aggressive": 0.1102,
+        "moderate": 0.0912,
+        "conservative": 0.0742,
+        "very_conservative": 0.0609
+      },
+      "filing_status": "Single",
+      "state_tax": {
+        "state": "Other",
+        "brackets": [
+          {
+            "up_to": null,
+            "rate": 0.0
+          }
+        ],
+        "standard_deduction": 0.0
+      },
+      "plan_end_age": 95,
+      "sweep_surplus_from": null,
+      "survivor_expense_factor": 1.0,
+      "social_security_cola": 0.03,
+      "social_security_reduction": null,
+      "reinvest_into": null,
+      "drawdown": "Proportional",
+      "dividend_yield": 0.013
+    },
+    "tax_figures": {
+      "tax_year": 2026,
+      "federal": {
+        "standard_deduction": {
+          "single": 16100.0,
+          "married_filing_jointly": 32200.0
+        },
+        "additional_standard_deduction_65": {
+          "single": 2050.0,
+          "married_filing_jointly": 1650.0
+        },
+        "ordinary_brackets": {
+          "single": [
+            {
+              "up_to": 12400.0,
+              "rate": 0.1
+            },
+            {
+              "up_to": 50400.0,
+              "rate": 0.12
+            },
+            {
+              "up_to": 105700.0,
+              "rate": 0.22
+            },
+            {
+              "up_to": 201775.0,
+              "rate": 0.24
+            },
+            {
+              "up_to": 256225.0,
+              "rate": 0.32
+            },
+            {
+              "up_to": 640600.0,
+              "rate": 0.35
+            },
+            {
+              "up_to": null,
+              "rate": 0.37
+            }
+          ],
+          "married_filing_jointly": [
+            {
+              "up_to": 24800.0,
+              "rate": 0.1
+            },
+            {
+              "up_to": 100800.0,
+              "rate": 0.12
+            },
+            {
+              "up_to": 211400.0,
+              "rate": 0.22
+            },
+            {
+              "up_to": 403550.0,
+              "rate": 0.24
+            },
+            {
+              "up_to": 512450.0,
+              "rate": 0.32
+            },
+            {
+              "up_to": 768700.0,
+              "rate": 0.35
+            },
+            {
+              "up_to": null,
+              "rate": 0.37
+            }
+          ]
+        },
+        "capital_gains_brackets": {
+          "single": [
+            {
+              "up_to": 49450.0,
+              "rate": 0.0
+            },
+            {
+              "up_to": 545500.0,
+              "rate": 0.15
+            },
+            {
+              "up_to": null,
+              "rate": 0.2
+            }
+          ],
+          "married_filing_jointly": [
+            {
+              "up_to": 98900.0,
+              "rate": 0.0
+            },
+            {
+              "up_to": 613700.0,
+              "rate": 0.15
+            },
+            {
+              "up_to": null,
+              "rate": 0.2
+            }
+          ]
+        }
+      },
+      "contribution_limits": {
+        "employer_plan": 24500.0,
+        "employer_plan_catch_up_50": 8000.0,
+        "employer_plan_catch_up_60_63": 11250.0,
+        "ira": 7500.0,
+        "ira_catch_up_50": 1100.0,
+        "annual_additions": 72000.0,
+        "plan_457b": 24500.0,
+        "hsa": 4400.0,
+        "hsa_family": 8750.0,
+        "sep_ira": 72000.0,
+        "simple_ira": 17000.0,
+        "simple_ira_catch_up_50": 4000.0,
+        "simple_ira_catch_up_60_63": 5250.0
+      }
+    },
+    "state_tax_profiles": {},
+    "strategy_stock_share": {
+      "very_aggressive": 1.0,
+      "aggressive": 0.8,
+      "moderate": 0.6,
+      "conservative": 0.4,
+      "very_conservative": 0.2
+    }
   }
 }

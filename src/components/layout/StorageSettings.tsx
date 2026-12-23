@@ -122,7 +122,7 @@ export function StorageSettings({
         const change = await changeStorageDir(picked);
         // Unless it was the same folder, this window has been reloaded by
         // now and has read the new location itself.
-        onLocationNotice(LOCATION_NOTICES[change](info.effective_dir));
+        if (change) onLocationNotice(LOCATION_NOTICES[change](info.effective_dir));
       }
     } catch (e) {
       setError(String(e));
