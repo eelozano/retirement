@@ -1063,6 +1063,11 @@ button.remove:disabled {
   white-space: pre-line;
 }
 
+/* The page's side margins would indent it inside a dialog. */
+.banner.unsaved-reason {
+  margin: 0 0 12px;
+}
+
 .empty-state {
   color: var(--text-secondary);
   font-size: 13px;
