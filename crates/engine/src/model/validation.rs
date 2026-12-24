@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{
-    AccountKind, ContributionRule, DrawdownPhase, DrawdownPolicy, MatchDestination, PhaseRule,
-    PhaseStart, Plan, PlanType, StackSource, StreamBoundary, StreamDirection, StreamKind,
-    YearMonth,
+    Account, AccountKind, ContributionRule, DrawdownPhase, DrawdownPolicy, MatchDestination,
+    PhaseRule, PhaseStart, Plan, PlanType, StackSource, StreamBoundary, StreamDirection,
+    StreamKind, YearMonth,
 };
 
 /// Bounds on any date in a plan. `YearMonth::new` asserts the month range,
@@ -47,57 +47,6 @@ impl Plan {
 
 fn validate(plan: &Plan) -> Vec<ValidationError> {
     let mut errors = Vec::new();
-    let err = |field: &str, message: &str| ValidationError {
-        field: field.to_string(),
-        message: message.to_string(),
-    };
-
-    /// Month in 1..=12 and year within [MIN_YEAR, MAX_YEAR]. `label` names the
-    /// date the way the user sees it, e.g. "Alex's birth date".
-    fn check_date(errors: &mut Vec<ValidationError>, field: &str, label: &str, date: YearMonth) {
-        if !(1..=12).contains(&date.month) {
-            errors.push(ValidationError {
-                field: field.to_string(),
-                message: format!("{label} has an invalid month ({}).", date.month),
-            });
-        }
-        if !(MIN_YEAR..=MAX_YEAR).contains(&date.year) {
-            errors.push(ValidationError {
-                field: field.to_string(),
-                message: format!(
-                    "{label} must be between {MIN_YEAR} and {MAX_YEAR} (got {}).",
-                    date.year
-                ),
-            });
-        }
-    }
-
-    /// A boundary pinned to an age has to name someone who exists and an age
-    /// a person could reach; both would otherwise resolve to nothing and the
-    /// window would silently span the whole plan.
-    fn check_boundary(
-        errors: &mut Vec<ValidationError>,
-        plan: &Plan,
-        field: &str,
-        label: &str,
-        boundary: &StreamBoundary,
-    ) {
-        let StreamBoundary::AtAge(person, age) = boundary else {
-            return;
-        };
-        if *age > MAX_AGE {
-            errors.push(ValidationError {
-                field: field.to_string(),
-                message: format!("{label} must be an age of {MAX_AGE} or less (got {age})."),
-            });
-        }
-        if plan.person(person).is_none() {
-            errors.push(ValidationError {
-                field: field.to_string(),
-                message: format!("{label} is pinned to an age of someone who isn't in the plan."),
-            });
-        }
-    }
 
     check_date(
         &mut errors,
@@ -105,7 +54,73 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
         "The plan start date",
         plan.sim_config.start,
     );
+    validate_people(plan, &mut errors);
+    validate_accounts(plan, &mut errors);
+    validate_streams(plan, &mut errors);
+    validate_social_security(plan, &mut errors);
+    validate_assumptions(plan, &mut errors);
+    if let DrawdownPolicy::Phased(phases) = &plan.assumptions.drawdown {
+        validate_phases(plan, phases, &mut errors);
+    }
 
+    errors
+}
+
+fn err(field: &str, message: &str) -> ValidationError {
+    ValidationError {
+        field: field.to_string(),
+        message: message.to_string(),
+    }
+}
+
+/// Month in 1..=12 and year within [MIN_YEAR, MAX_YEAR]. `label` names the
+/// date the way the user sees it, e.g. "Alex's birth date".
+fn check_date(errors: &mut Vec<ValidationError>, field: &str, label: &str, date: YearMonth) {
+    if !(1..=12).contains(&date.month) {
+        errors.push(ValidationError {
+            field: field.to_string(),
+            message: format!("{label} has an invalid month ({}).", date.month),
+        });
+    }
+    if !(MIN_YEAR..=MAX_YEAR).contains(&date.year) {
+        errors.push(ValidationError {
+            field: field.to_string(),
+            message: format!(
+                "{label} must be between {MIN_YEAR} and {MAX_YEAR} (got {}).",
+                date.year
+            ),
+        });
+    }
+}
+
+/// A boundary pinned to an age has to name someone who exists and an age
+/// a person could reach; both would otherwise resolve to nothing and the
+/// window would silently span the whole plan.
+fn check_boundary(
+    errors: &mut Vec<ValidationError>,
+    plan: &Plan,
+    field: &str,
+    label: &str,
+    boundary: &StreamBoundary,
+) {
+    let StreamBoundary::AtAge(person, age) = boundary else {
+        return;
+    };
+    if *age > MAX_AGE {
+        errors.push(ValidationError {
+            field: field.to_string(),
+            message: format!("{label} must be an age of {MAX_AGE} or less (got {age})."),
+        });
+    }
+    if plan.person(person).is_none() {
+        errors.push(ValidationError {
+            field: field.to_string(),
+            message: format!("{label} is pinned to an age of someone who isn't in the plan."),
+        });
+    }
+}
+
+fn validate_people(plan: &Plan, errors: &mut Vec<ValidationError>) {
     if plan.people.is_empty() {
         errors.push(err("people", "A plan needs at least one person."));
     }
@@ -119,13 +134,13 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
             ));
         }
         check_date(
-            &mut errors,
+            errors,
             &format!("people[{i}].birth"),
             &format!("{}'s birth date", person.name),
             person.birth,
         );
         check_date(
-            &mut errors,
+            errors,
             &format!("people[{i}].retirement"),
             &format!("{}'s retirement date", person.name),
             person.retirement,
@@ -140,7 +155,9 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
             ));
         }
     }
+}
 
+fn validate_accounts(plan: &Plan, errors: &mut Vec<ValidationError>) {
     let mut seen_account_ids = HashSet::new();
     for (i, account) in plan.accounts.iter().enumerate() {
         if !seen_account_ids.insert(account.id.as_str()) {
@@ -199,333 +216,363 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
                 },
             ));
         }
-        let owner = plan.person(&account.owner);
+        // One id space across the recurring and one-time entries.
         let mut seen_entry_ids = HashSet::new();
-        for (j, entry) in account.contributions.iter().enumerate() {
-            let field = |leaf: &str| format!("accounts[{i}].contributions[{j}].{leaf}");
-            if !seen_entry_ids.insert(entry.id.as_str()) {
+        validate_contributions(plan, i, account, &mut seen_entry_ids, errors);
+        validate_one_time_contributions(plan, i, account, &mut seen_entry_ids, errors);
+        validate_employer_match(plan, i, account, errors);
+    }
+}
+
+/// The recurring contributions on `plan.accounts[i]`.
+fn validate_contributions<'a>(
+    plan: &Plan,
+    i: usize,
+    account: &'a Account,
+    seen_entry_ids: &mut HashSet<&'a str>,
+    errors: &mut Vec<ValidationError>,
+) {
+    let owner = plan.person(&account.owner);
+    for (j, entry) in account.contributions.iter().enumerate() {
+        let field = |leaf: &str| format!("accounts[{i}].contributions[{j}].{leaf}");
+        if !seen_entry_ids.insert(entry.id.as_str()) {
+            errors.push(err(
+                &field("id"),
+                &format!(
+                    "\"{}\" has two contributions with the id \"{}\".",
+                    account.name, entry.id
+                ),
+            ));
+        }
+        match entry.rule {
+            ContributionRule::FlatAmount { amount, .. } if amount < 0.0 => errors.push(err(
+                &field("rule"),
+                &format!("\"{}\" can't contribute a negative amount.", account.name),
+            )),
+            ContributionRule::PercentOfSalary { percent, .. }
+                if !(0.0..=1.0).contains(&percent) =>
+            {
                 errors.push(err(
-                    &field("id"),
-                    &format!(
-                        "\"{}\" has two contributions with the id \"{}\".",
-                        account.name, entry.id
-                    ),
-                ));
-            }
-            match entry.rule {
-                ContributionRule::FlatAmount { amount, .. } if amount < 0.0 => errors.push(err(
                     &field("rule"),
-                    &format!("\"{}\" can't contribute a negative amount.", account.name),
-                )),
-                ContributionRule::PercentOfSalary { percent, .. }
-                    if !(0.0..=1.0).contains(&percent) =>
-                {
-                    errors.push(err(
-                        &field("rule"),
-                        &format!(
-                            "\"{}\" contributes {:.0}% of salary — it has to be between 0% and 100%.",
-                            account.name,
-                            percent * 100.0
-                        ),
-                    ))
-                }
-                // A step-up that cannot step, or one whose cap sits below
-                // where it starts, is a silent no-op — the user typed an
-                // escalation and would get a flat percentage forever.
-                ContributionRule::PercentOfSalary {
-                    percent,
-                    step_up: Some(step_up),
-                } => {
-                    if step_up.points_per_year <= 0.0 {
-                        errors.push(err(
-                            &field("rule"),
-                            &format!(
-                                "\"{}\"'s contribution steps up by {:.1} points a year — it has to go up by more than zero.",
-                                account.name,
-                                step_up.points_per_year * 100.0
-                            ),
-                        ));
-                    }
-                    if step_up.cap < percent {
-                        errors.push(err(
-                            &field("rule"),
-                            &format!(
-                                "\"{}\" starts at {:.0}% of salary and steps up to {:.0}% — the ceiling can't be below the starting percentage.",
-                                account.name,
-                                percent * 100.0,
-                                step_up.cap * 100.0
-                            ),
-                        ));
-                    } else if step_up.cap > 1.0 {
-                        errors.push(err(
-                            &field("rule"),
-                            &format!(
-                                "\"{}\"'s contribution steps up to {:.0}% of salary — it can't go past 100%.",
-                                account.name,
-                                step_up.cap * 100.0
-                            ),
-                        ));
-                    }
-                }
-                ContributionRule::FederalMaximum if account.plan_type == PlanType::None => {
-                    errors.push(err(
-                        &field("rule"),
-                        &format!(
-                            "\"{}\" has no federal maximum — a taxable brokerage is uncapped.",
-                            account.name
-                        ),
-                    ))
-                }
-                _ => {}
+                    &format!(
+                        "\"{}\" contributes {:.0}% of salary — it has to be between 0% and 100%.",
+                        account.name,
+                        percent * 100.0
+                    ),
+                ))
             }
-            for (boundary, edge) in [(&entry.start, "start"), (&entry.end, "end")] {
-                if let StreamBoundary::Date(date) = boundary {
-                    check_date(
-                        &mut errors,
-                        &field(edge),
-                        &format!("\"{}\"'s contribution {edge} date", account.name),
-                        *date,
-                    );
+            // A step-up that cannot step, or one whose cap sits below
+            // where it starts, is a silent no-op — the user typed an
+            // escalation and would get a flat percentage forever.
+            ContributionRule::PercentOfSalary {
+                percent,
+                step_up: Some(step_up),
+            } => {
+                if step_up.points_per_year <= 0.0 {
+                    errors.push(err(
+                        &field("rule"),
+                        &format!(
+                            "\"{}\"'s contribution steps up by {:.1} points a year — it has to go up by more than zero.",
+                            account.name,
+                            step_up.points_per_year * 100.0
+                        ),
+                    ));
                 }
-                check_boundary(
-                    &mut errors,
-                    plan,
+                if step_up.cap < percent {
+                    errors.push(err(
+                        &field("rule"),
+                        &format!(
+                            "\"{}\" starts at {:.0}% of salary and steps up to {:.0}% — the ceiling can't be below the starting percentage.",
+                            account.name,
+                            percent * 100.0,
+                            step_up.cap * 100.0
+                        ),
+                    ));
+                } else if step_up.cap > 1.0 {
+                    errors.push(err(
+                        &field("rule"),
+                        &format!(
+                            "\"{}\"'s contribution steps up to {:.0}% of salary — it can't go past 100%.",
+                            account.name,
+                            step_up.cap * 100.0
+                        ),
+                    ));
+                }
+            }
+            ContributionRule::FederalMaximum if account.plan_type == PlanType::None => {
+                errors.push(err(
+                    &field("rule"),
+                    &format!(
+                        "\"{}\" has no federal maximum — a taxable brokerage is uncapped.",
+                        account.name
+                    ),
+                ))
+            }
+            _ => {}
+        }
+        for (boundary, edge) in [(&entry.start, "start"), (&entry.end, "end")] {
+            if let StreamBoundary::Date(date) = boundary {
+                check_date(
+                    errors,
                     &field(edge),
-                    &format!("\"{}\"'s contribution {edge}", account.name),
-                    boundary,
+                    &format!("\"{}\"'s contribution {edge} date", account.name),
+                    *date,
                 );
             }
-            // Money into an employer's plan comes out of a paycheck from
-            // that employer, so an entry cannot outlive the owner's
-            // retirement. IRAs and HSAs are deliberately left alone: a
-            // spousal IRA on the working spouse's compensation and an HSA
-            // under HDHP coverage are both real after one's own retirement.
-            let needs_employer = matches!(
-                account.plan_type,
-                PlanType::EmployerPlan
-                    | PlanType::Plan457b
-                    | PlanType::SimpleIra
-                    | PlanType::SepIra
-            );
-            if let (true, Some(owner)) = (needs_employer, owner) {
-                let retirement = owner.retirement.month_index();
-                let past_retirement = match &entry.end {
-                    StreamBoundary::PlanStart => false,
-                    StreamBoundary::PlanEnd | StreamBoundary::AtDeath(_) => true,
-                    StreamBoundary::Date(date) => date.month_index() > retirement,
-                    StreamBoundary::AtRetirement(other) => plan
-                        .person(other)
-                        .is_some_and(|p| p.retirement.month_index() > retirement),
-                    StreamBoundary::AtAge(other, age) => plan
-                        .person(other)
-                        .is_some_and(|p| p.month_at_age(*age).month_index() > retirement),
-                };
-                if past_retirement {
-                    errors.push(err(
-                        &field("end"),
-                        &format!(
-                            "\"{}\" is an employer plan, so contributions to it can't continue after {} retires.",
-                            account.name, owner.name
-                        ),
-                    ));
-                }
-            }
-        }
-        // One-time contributions: money from outside the plan. Every account
-        // but a brokerage or a savings account caps what can go in each year,
-        // and a lump sum held to that cap would silently lose the rest.
-        let takes_outside_money =
-            matches!(account.kind, AccountKind::Taxable | AccountKind::Savings);
-        for (j, entry) in account.one_time_contributions.iter().enumerate() {
-            let field = |leaf: &str| format!("accounts[{i}].one_time_contributions[{j}].{leaf}");
-            // Named in the message when it has a name: "House sale" says
-            // which entry far better than its position in a list does.
-            let (what, what_mid) = match entry.name.trim() {
-                "" => (
-                    "A one-time contribution".to_string(),
-                    "a one-time contribution".to_string(),
-                ),
-                name => (format!("\"{name}\""), format!("\"{name}\"")),
-            };
-            // One id space with the recurring entries above: the editor and
-            // the Refresh screen find an entry by its account and id.
-            if !seen_entry_ids.insert(entry.id.as_str()) {
-                errors.push(err(
-                    &field("id"),
-                    &format!(
-                        "\"{}\" has two contributions with the id \"{}\".",
-                        account.name, entry.id
-                    ),
-                ));
-            }
-            if !takes_outside_money {
-                errors.push(err(
-                    &format!("accounts[{i}].one_time_contributions[{j}]"),
-                    &format!(
-                        "{what} can't go into \"{}\" — it caps what can go in each year, so money from outside the plan can only land in a brokerage or savings account.",
-                        account.name
-                    ),
-                ));
-            }
-            if entry.amount < 0.0 {
-                errors.push(err(
-                    &field("amount"),
-                    &format!(
-                        "{what} into \"{}\" can't be a negative amount.",
-                        account.name
-                    ),
-                ));
-            }
-            match &entry.date {
-                // The plan start moves forward each time the balances are
-                // refreshed, past money the new balances already hold — so
-                // the same lump sum would land a second time.
-                StreamBoundary::PlanStart => errors.push(err(
-                    &field("date"),
-                    &format!(
-                        "{what} into \"{}\" needs a month or a retirement to land on — the plan start moves each time balances are refreshed.",
-                        account.name
-                    ),
-                )),
-                // The horizon is exclusive: nothing is projected at or after
-                // it, so this would never land.
-                StreamBoundary::PlanEnd => errors.push(err(
-                    &field("date"),
-                    &format!(
-                        "{what} into \"{}\" can't land at the plan end — nothing is projected after it.",
-                        account.name
-                    ),
-                )),
-                StreamBoundary::Date(date) => check_date(
-                    &mut errors,
-                    &field("date"),
-                    &format!("The date of {what_mid} into \"{}\"", account.name),
-                    *date,
-                ),
-                StreamBoundary::AtRetirement(_)
-                | StreamBoundary::AtDeath(_)
-                | StreamBoundary::AtAge(..) => {}
-            }
             check_boundary(
-                &mut errors,
+                errors,
                 plan,
-                &field("date"),
-                &format!("The date of {what_mid} into \"{}\"", account.name),
-                &entry.date,
+                &field(edge),
+                &format!("\"{}\"'s contribution {edge}", account.name),
+                boundary,
             );
         }
-        if let Some(employer) = &account.employer_match {
-            let field = format!("accounts[{i}].employer_match");
-            if account.plan_type != PlanType::EmployerPlan {
+        // Money into an employer's plan comes out of a paycheck from
+        // that employer, so an entry cannot outlive the owner's
+        // retirement. IRAs and HSAs are deliberately left alone: a
+        // spousal IRA on the working spouse's compensation and an HSA
+        // under HDHP coverage are both real after one's own retirement.
+        let needs_employer = matches!(
+            account.plan_type,
+            PlanType::EmployerPlan | PlanType::Plan457b | PlanType::SimpleIra | PlanType::SepIra
+        );
+        if let (true, Some(owner)) = (needs_employer, owner) {
+            let retirement = owner.retirement.month_index();
+            let past_retirement = match &entry.end {
+                StreamBoundary::PlanStart => false,
+                StreamBoundary::PlanEnd | StreamBoundary::AtDeath(_) => true,
+                StreamBoundary::Date(date) => date.month_index() > retirement,
+                StreamBoundary::AtRetirement(other) => plan
+                    .person(other)
+                    .is_some_and(|p| p.retirement.month_index() > retirement),
+                StreamBoundary::AtAge(other, age) => plan
+                    .person(other)
+                    .is_some_and(|p| p.month_at_age(*age).month_index() > retirement),
+            };
+            if past_retirement {
                 errors.push(err(
-                    &field,
+                    &field("end"),
                     &format!(
-                        "\"{}\" isn't an employer plan, so it can't have employer contributions.",
-                        account.name
+                        "\"{}\" is an employer plan, so contributions to it can't continue after {} retires.",
+                        account.name, owner.name
                     ),
                 ));
-            }
-            // A plan whose employer adds a flat percent of salary needs no
-            // tiers at all, so "no tiers" is only an error when there is no
-            // non-elective share either — the employer band would then be
-            // switched on and paying nothing.
-            if employer.tiers.is_empty() && employer.nonelective_percent <= 0.0 {
-                errors.push(err(
-                    &field,
-                    &format!(
-                        "\"{}\" has employer contributions that add nothing — set a percent the employer adds, a match tier, or turn them off.",
-                        account.name
-                    ),
-                ));
-            }
-            if employer.nonelective_percent < 0.0 || employer.nonelective_percent > 1.0 {
-                errors.push(err(
-                    &field,
-                    &format!(
-                        "\"{}\" has the employer adding {:.0}% of salary — it has to be between 0% and 100%.",
-                        account.name,
-                        employer.nonelective_percent * 100.0
-                    ),
-                ));
-            }
-            // Tiers are consecutive slices of salary, so together they cannot
-            // cover more than the whole of it.
-            let covered: f64 = employer.tiers.iter().map(|t| t.employee_percent).sum();
-            if covered > 1.0 + 1e-9 {
-                errors.push(err(
-                    &field,
-                    &format!(
-                        "\"{}\" matches on {:.0}% of salary in total — the tiers can't add up to more than 100%.",
-                        account.name,
-                        covered * 100.0
-                    ),
-                ));
-            }
-            for tier in &employer.tiers {
-                if tier.employee_percent <= 0.0 || tier.employee_percent > 1.0 {
-                    errors.push(err(
-                        &field,
-                        &format!(
-                            "\"{}\" has a match tier covering {:.0}% of salary — it has to be above 0% and at most 100%.",
-                            account.name,
-                            tier.employee_percent * 100.0
-                        ),
-                    ));
-                }
-                if tier.match_percent < 0.0 {
-                    errors.push(err(
-                        &field,
-                        &format!(
-                            "\"{}\" has a match tier paying a negative rate.",
-                            account.name
-                        ),
-                    ));
-                }
-            }
-            // A named receiving account (#175) has to be somewhere the
-            // employer could actually pay: one of the same person's employer
-            // plans, of the kind the money goes in as. The kind is the tax
-            // treatment, so a mismatch would quietly turn pre-tax dollars
-            // into Roth ones or the reverse.
-            if let Some(id) = &employer.deposit_into {
-                let field = format!("{field}.deposit_into");
-                let (wanted, label) = match employer.destination {
-                    MatchDestination::PreTax => (AccountKind::TraditionalPreTax, "pre-tax"),
-                    MatchDestination::Roth => (AccountKind::Roth, "Roth"),
-                };
-                match plan.accounts.iter().find(|a| &a.id == id) {
-                    None => errors.push(err(
-                        &field,
-                        &format!(
-                            "\"{}\" pays its employer contributions into an account this plan doesn't have.",
-                            account.name
-                        ),
-                    )),
-                    Some(target)
-                        if target.owner != account.owner
-                            || target.plan_type != PlanType::EmployerPlan =>
-                    {
-                        errors.push(err(
-                            &field,
-                            &format!(
-                                "\"{}\" can't receive the employer contributions from \"{}\" — it has to be one of the same person's employer plans.",
-                                target.name, account.name
-                            ),
-                        ))
-                    }
-                    Some(target) if target.kind != wanted => errors.push(err(
-                        &field,
-                        &format!(
-                            "\"{}\" puts its employer money in as {label}, but \"{}\" isn't a {label} account.",
-                            account.name, target.name,
-                        ),
-                    )),
-                    Some(_) => {}
-                }
             }
         }
     }
+}
 
+fn validate_one_time_contributions<'a>(
+    plan: &Plan,
+    i: usize,
+    account: &'a Account,
+    seen_entry_ids: &mut HashSet<&'a str>,
+    errors: &mut Vec<ValidationError>,
+) {
+    // One-time contributions: money from outside the plan. Every account
+    // but a brokerage or a savings account caps what can go in each year,
+    // and a lump sum held to that cap would silently lose the rest.
+    let takes_outside_money = matches!(account.kind, AccountKind::Taxable | AccountKind::Savings);
+    for (j, entry) in account.one_time_contributions.iter().enumerate() {
+        let field = |leaf: &str| format!("accounts[{i}].one_time_contributions[{j}].{leaf}");
+        // Named in the message when it has a name: "House sale" says
+        // which entry far better than its position in a list does.
+        let (what, what_mid) = match entry.name.trim() {
+            "" => (
+                "A one-time contribution".to_string(),
+                "a one-time contribution".to_string(),
+            ),
+            name => (format!("\"{name}\""), format!("\"{name}\"")),
+        };
+        // One id space with the recurring entries above: the editor and
+        // the Refresh screen find an entry by its account and id.
+        if !seen_entry_ids.insert(entry.id.as_str()) {
+            errors.push(err(
+                &field("id"),
+                &format!(
+                    "\"{}\" has two contributions with the id \"{}\".",
+                    account.name, entry.id
+                ),
+            ));
+        }
+        if !takes_outside_money {
+            errors.push(err(
+                &format!("accounts[{i}].one_time_contributions[{j}]"),
+                &format!(
+                    "{what} can't go into \"{}\" — it caps what can go in each year, so money from outside the plan can only land in a brokerage or savings account.",
+                    account.name
+                ),
+            ));
+        }
+        if entry.amount < 0.0 {
+            errors.push(err(
+                &field("amount"),
+                &format!(
+                    "{what} into \"{}\" can't be a negative amount.",
+                    account.name
+                ),
+            ));
+        }
+        match &entry.date {
+            // The plan start moves forward each time the balances are
+            // refreshed, past money the new balances already hold — so
+            // the same lump sum would land a second time.
+            StreamBoundary::PlanStart => errors.push(err(
+                &field("date"),
+                &format!(
+                    "{what} into \"{}\" needs a month or a retirement to land on — the plan start moves each time balances are refreshed.",
+                    account.name
+                ),
+            )),
+            // The horizon is exclusive: nothing is projected at or after
+            // it, so this would never land.
+            StreamBoundary::PlanEnd => errors.push(err(
+                &field("date"),
+                &format!(
+                    "{what} into \"{}\" can't land at the plan end — nothing is projected after it.",
+                    account.name
+                ),
+            )),
+            StreamBoundary::Date(date) => check_date(
+                errors,
+                &field("date"),
+                &format!("The date of {what_mid} into \"{}\"", account.name),
+                *date,
+            ),
+            StreamBoundary::AtRetirement(_)
+            | StreamBoundary::AtDeath(_)
+            | StreamBoundary::AtAge(..) => {}
+        }
+        check_boundary(
+            errors,
+            plan,
+            &field("date"),
+            &format!("The date of {what_mid} into \"{}\"", account.name),
+            &entry.date,
+        );
+    }
+}
+
+/// What the employer adds to `plan.accounts[i]`, if anything.
+fn validate_employer_match(
+    plan: &Plan,
+    i: usize,
+    account: &Account,
+    errors: &mut Vec<ValidationError>,
+) {
+    if let Some(employer) = &account.employer_match {
+        let field = format!("accounts[{i}].employer_match");
+        if account.plan_type != PlanType::EmployerPlan {
+            errors.push(err(
+                &field,
+                &format!(
+                    "\"{}\" isn't an employer plan, so it can't have employer contributions.",
+                    account.name
+                ),
+            ));
+        }
+        // A plan whose employer adds a flat percent of salary needs no
+        // tiers at all, so "no tiers" is only an error when there is no
+        // non-elective share either — the employer band would then be
+        // switched on and paying nothing.
+        if employer.tiers.is_empty() && employer.nonelective_percent <= 0.0 {
+            errors.push(err(
+                &field,
+                &format!(
+                    "\"{}\" has employer contributions that add nothing — set a percent the employer adds, a match tier, or turn them off.",
+                    account.name
+                ),
+            ));
+        }
+        if employer.nonelective_percent < 0.0 || employer.nonelective_percent > 1.0 {
+            errors.push(err(
+                &field,
+                &format!(
+                    "\"{}\" has the employer adding {:.0}% of salary — it has to be between 0% and 100%.",
+                    account.name,
+                    employer.nonelective_percent * 100.0
+                ),
+            ));
+        }
+        // Tiers are consecutive slices of salary, so together they cannot
+        // cover more than the whole of it.
+        let covered: f64 = employer.tiers.iter().map(|t| t.employee_percent).sum();
+        if covered > 1.0 + 1e-9 {
+            errors.push(err(
+                &field,
+                &format!(
+                    "\"{}\" matches on {:.0}% of salary in total — the tiers can't add up to more than 100%.",
+                    account.name,
+                    covered * 100.0
+                ),
+            ));
+        }
+        for tier in &employer.tiers {
+            if tier.employee_percent <= 0.0 || tier.employee_percent > 1.0 {
+                errors.push(err(
+                    &field,
+                    &format!(
+                        "\"{}\" has a match tier covering {:.0}% of salary — it has to be above 0% and at most 100%.",
+                        account.name,
+                        tier.employee_percent * 100.0
+                    ),
+                ));
+            }
+            if tier.match_percent < 0.0 {
+                errors.push(err(
+                    &field,
+                    &format!(
+                        "\"{}\" has a match tier paying a negative rate.",
+                        account.name
+                    ),
+                ));
+            }
+        }
+        // A named receiving account (#175) has to be somewhere the
+        // employer could actually pay: one of the same person's employer
+        // plans, of the kind the money goes in as. The kind is the tax
+        // treatment, so a mismatch would quietly turn pre-tax dollars
+        // into Roth ones or the reverse.
+        if let Some(id) = &employer.deposit_into {
+            let field = format!("{field}.deposit_into");
+            let (wanted, label) = match employer.destination {
+                MatchDestination::PreTax => (AccountKind::TraditionalPreTax, "pre-tax"),
+                MatchDestination::Roth => (AccountKind::Roth, "Roth"),
+            };
+            match plan.accounts.iter().find(|a| &a.id == id) {
+                None => errors.push(err(
+                    &field,
+                    &format!(
+                        "\"{}\" pays its employer contributions into an account this plan doesn't have.",
+                        account.name
+                    ),
+                )),
+                Some(target)
+                    if target.owner != account.owner
+                        || target.plan_type != PlanType::EmployerPlan =>
+                {
+                    errors.push(err(
+                        &field,
+                        &format!(
+                            "\"{}\" can't receive the employer contributions from \"{}\" — it has to be one of the same person's employer plans.",
+                            target.name, account.name
+                        ),
+                    ))
+                }
+                Some(target) if target.kind != wanted => errors.push(err(
+                    &field,
+                    &format!(
+                        "\"{}\" puts its employer money in as {label}, but \"{}\" isn't a {label} account.",
+                        account.name, target.name,
+                    ),
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+fn validate_streams(plan: &Plan, errors: &mut Vec<ValidationError>) {
     let mut seen_stream_ids = HashSet::new();
     for (i, stream) in plan.streams.iter().enumerate() {
         if !seen_stream_ids.insert(stream.id.as_str()) {
@@ -568,14 +615,14 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
         for (boundary, edge) in [(&stream.start, "start"), (&stream.end, "end")] {
             if let StreamBoundary::Date(date) = boundary {
                 check_date(
-                    &mut errors,
+                    errors,
                     &format!("streams[{i}].{edge}"),
                     &format!("\"{}\"'s {edge} date", stream.name),
                     *date,
                 );
             }
             check_boundary(
-                &mut errors,
+                errors,
                 plan,
                 &format!("streams[{i}].{edge}"),
                 &format!("\"{}\"'s {edge}", stream.name),
@@ -583,7 +630,9 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
             );
         }
     }
+}
 
+fn validate_social_security(plan: &Plan, errors: &mut Vec<ValidationError>) {
     let mut seen_ss_ids = HashSet::new();
     for (i, ss) in plan.social_security.iter().enumerate() {
         if !seen_ss_ids.insert(ss.id.as_str()) {
@@ -635,7 +684,9 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
             }
         }
     }
+}
 
+fn validate_assumptions(plan: &Plan, errors: &mut Vec<ValidationError>) {
     if plan.assumptions.state_tax.standard_deduction < 0.0 {
         errors.push(err(
             "assumptions.state_tax.standard_deduction",
@@ -790,12 +841,6 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
             Some(_) => {}
         }
     }
-
-    if let DrawdownPolicy::Phased(phases) = &plan.assumptions.drawdown {
-        validate_phases(plan, phases, &mut errors);
-    }
-
-    errors
 }
 
 /// An ordered drawdown has to say what happens from plan start, and every
