@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../fixtures/demo/screens/demo-base.json";
 import { planSummary } from "../test/fixtures";
+import type { Household } from "../types/generated/Household";
 import type { Plan } from "../types/generated/Plan";
 import type { Presets } from "../types/generated/Presets";
 import type { Projection } from "../types/generated/Projection";
@@ -108,6 +109,9 @@ beforeEach(async () => {
     disk.set(id, restored);
     return restored;
   });
+  vi.mocked(api.restoreUnreadableFile).mockImplementation(async (file) => {
+    calls.push(`restore ${file}`);
+  });
   vi.mocked(api.setStorageDir).mockImplementation(async () => {
     calls.push("change folder");
     disk = new Map([["base", scenario("base", "In the new folder")]]);
@@ -214,6 +218,34 @@ const leaving: {
     opens: "Sell the home",
   },
 ];
+
+/** What rewrites a household file but leaves the open plan alone. */
+const beside: {
+  name: string;
+  command: (...args: never[]) => Promise<unknown>;
+  start: () => Promise<void>;
+  does: string;
+}[] = [
+  {
+    name: "deleting another scenario",
+    command: api.deletePlan,
+    start: () => store().deleteScenario("third"),
+    does: "delete third",
+  },
+  {
+    name: "restoring another household's file",
+    command: api.restoreUnreadableFile,
+    start: () => store().restoreUnreadableFile("parents.yaml", "2026-09-01"),
+    does: "restore parents.yaml",
+  },
+];
+
+/** For `beside`: something to delete, and a household whose file isn't the one
+ * to restore. */
+function setUpBeside() {
+  disk.set("third", scenario("third", "A third"));
+  usePlanStore.setState({ household: { id: "ours" } as Household });
+}
 
 describe.each(leaving)("$name", ({ run, does, opens }) => {
   it("asks nothing and saves nothing when nothing is unsaved", async () => {
@@ -807,35 +839,50 @@ describe("quitting", () => {
     },
   );
 
-  it("waits for another scenario to be deleted", async () => {
-    const release = hold(api.deletePlan);
-    const deleting = store().deleteScenario("other");
-    await vi.advanceTimersByTimeAsync(0);
-    const done = store().quit();
-    await settle();
-    expect(answers()).toEqual([]);
-    release();
-    await Promise.all([deleting, done]);
-    expect(answers()).toEqual([true]);
-  });
+  describe.each(beside)("during $name", ({ command, start }) => {
+    beforeEach(setUpBeside);
 
-  it("still asks in time when a delete hangs and holds up the save", async () => {
-    const releaseDelete = hold(api.deletePlan);
-    const deleting = store().deleteScenario("other");
-    await vi.advanceTimersByTimeAsync(0);
-    const releaseSaves = hangSaves();
-    setInflation(0.05);
-    const done = store().quit();
-    // The backend waits five seconds in all.
-    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
-    expect(answers()).toEqual([false]);
-    store().unsavedPrompt?.answer("discard");
-    await done;
-    expect(answers()).toEqual([false, true]);
-    releaseDelete();
-    releaseSaves();
-    await deleting;
-    await settle();
+    it("waits for it", async () => {
+      const release = hold(command);
+      const working = start();
+      await vi.advanceTimersByTimeAsync(0);
+      const done = store().quit();
+      await settle();
+      expect(answers()).toEqual([]);
+      release();
+      await Promise.all([working, done]);
+      expect(answers()).toEqual([true]);
+    });
+
+    it("quits in time when it hangs and nothing is unsaved", async () => {
+      const release = hold(command);
+      const working = start();
+      await vi.advanceTimersByTimeAsync(0);
+      const done = store().quit();
+      // The backend waits five seconds in all.
+      await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+      expect(answers()).toEqual([true]);
+      release();
+      await Promise.all([working, done]);
+    });
+
+    it("still asks in time when it hangs and holds up the save", async () => {
+      const release = hold(command);
+      const working = start();
+      await vi.advanceTimersByTimeAsync(0);
+      const releaseSaves = hangSaves();
+      setInflation(0.05);
+      const done = store().quit();
+      await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+      expect(answers()).toEqual([false]);
+      store().unsavedPrompt?.answer("discard");
+      await done;
+      expect(answers()).toEqual([false, true]);
+      release();
+      releaseSaves();
+      await working;
+      await settle();
+    });
   });
 
   it("takes the message down once a stuck save lands", async () => {
@@ -861,6 +908,18 @@ describe("quitting", () => {
     store().unsavedPrompt?.answer("stay");
     await done;
     expect(store()).toMatchObject({ error: null, saveState: "saved" });
+  });
+
+  it("says why a stuck save was refused before the user stayed", async () => {
+    const release = hangSaves();
+    setInflation(9);
+    const done = store().quit();
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    release();
+    await settle();
+    store().unsavedPrompt?.answer("stay");
+    await done;
+    expect(store()).toMatchObject({ error: REFUSED, saveState: "failed" });
   });
 
   it("leaves any other message alone when a stuck save lands", async () => {
@@ -899,27 +958,57 @@ describe("quitting", () => {
   });
 });
 
-// A delete runs beside the main thread, so nothing else keeps the two apart.
-describe("while another scenario is being deleted", () => {
+// These run beside the main thread, so nothing else keeps the two apart.
+describe.each(beside)("while $name", ({ command, start, does: first }) => {
+  beforeEach(setUpBeside);
+
   // Deleting the open one and changing folder are in the list too.
-  it.each(leaving)("$name waits for it", async ({ run, does }) => {
-    disk.set("third", scenario("third", "A third"));
-    const release = hold(api.deletePlan);
-    const deleting = store().deleteScenario("third");
+  it.each([
+    ...leaving,
+    ...beside.map(({ name, start, does }) => ({ name, run: start, does })),
+    {
+      name: "restoring the open plan's own file",
+      run: () => store().restoreUnreadableFile("ours.yaml", "2026-09-01"),
+      does: "restore ours.yaml",
+    },
+  ])("$name waits for it", async ({ run, does }) => {
+    const release = hold(command);
+    const working = start();
     await vi.advanceTimersByTimeAsync(0);
     const done = run();
     await settle();
-    expect(calls).toEqual(["delete third"]);
+    expect(calls).toEqual([first]);
+    calls = [];
     release();
-    await Promise.all([deleting, done]);
+    await Promise.all([working, done]);
     expect(calls).toContain(does);
   });
 
-  it("carries on once a delete fails", async () => {
-    vi.mocked(api.deletePlan).mockRejectedValueOnce("the disk is gone");
-    const deleting = store().deleteScenario("other");
-    await Promise.all([deleting, refresh()]);
+  it("carries on once it fails", async () => {
+    vi.mocked(command).mockRejectedValueOnce("the disk is gone" as never);
+    await Promise.all([start(), refresh()]);
     expect(calls).toEqual(["refresh base"]);
+  });
+});
+
+describe("restoring a file with no plan open", () => {
+  it("opens what it holds before anything else starts", async () => {
+    usePlanStore.setState({ plan: null, household: null });
+    const release = hold(api.restoreUnreadableFile);
+    const restoring = store().restoreUnreadableFile("ours.yaml", "2026-09-01");
+    await vi.advanceTimersByTimeAsync(0);
+    const opened: (string | undefined)[] = [];
+    vi.mocked(api.createPlan).mockImplementationOnce(async (name) => {
+      opened.push(store().plan?.name);
+      return scenario("new", name);
+    });
+    const creating = store().createPlan("My plan", []);
+    await settle();
+    expect(opened).toEqual([]);
+    release();
+    await Promise.all([restoring, creating]);
+    expect(opened).toEqual(["Base plan"]);
+    expect(store().plan?.name).toBe("My plan");
   });
 });
 

@@ -52,11 +52,11 @@ impl SnapshotState {
     }
 }
 
-/// Held while a household file is read, changed and written back, by the two
-/// commands that do so off the main thread and can overlap (#249). The others
-/// run on the main thread without it, and rely on the frontend sending them
-/// only once the last save and any delete have ended (`leavePlan` in
-/// `planStore.ts`).
+/// Held while a household file is read, changed and written back, by the three
+/// commands that do so off the main thread and can overlap (#249): `save_plan`,
+/// `delete_plan` and `restore_unreadable_file`. The others run on the main
+/// thread without it, and rely on the frontend sending them only once the last
+/// save and any delete or restore have ended (`leavePlan` in `planStore.ts`).
 #[derive(Default)]
 pub struct HouseholdWrites(Mutex<()>);
 
@@ -399,12 +399,16 @@ pub fn list_unreadable_files(
 
 /// Puts a snapshot in place of a file `list_unreadable_files` named. The
 /// damaged file goes to `.trash`. The caller reloads what it shows.
-#[tauri::command]
+///
+/// Off the main thread because it may have to wait for a save.
+#[tauri::command(async)]
 pub fn restore_unreadable_file(
     app: tauri::AppHandle,
+    writes: tauri::State<HouseholdWrites>,
     file: String,
     timestamp: String,
 ) -> Result<(), String> {
+    let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
     storage::restore_unreadable(&plans_base_dir(&app)?, &file, &timestamp)
 }
 

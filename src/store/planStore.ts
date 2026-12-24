@@ -265,8 +265,9 @@ type GetState = () => PlanStore;
 
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Resolves once the last save has ended, either way. Never rejects. */
-let lastSave: Promise<unknown> = Promise.resolve();
+/** The last save, which resolves once it has ended, either way: to why it
+ * failed, or null. Never rejects. */
+let lastSave: Promise<string | null> = Promise.resolve(null);
 
 /** The action now leaving or replacing the open plan, if there is one.
  *
@@ -275,10 +276,21 @@ let lastSave: Promise<unknown> = Promise.resolve();
  * collect in `edits`, and the action decides where they go. */
 let leaving: { edits: Edit[]; over: Promise<void>; end: () => void } | undefined;
 
-/** The delete of a scenario that isn't open, while it runs. It leaves the open
- * plan alone, but it rewrites the household file, so whatever leaves the plan
- * waits for it. Never rejects. */
-let deleting: Promise<void> | undefined;
+/** The work `besideThePlan` is running, if any. Never rejects. */
+let rewriting: Promise<void> | undefined;
+
+/** Runs `work`, which rewrites a household file but leaves the open plan
+ * alone: deleting a scenario that isn't open, or restoring a file that isn't
+ * the open plan's own. Until it is over, whatever leaves the plan waits, and
+ * so does the next of these. The caller has waited for both kinds itself. */
+function besideThePlan(work: () => Promise<void>): Promise<void> {
+  const done = work();
+  const over = () => {
+    rewriting = undefined;
+  };
+  rewriting = done.then(over, over);
+  return done;
+}
 
 /** Goes up each time the app moves to another storage folder, which can hold
  * a different plan under the same id. */
@@ -430,9 +442,9 @@ async function settleEdits(
           set({ unsavedPrompt: { planName: plan.name, reason, action, answer } });
         });
     if (choice === "stay") {
-      // A stuck save may have landed while the question was up.
-      const landed = reason === TOO_SLOW && get().saveState === "saved";
-      set({ error: landed ? null : reason });
+      // A stuck save may have ended while the question was up, either way.
+      const stillStuck: Limit = Promise.resolve(TOO_SLOW);
+      set({ error: reason === TOO_SLOW ? await inTime(lastSave, stillStuck) : reason });
       return false;
     }
     // Discarding on the way out is the last word. The plan may be a new object
@@ -462,12 +474,13 @@ async function leavePlan(
 ): Promise<void> {
   const asked = { id: get().plan?.id, folder: folderChanges };
   // Only a quit gives up on what is stuck. Nothing comes after it, while
-  // anything else could be undone by a save or a delete landing late. One limit
-  // for all of it, because the backend counts from when it asked.
+  // anything else could be undone by a save, a delete or a restore landing
+  // late. One limit for all of it, because the backend counts from when it
+  // asked.
   const limit = action === QUIT ? tooSlow() : null;
-  while (leaving || deleting) {
+  while (leaving || rewriting) {
     if (leaving) await leaving.over;
-    else if (deleting && (await inTime(deleting, limit)) === TOO_SLOW) break;
+    else if (rewriting && (await inTime(rewriting, limit)) === TOO_SLOW) break;
   }
   const moved = get().plan?.id !== asked.id || folderChanges !== asked.folder;
   if (about === "this scenario" && moved) throw ANOTHER_OPENED;
@@ -806,14 +819,16 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   restoreUnreadableFile: async (file, timestamp) => {
     const folder = folderChanges;
     // Lets a change of folder finish, so the file is in the one meant.
-    while (leaving) await leaving.over;
+    while (leaving || rewriting) await (leaving?.over ?? rewriting);
     try {
       if (folderChanges !== folder) throw ANOTHER_OPENED;
       const { plan, household } = get();
       if (!plan) {
-        await restoreUnreadableFileApi(file, timestamp);
-        set({ error: null });
-        await get().init();
+        await besideThePlan(async () => {
+          await restoreUnreadableFileApi(file, timestamp);
+          set({ error: null });
+          await get().init();
+        });
         return;
       }
       // A file that can be restored is named after its household. While the
@@ -821,8 +836,10 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       const itsOwn =
         !household || file.toLowerCase() === `${household.id.toLowerCase()}.yaml`;
       if (!itsOwn) {
-        await restoreUnreadableFileApi(file, timestamp);
-        set({ error: null, scenarios: await listPlans() });
+        await besideThePlan(async () => {
+          await restoreUnreadableFileApi(file, timestamp);
+          set({ error: null, scenarios: await listPlans() });
+        });
         return;
       }
       const action = "restore the snapshot";
@@ -1007,19 +1024,15 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   deleteScenario: async (id) => {
     const folder = folderChanges;
     // Lets a switch under way finish, so which plan is open is known.
-    while (leaving || deleting) await (leaving?.over ?? deleting);
+    while (leaving || rewriting) await (leaving?.over ?? rewriting);
     try {
       if (folderChanges !== folder) throw ANOTHER_OPENED;
       if (get().plan?.id !== id) {
         // The open plan stays open, and so do its edits.
-        const done = deletePlan(id)
-          .then(listPlans)
-          .then((scenarios) => set({ scenarios }));
-        const over = () => {
-          deleting = undefined;
-        };
-        deleting = done.then(over, over);
-        await done;
+        await besideThePlan(async () => {
+          await deletePlan(id);
+          set({ scenarios: await listPlans() });
+        });
         return;
       }
       // Its own edits matter even now: a balance among them belongs to the
