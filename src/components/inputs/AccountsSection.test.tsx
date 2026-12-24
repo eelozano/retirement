@@ -641,6 +641,68 @@ describe("AccountsSection", () => {
     ).toEqual(["Automatic (Roth 403(b))", "Roth 403(b)"]);
   });
 
+  /** A plan whose one employer formula pays into `deposit_into`. */
+  function paysInto(deposit_into: string, other: Partial<Plan["accounts"][number]>) {
+    const employerPlan = {
+      owner: "p1",
+      kind: "TraditionalPreTax",
+      balance: 0,
+      cost_basis: null,
+      allocation: "Moderate",
+      plan_type: "EmployerPlan",
+      contributions: [],
+      one_time_contributions: [],
+      employer_match: null,
+      rule_of_55: false,
+    };
+    const employer_match = {
+      nonelective_percent: 0.05,
+      tiers: [],
+      destination: "PreTax",
+      deposit_into,
+    };
+    usePlanStore.setState((s) => {
+      const draft = structuredClone(s.plan) as Plan;
+      draft.accounts = [
+        { ...employerPlan, id: "current", name: "Current 401(k)", employer_match },
+        { ...employerPlan, id: "contract", name: "Employer contract", ...other },
+      ] as Plan["accounts"];
+      return { plan: draft };
+    });
+  }
+  const paidInto = () => screen.getByLabelText("Paid into") as HTMLSelectElement;
+
+  it("shows an account that can't take the employer's money as such, and lets it go (#227)", async () => {
+    paysInto("contract", { owner: "p2" });
+    render(<AccountsSection />);
+    expect(paidInto().selectedOptions[0]?.text).toBe(
+      "Employer contract (can't receive this money)",
+    );
+
+    await userEvent.selectOptions(paidInto(), "Automatic");
+    expect(currentAccount()?.employer_match?.deposit_into).toBeNull();
+    expect(paidInto().selectedOptions[0]?.text).toBe("Automatic (Current 401(k))");
+  });
+
+  it("says when the account the employer pays into is gone (#227)", () => {
+    paysInto("gone", {});
+    render(<AccountsSection />);
+    expect(paidInto().selectedOptions[0]?.text).toBe("An account that was removed");
+  });
+
+  it("lets employer contributions left on an account that can't have them be turned off (#227)", async () => {
+    paysInto("contract", {});
+    act(() => {
+      usePlanStore.getState().updatePlan((d) => {
+        d.accounts[0].plan_type = "Ira";
+      });
+    });
+    render(<AccountsSection />);
+    await userEvent.click(screen.getByLabelText("Employer contributions"));
+    expect(currentAccount()?.employer_match).toBeNull();
+    expect(screen.queryByLabelText("Employer contributions")).toBeNull();
+  });
+
   it("takes an employer contribution that does not depend on a match", async () => {
     render(<AccountsSection />);
     await addAccount();

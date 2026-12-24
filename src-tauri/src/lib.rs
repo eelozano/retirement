@@ -1,3 +1,4 @@
+mod account_changes;
 mod commands;
 mod migrate;
 mod opened;
