@@ -17,6 +17,7 @@ use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::opened::{key, ScenarioRef, Session};
 use crate::{migrate, refresh, settings, storage, tax_figures};
 
 /// Household ids already snapshotted into history this session, so the
@@ -26,20 +27,28 @@ use crate::{migrate, refresh, settings, storage, tax_figures};
 pub struct SnapshotState(Mutex<HashSet<String>>);
 
 impl SnapshotState {
-    /// Snapshots the household holding scenario `id`, the first time since
+    /// Snapshots the household holding a scenario, the first time since
     /// launch that any of its scenarios is about to change. A snapshot is the
     /// whole household, so one per scenario would fill its bounded history
     /// with near-copies (#244).
     ///
+    /// And again when its file was changed outside the app since: the save
+    /// that follows puts the open plan's facts over whatever that was.
+    ///
     /// The one gate `save_plan` and `refresh_household` share, so a refresh
     /// followed by an edit is one "how the plan looked when I sat down"
     /// entry, not two. A delete and a restore take their own, every time.
-    fn snapshot_before_change(&self, base: &Path, id: &str) -> Result<(), String> {
-        let Ok((_, household)) = storage::household_of(base, id) else {
-            return Ok(());
-        };
-        if self.0.lock().unwrap().insert(household.id) {
-            storage::snapshot_plan(base, id)?;
+    fn snapshot_before_change<'a>(
+        &self,
+        base: &Path,
+        at: impl Into<ScenarioRef<'a>>,
+    ) -> Result<(), String> {
+        let at = at.into();
+        let (path, household) = storage::household_of(base, &at)?;
+        let id = household.id;
+        let changed = at.session.is_some_and(|s| s.changed_outside(&id, &path));
+        if self.0.lock().unwrap().insert(id.clone()) || changed {
+            storage::snapshot_file(base, &path, &id)?;
         }
         Ok(())
     }
@@ -235,16 +244,29 @@ pub async fn run_backtest_cohort(
 /// told it there is nothing it missed. It deliberately does **not** mean
 /// "invent a household": bootstrapping the example plan here was #103.
 #[tauri::command]
-pub fn load_plan(app: tauri::AppHandle) -> Result<Option<Plan>, String> {
+pub fn load_plan(
+    app: tauri::AppHandle,
+    session: tauri::State<Session>,
+) -> Result<Option<Plan>, String> {
     let base = plans_base_dir(&app)?;
     let config = config_dir(&app)?;
     let active = settings::active_plan_id(&config);
-    migrate::open_at_startup(
+    let found = migrate::find_at_startup(
         &base,
         || Ok(legacy_data_dir(&app)?.join("plans")),
         active.as_deref(),
         settings::used_before(&config)?,
-    )
+    )?;
+    found
+        .map(|(household, plan)| read_keyed(&base, &session, &key(&household, &plan.id)))
+        .transpose()
+}
+
+/// The scenario `key` names, as the frontend is to have it: carrying its key,
+/// and with the file it was read from remembered.
+fn read_keyed(base: &Path, session: &Session, key: &str) -> Result<Plan, String> {
+    let at = session.at(key);
+    Ok(at.keyed(storage::load_plan(base, &at)?))
 }
 
 /// First simulated month for a plan created today: **this** month.
@@ -288,6 +310,7 @@ pub struct NewPerson {
 #[tauri::command]
 pub fn create_plan(
     app: tauri::AppHandle,
+    session: tauri::State<Session>,
     name: String,
     people: Vec<NewPerson>,
 ) -> Result<Plan, String> {
@@ -314,7 +337,8 @@ pub fn create_plan(
     // where it would fail to load on every launch after this.
     let plan = storage::new_plan(&name, new_plan_start(), people);
     require_valid(&plan)?;
-    storage::create_plan(&base, plan)
+    let created = storage::create_plan(&base, plan)?;
+    read_keyed(&base, &session, &key(&created.id, &created.id))
 }
 
 /// Writes a copy of the invented example household and returns it — the
@@ -322,8 +346,13 @@ pub fn create_plan(
 /// carries `sample: true` so the UI labels it as an example for as long as
 /// it exists.
 #[tauri::command]
-pub fn create_sample_plan(app: tauri::AppHandle) -> Result<Plan, String> {
-    storage::create_sample_plan(&plans_base_dir(&app)?, new_plan_start())
+pub fn create_sample_plan(
+    app: tauri::AppHandle,
+    session: tauri::State<Session>,
+) -> Result<Plan, String> {
+    let base = plans_base_dir(&app)?;
+    let created = storage::create_sample_plan(&base, new_plan_start())?;
+    read_keyed(&base, &session, &key(&created.id, &created.id))
 }
 
 /// Saves a plan, snapshotting its household's pre-edit state into history
@@ -338,14 +367,16 @@ pub fn create_sample_plan(app: tauri::AppHandle) -> Result<Plan, String> {
 pub fn save_plan(
     app: tauri::AppHandle,
     state: tauri::State<SnapshotState>,
+    session: tauri::State<Session>,
     writes: tauri::State<HouseholdWrites>,
     plan: Plan,
 ) -> Result<(), String> {
     require_valid(&plan)?;
     let base = plans_base_dir(&app)?;
     let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
-    state.snapshot_before_change(&base, &plan.id)?;
-    storage::save_plan(&base, &plan)
+    let at = session.at(&plan.id);
+    state.snapshot_before_change(&base, &at)?;
+    storage::save_plan_at(&base, &at, &plan)
 }
 
 /// One row of the scenario switcher: the scenario, and the household whose
@@ -354,6 +385,7 @@ pub fn save_plan(
 /// type.
 #[derive(Serialize)]
 pub struct PlanSummary {
+    /// The scenario's key, not its id in the file; see `opened.rs`.
     id: String,
     name: String,
     /// Which household this scenario belongs to. Scenarios of one household
@@ -372,7 +404,7 @@ pub fn list_plans(app: tauri::AppHandle) -> Result<Vec<PlanSummary>, String> {
     Ok(storage::list_plans(&plans_base_dir(&app)?)?
         .into_iter()
         .map(|s| PlanSummary {
-            id: s.id,
+            id: key(&s.household_id, &s.id),
             name: s.name,
             household_id: s.household_id,
             household_name: s.household_name,
@@ -417,20 +449,36 @@ pub fn restore_unreadable_file(
 /// themselves, but not how old they are — that lives here, and is what the
 /// as-of cue reads (#110).
 #[tauri::command]
-pub fn get_household(app: tauri::AppHandle, id: String) -> Result<Household, String> {
-    storage::load_household(&plans_base_dir(&app)?, &id)
+pub fn get_household(
+    app: tauri::AppHandle,
+    session: tauri::State<Session>,
+    id: String,
+) -> Result<Household, String> {
+    storage::load_household(&plans_base_dir(&app)?, session.at(&id))
 }
 
-/// Loads a specific scenario by id, e.g. when switching in the scenario
-/// picker.
+/// Loads a specific scenario, e.g. when switching in the scenario picker. Its
+/// `id`, like every one the frontend sends, is a key; see `opened.rs`.
 #[tauri::command]
-pub fn load_plan_named(app: tauri::AppHandle, id: String) -> Result<Plan, String> {
-    storage::load_plan(&plans_base_dir(&app)?, &id)
+pub fn load_plan_named(
+    app: tauri::AppHandle,
+    session: tauri::State<Session>,
+    id: String,
+) -> Result<Plan, String> {
+    read_keyed(&plans_base_dir(&app)?, &session, &id)
 }
 
-/// Records which scenario should load on next launch.
+/// The scenario is on screen now: the file it was read from is the one its
+/// edits go to, and it is the one to load on next launch.
 #[tauri::command]
-pub fn set_active_plan(app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub fn set_active_plan(
+    app: tauri::AppHandle,
+    session: tauri::State<Session>,
+    id: String,
+) -> Result<(), String> {
+    if let Some(household) = session.at(&id).household {
+        session.opened(&household);
+    }
     settings::set_active_plan_id(&config_dir(&app)?, &id)
 }
 
@@ -439,8 +487,15 @@ pub fn set_active_plan(app: tauri::AppHandle, id: String) -> Result<(), String> 
 /// the scenario's *policy* only: the household's balances are shared, not
 /// duplicated, so the two scenarios cannot drift apart on a fact (#109).
 #[tauri::command]
-pub fn duplicate_plan(app: tauri::AppHandle, id: String, new_name: String) -> Result<Plan, String> {
-    storage::duplicate_plan(&plans_base_dir(&app)?, &id, &new_name)
+pub fn duplicate_plan(
+    app: tauri::AppHandle,
+    session: tauri::State<Session>,
+    id: String,
+    new_name: String,
+) -> Result<Plan, String> {
+    let at = session.at(&id);
+    let copy = storage::duplicate_plan(&plans_base_dir(&app)?, &at, &new_name)?;
+    Ok(at.keyed(copy))
 }
 
 /// Removes a scenario — including the last one, which returns the app to the
@@ -457,11 +512,12 @@ pub fn duplicate_plan(app: tauri::AppHandle, id: String, new_name: String) -> Re
 #[tauri::command(async)]
 pub fn delete_plan(
     app: tauri::AppHandle,
+    session: tauri::State<Session>,
     writes: tauri::State<HouseholdWrites>,
     id: String,
 ) -> Result<(), String> {
     let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
-    storage::delete_plan(&plans_base_dir(&app)?, &id)
+    storage::delete_plan(&plans_base_dir(&app)?, session.at(&id))
 }
 
 /// A plan's snapshot history, newest first, for the restore UI in Storage
@@ -480,10 +536,13 @@ pub fn list_snapshots(app: tauri::AppHandle, id: String) -> Result<Vec<String>, 
 #[tauri::command]
 pub fn restore_snapshot(
     app: tauri::AppHandle,
+    session: tauri::State<Session>,
     id: String,
     timestamp: String,
 ) -> Result<Plan, String> {
-    storage::restore_snapshot(&plans_base_dir(&app)?, &id, &timestamp)
+    let at = session.at(&id);
+    let restored = storage::restore_snapshot(&plans_base_dir(&app)?, &at, &timestamp)?;
+    Ok(at.keyed(restored))
 }
 
 /// Records a refresh: the balances the household has just re-read, dated to
@@ -503,11 +562,15 @@ pub fn restore_snapshot(
 pub fn refresh_household(
     app: tauri::AppHandle,
     state: tauri::State<SnapshotState>,
+    session: tauri::State<Session>,
     request: refresh::RefreshRequest,
 ) -> Result<Plan, String> {
     let base = plans_base_dir(&app)?;
-    state.snapshot_before_change(&base, &request.scenario_id)?;
-    refresh::refresh_household(&base, &request, new_plan_start())
+    let at = session.at(&request.scenario_id);
+    state.snapshot_before_change(&base, &at)?;
+    let request = request.within(&at);
+    let refreshed = refresh::refresh_household_at(&base, &at, &request, new_plan_start())?;
+    Ok(at.keyed(refreshed))
 }
 
 /// Projects several scenarios in one round-trip for the comparison view.
@@ -740,12 +803,14 @@ pub async fn choose_storage_dir(app: tauri::AppHandle) -> Result<Option<PathBuf>
 pub fn set_storage_dir(
     app: tauri::AppHandle,
     state: tauri::State<SnapshotState>,
+    session: tauri::State<Session>,
     path: PathBuf,
 ) -> Result<migrate::StorageChange, String> {
     let change =
         migrate::change_storage_dir(&config_dir(&app)?, &configured_base_dir(&app)?, &path)?;
     if change != migrate::StorageChange::Unchanged {
         state.start_over();
+        session.start_over();
     }
     Ok(change)
 }
@@ -1069,5 +1134,35 @@ mod tests {
         edit(&state, &base.0, "base-plan");
 
         assert_eq!(snapshots(&base.0, "base-plan"), 2);
+    }
+
+    #[test]
+    fn an_edit_made_outside_the_app_is_snapshotted_before_it_is_saved_over() {
+        let base = TempBase::new("changed-outside");
+        let (state, session) = (SnapshotState::default(), Session::default());
+        household(&base.0);
+        let at = session.at("base-plan/base-plan");
+        let mut plan = read_keyed(&base.0, &session, "base-plan/base-plan").unwrap();
+        session.opened("base-plan");
+        let mut save = || {
+            plan.assumptions.inflation += 0.001;
+            state.snapshot_before_change(&base.0, &at).unwrap();
+            storage::save_plan_at(&base.0, &at, &plan).unwrap();
+        };
+        save();
+        save();
+        assert_eq!(snapshots(&base.0, "base-plan"), 1);
+
+        let path = storage::household_path(&base.0, "base-plan");
+        let mut file = storage::load_household_file(&path).unwrap();
+        file.accounts[0].observations[0].balance = 777_000.0;
+        storage::save_household_file(&path, &file).unwrap();
+        save();
+        save();
+
+        assert_eq!(snapshots(&base.0, "base-plan"), 2);
+        let stamps = storage::list_snapshots(&base.0, "base-plan").unwrap();
+        let kept = storage::restore_snapshot(&base.0, "base-plan", &stamps[0]).unwrap();
+        assert_eq!(kept.accounts[0].balance, 777_000.0);
     }
 }
