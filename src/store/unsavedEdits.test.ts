@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../fixtures/demo/screens/demo-base.json";
 import { planSummary } from "../test/fixtures";
+import type { Household } from "../types/generated/Household";
 import type { Plan } from "../types/generated/Plan";
 import type { Presets } from "../types/generated/Presets";
 import type { Projection } from "../types/generated/Projection";
@@ -108,6 +109,9 @@ beforeEach(async () => {
     disk.set(id, restored);
     return restored;
   });
+  vi.mocked(api.restoreUnreadableFile).mockImplementation(async (file) => {
+    calls.push(`restore ${file}`);
+  });
   vi.mocked(api.setStorageDir).mockImplementation(async () => {
     calls.push("change folder");
     disk = new Map([["base", scenario("base", "In the new folder")]]);
@@ -214,6 +218,34 @@ const leaving: {
     opens: "Sell the home",
   },
 ];
+
+/** What rewrites a household file but leaves the open plan alone. */
+const beside: {
+  name: string;
+  command: (...args: never[]) => Promise<unknown>;
+  start: () => Promise<void>;
+  does: string;
+}[] = [
+  {
+    name: "deleting another scenario",
+    command: api.deletePlan,
+    start: () => store().deleteScenario("third"),
+    does: "delete third",
+  },
+  {
+    name: "restoring another household's file",
+    command: api.restoreUnreadableFile,
+    start: () => store().restoreUnreadableFile("parents.yaml", "2026-09-01"),
+    does: "restore parents.yaml",
+  },
+];
+
+/** For `beside`: something to delete, and a household whose file isn't the one
+ * to restore. */
+function setUpBeside() {
+  disk.set("third", scenario("third", "A third"));
+  usePlanStore.setState({ household: { id: "ours" } as Household });
+}
 
 describe.each(leaving)("$name", ({ run, does, opens }) => {
   it("asks nothing and saves nothing when nothing is unsaved", async () => {
@@ -643,5 +675,355 @@ describe("a failed save", () => {
     expect(onDisk("base").name).toBe("Renamed");
     // And the switcher follows the rename.
     expect(store().scenarios.map((s) => s.name)).toContain("Renamed");
+  });
+});
+
+// Quitting (#249). The backend waits for `answerQuit(true)`, and stops counting
+// down once it gets a false.
+describe("quitting", () => {
+  /** What the backend has been told, in order. */
+  const answers = () => vi.mocked(api.answerQuit).mock.calls.map(([quit]) => quit);
+  const PAST_SLOW_MS = 3500;
+
+  /** Makes saves hang until told to go on. */
+  function hangSaves() {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const real = vi.mocked(api.savePlan).getMockImplementation();
+    vi.mocked(api.savePlan).mockImplementation(async (plan) => {
+      await gate;
+      await real?.(plan);
+    });
+    return () => release();
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.answerQuit).mockImplementation(async (quit) => {
+      calls.push(quit ? "quit" : "stay open");
+    });
+  });
+
+  it("goes ahead at once when nothing is unsaved", async () => {
+    await store().quit();
+    expect(calls).toEqual(["quit"]);
+  });
+
+  it("goes ahead with no plan open", async () => {
+    usePlanStore.setState({ plan: null });
+    await store().quit();
+    expect(calls).toEqual(["quit"]);
+  });
+
+  it("saves an edit still waiting for its timer first", async () => {
+    setInflation(0.05);
+    await store().quit();
+    expect(calls).toEqual(["save base", "quit"]);
+    expect(onDisk("base").assumptions.inflation).toBe(0.05);
+  });
+
+  it("waits for a save under way, and for an edit made during it", async () => {
+    const release = hangSaves();
+    setInflation(0.05);
+    await settle();
+    setInflation(0.06);
+    const done = store().quit();
+    await settle();
+    expect(answers()).toEqual([]);
+    release();
+    await done;
+    expect(calls).toEqual(["save base", "save base", "quit"]);
+    expect(onDisk("base").assumptions.inflation).toBe(0.06);
+  });
+
+  it("waits for an action under way", async () => {
+    const release = hold(api.refreshHousehold);
+    const refreshing = refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    const done = store().quit();
+    await settle();
+    expect(answers()).toEqual([]);
+    release();
+    await Promise.all([refreshing, done]);
+    expect(calls).toEqual(["refresh base", "quit"]);
+  });
+
+  it("stays open to ask about an edit that can't be saved, and quits on discard", async () => {
+    setInflation(9);
+    const done = store().quit();
+    await settle();
+    expect(store().unsavedPrompt).toMatchObject({ reason: REFUSED, action: "quit" });
+    expect(answers()).toEqual([false]);
+
+    store().unsavedPrompt?.answer("discard");
+    await done;
+    expect(answers()).toEqual([false, true]);
+    await settle();
+    expect(onDisk("base").assumptions.inflation).toBe(demo.plan.assumptions.inflation);
+  });
+
+  it("carries on when the user stays, and can quit once it is fixed", async () => {
+    setInflation(9);
+    const done = store().quit();
+    await settle();
+    store().unsavedPrompt?.answer("stay");
+    await done;
+    expect(answers()).toEqual([false]);
+    expect(store()).toMatchObject({ error: REFUSED, saveState: "failed" });
+
+    setInflation(0.04);
+    await store().quit();
+    expect(answers()).toEqual([false, true]);
+    expect(onDisk("base").assumptions.inflation).toBe(0.04);
+  });
+
+  it("keeps the question up when asked to quit again", async () => {
+    setInflation(9);
+    const done = store().quit();
+    await settle();
+    const prompt = store().unsavedPrompt;
+    await store().quit();
+    expect(store().unsavedPrompt).toBe(prompt);
+    // Each time the backend asks, it has to hear that the app stays open.
+    expect(answers()).toEqual([false, false]);
+    prompt?.answer("stay");
+    await done;
+  });
+
+  it("takes over from a question about something else", async () => {
+    setInflation(9);
+    const switching = store().switchScenario("other");
+    await settle();
+    expect(store().unsavedPrompt?.action).toBe("switch scenario");
+    const done = store().quit();
+    await settle();
+    expect(store().unsavedPrompt?.action).toBe("quit");
+
+    store().unsavedPrompt?.answer("discard");
+    await Promise.all([switching, done]);
+    expect(calls).not.toContain("load other");
+    expect(answers()).toEqual([false, true]);
+  });
+
+  it("takes over from an action that has yet to ask its own question", async () => {
+    setInflation(9);
+    const switching = store().switchScenario("other");
+    const done = store().quit();
+    await settle();
+    expect(store().unsavedPrompt?.action).toBe("quit");
+    store().unsavedPrompt?.answer("stay");
+    await Promise.all([switching, done]);
+    expect(store().unsavedPrompt).toBeNull();
+    expect(store().plan?.id).toBe("base");
+  });
+
+  // A number field saves its value again when the question takes its focus.
+  it.each([
+    { when: "at once", ms: 0 },
+    { when: "after longer than a save may take", ms: 4000 },
+  ])(
+    "asks only once when a field commits meanwhile and the user answers $when",
+    async ({ ms }) => {
+      setInflation(9);
+      const done = store().quit();
+      await settle();
+      const prompt = store().unsavedPrompt;
+      setInflation(9);
+      await vi.advanceTimersByTimeAsync(ms);
+      prompt?.answer("discard");
+      await settle();
+      expect(store().unsavedPrompt).toBeNull();
+      expect(answers()).toEqual([false, true]);
+      await done;
+    },
+  );
+
+  describe.each(beside)("during $name", ({ command, start }) => {
+    beforeEach(setUpBeside);
+
+    it("waits for it", async () => {
+      const release = hold(command);
+      const working = start();
+      await vi.advanceTimersByTimeAsync(0);
+      const done = store().quit();
+      await settle();
+      expect(answers()).toEqual([]);
+      release();
+      await Promise.all([working, done]);
+      expect(answers()).toEqual([true]);
+    });
+
+    it("quits in time when it hangs and nothing is unsaved", async () => {
+      const release = hold(command);
+      const working = start();
+      await vi.advanceTimersByTimeAsync(0);
+      const done = store().quit();
+      // The backend waits five seconds in all.
+      await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+      expect(answers()).toEqual([true]);
+      release();
+      await Promise.all([working, done]);
+    });
+
+    it("still asks in time when it hangs and holds up the save", async () => {
+      const release = hold(command);
+      const working = start();
+      await vi.advanceTimersByTimeAsync(0);
+      const releaseSaves = hangSaves();
+      setInflation(0.05);
+      const done = store().quit();
+      await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+      expect(answers()).toEqual([false]);
+      store().unsavedPrompt?.answer("discard");
+      await done;
+      expect(answers()).toEqual([false, true]);
+      release();
+      releaseSaves();
+      await working;
+      await settle();
+    });
+  });
+
+  it("takes the message down once a stuck save lands", async () => {
+    const release = hangSaves();
+    setInflation(0.05);
+    const done = store().quit();
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    store().unsavedPrompt?.answer("stay");
+    await done;
+    expect(store().error).toMatch(/taking far too long/);
+    release();
+    await settle();
+    expect(store()).toMatchObject({ error: null, saveState: "saved" });
+  });
+
+  it("puts no such message up if the save landed before the user stayed", async () => {
+    const release = hangSaves();
+    setInflation(0.05);
+    const done = store().quit();
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    release();
+    await settle();
+    store().unsavedPrompt?.answer("stay");
+    await done;
+    expect(store()).toMatchObject({ error: null, saveState: "saved" });
+  });
+
+  it("says why a stuck save was refused before the user stayed", async () => {
+    const release = hangSaves();
+    setInflation(9);
+    const done = store().quit();
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    release();
+    await settle();
+    store().unsavedPrompt?.answer("stay");
+    await done;
+    expect(store()).toMatchObject({ error: REFUSED, saveState: "failed" });
+  });
+
+  it("leaves any other message alone when a stuck save lands", async () => {
+    const release = hangSaves();
+    setInflation(0.05);
+    const done = store().quit();
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    store().unsavedPrompt?.answer("stay");
+    await done;
+    usePlanStore.setState({ error: "Something else." });
+    release();
+    await settle();
+    expect(store().error).toBe("Something else.");
+  });
+
+  // Hung before quitting, when the app is only told so, and by the quit's own
+  // save.
+  it.each([
+    { when: "already under way", wait: true },
+    { when: "of its own", wait: false },
+  ])("asks about a save $when that hangs, instead of waiting", async ({ wait }) => {
+    const release = hangSaves();
+    setInflation(0.05);
+    if (wait) await vi.advanceTimersByTimeAsync(PAST_SLOW_MS + PAST_DEBOUNCE_MS);
+    if (wait) expect(store().error).toMatch(/taking far too long/);
+    const done = store().quit();
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    expect(store().unsavedPrompt?.reason).toMatch(/taking far too long/);
+    expect(answers()).toEqual([false]);
+
+    store().unsavedPrompt?.answer("discard");
+    await done;
+    expect(answers()).toEqual([false, true]);
+    release();
+    await settle();
+  });
+});
+
+// These run beside the main thread, so nothing else keeps the two apart.
+describe.each(beside)("while $name", ({ command, start, does: first }) => {
+  beforeEach(setUpBeside);
+
+  // Deleting the open one and changing folder are in the list too.
+  it.each([
+    ...leaving,
+    ...beside.map(({ name, start, does }) => ({ name, run: start, does })),
+    {
+      name: "restoring the open plan's own file",
+      run: () => store().restoreUnreadableFile("ours.yaml", "2026-09-01"),
+      does: "restore ours.yaml",
+    },
+  ])("$name waits for it", async ({ run, does }) => {
+    const release = hold(command);
+    const working = start();
+    await vi.advanceTimersByTimeAsync(0);
+    const done = run();
+    await settle();
+    expect(calls).toEqual([first]);
+    calls = [];
+    release();
+    await Promise.all([working, done]);
+    expect(calls).toContain(does);
+  });
+
+  it("carries on once it fails", async () => {
+    vi.mocked(command).mockRejectedValueOnce("the disk is gone" as never);
+    await Promise.all([start(), refresh()]);
+    expect(calls).toEqual(["refresh base"]);
+  });
+});
+
+describe("restoring a file with no plan open", () => {
+  it("opens what it holds before anything else starts", async () => {
+    usePlanStore.setState({ plan: null, household: null });
+    const release = hold(api.restoreUnreadableFile);
+    const restoring = store().restoreUnreadableFile("ours.yaml", "2026-09-01");
+    await vi.advanceTimersByTimeAsync(0);
+    const opened: (string | undefined)[] = [];
+    vi.mocked(api.createPlan).mockImplementationOnce(async (name) => {
+      opened.push(store().plan?.name);
+      return scenario("new", name);
+    });
+    const creating = store().createPlan("My plan", []);
+    await settle();
+    expect(opened).toEqual([]);
+    release();
+    await Promise.all([restoring, creating]);
+    expect(opened).toEqual(["Base plan"]);
+    expect(store().plan?.name).toBe("My plan");
+  });
+});
+
+describe("saves", () => {
+  it("reach the disk in the order they were made, however slow one is", async () => {
+    const release = hold(api.savePlan);
+    setInflation(0.05);
+    await settle();
+    setInflation(0.06);
+    await settle();
+    expect(calls).toEqual(["save base"]);
+    release();
+    await settle();
+    expect(calls).toEqual(["save base", "save base"]);
+    expect(onDisk("base").assumptions.inflation).toBe(0.06);
+    expect(store().saveState).toBe("saved");
   });
 });

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../../fixtures/demo/screens/demo-base.json";
@@ -100,5 +100,21 @@ describe("UnsavedEditsDialog", () => {
     await user.click(screen.getByRole("button", { name: "Discard changes" }));
 
     await waitFor(() => expect(planName()).toHaveValue("Sell the home"));
+  });
+
+  it("asks when the app is told to quit, and quits once discarded", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(await screen.findByRole("textbox", { name: "Scenario name" }), "!");
+    const [askToQuit] = vi.mocked(api.watchQuit).mock.lastCall ?? [];
+    act(() => askToQuit?.());
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Changes to “Base plan!” can't be saved",
+    });
+    expect(dialog).toHaveTextContent("To quit, either stay and fix this first");
+    expect(api.answerQuit).toHaveBeenLastCalledWith(false);
+    await user.click(screen.getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(api.answerQuit).toHaveBeenLastCalledWith(true));
   });
 });

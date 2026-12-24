@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  answerQuit,
   createPlan as createPlanApi,
   createSamplePlan as createSamplePlanApi,
   deletePlan,
@@ -50,6 +51,10 @@ import type { Projection } from "../types/generated/Projection";
 // projections are both tiny.
 
 const DEBOUNCE_MS = 300;
+
+/** A save takes milliseconds. One that takes this long is stuck, and the user
+ * is told; it must stay under the backend's limit in `quit.rs`. */
+const SLOW_SAVE_MS = 3000;
 
 // Monte Carlo runs off to the side rather than in front of the deterministic
 // projection, and — above a path count the backend decides — on demand
@@ -225,6 +230,10 @@ interface PlanStore {
   /** Draws a fresh seed for the session and re-runs, so the user can watch a
    * new sample land somewhere inside the margin. Never persisted. */
   rerollSeed: () => void;
+  /** Something asked the app to quit, by whatever route. Tells the backend to
+   * go ahead once nothing is unsaved, or that the app stays open while the
+   * user is asked. */
+  quit: () => Promise<void>;
   switchScenario: (id: string) => Promise<void>;
   /** Branches the active scenario off into a new one under `newName`, and
    * switches to it. */
@@ -256,8 +265,9 @@ type GetState = () => PlanStore;
 
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Resolves once the last save has ended, either way. Never rejects. */
-let lastSave: Promise<unknown> = Promise.resolve();
+/** The last save, which resolves once it has ended, either way: to why it
+ * failed, or null. Never rejects. */
+let lastSave: Promise<string | null> = Promise.resolve(null);
 
 /** The action now leaving or replacing the open plan, if there is one.
  *
@@ -266,23 +276,54 @@ let lastSave: Promise<unknown> = Promise.resolve();
  * collect in `edits`, and the action decides where they go. */
 let leaving: { edits: Edit[]; over: Promise<void>; end: () => void } | undefined;
 
+/** The work `besideThePlan` is running, if any. Never rejects. */
+let rewriting: Promise<void> | undefined;
+
+/** Runs `work`, which rewrites a household file but leaves the open plan
+ * alone: deleting a scenario that isn't open, or restoring a file that isn't
+ * the open plan's own. Until it is over, whatever leaves the plan waits, and
+ * so does the next of these. The caller has waited for both kinds itself. */
+function besideThePlan(work: () => Promise<void>): Promise<void> {
+  const done = work();
+  const over = () => {
+    rewriting = undefined;
+  };
+  rewriting = done.then(over, over);
+  return done;
+}
+
 /** Goes up each time the app moves to another storage folder, which can hold
  * a different plan under the same id. */
 let folderChanges = 0;
 
+const QUIT = "quit";
+
+/** True from being asked to quit until the app does or the user stays. */
+let quitting = false;
+
 const ANOTHER_OPENED =
   "Another scenario opened before this could be done, so nothing was changed. Open the one you meant and try again.";
 
-/** Writes the open plan. Resolves to why it failed, or null if it was saved. */
+const TOO_SLOW =
+  "Saving is taking far too long. The disk your plans are on may not be responding.";
+
+/** Writes the open plan, after any save before it. Resolves to why it failed,
+ * or null if it was saved. */
 function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> {
+  const previous = lastSave;
   const attempt = async () => {
     set({ saveState: "saving" });
+    const slow = setTimeout(() => set({ error: TOO_SLOW }), SLOW_SAVE_MS);
     let failure: string | null = null;
     try {
+      await previous;
       await savePlan(plan);
     } catch (e) {
       failure = String(e);
     }
+    clearTimeout(slow);
+    // Not stuck any more, unless a later save still is.
+    if (lastSave === saving && get().error === TOO_SLOW) set({ error: failure });
     // An edit made meanwhile has its own save to wait for.
     if (get().plan === plan) {
       set({ saveState: failure === null ? "saved" : "failed" });
@@ -353,36 +394,63 @@ async function projectAndSave(
   set({ ...projected, projecting: false, error: unsaved ?? kept });
 }
 
+/** Resolves once something that should take milliseconds must be stuck. */
+type Limit = Promise<typeof TOO_SLOW>;
+
+function tooSlow(): Limit {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(TOO_SLOW), SLOW_SAVE_MS);
+  });
+}
+
+/** `work`, or `TOO_SLOW` if there is a limit and it comes first. */
+function inTime<T>(work: Promise<T>, limit: Limit | null) {
+  return limit ? Promise.race([work, limit]) : work;
+}
+
 /** Gets the open plan's edits onto disk, or the user's word that they can go.
  * False means the user chose to stay.
  *
- * With nothing unsaved it does nothing at all. */
+ * With nothing unsaved it does nothing at all. With a `limit`, a save still
+ * running when it is reached counts as one that failed. */
 async function settleEdits(
   set: SetState,
   get: GetState,
   action: string,
+  limit: Limit | null = null,
 ): Promise<boolean> {
   while (get().plan && get().saveState !== "saved") {
     // One already on its way must not land after what comes next.
-    await lastSave;
+    const stuck = (await inTime(lastSave, limit)) === TOO_SLOW;
     const { plan, saveState } = get();
     if (!plan || saveState === "saved") break;
     // Tried again even if it failed before: the cause may have gone away.
-    const reason = await save(set, get, plan);
+    const reason = stuck ? TOO_SLOW : await inTime(save(set, get, plan), limit);
     if (get().plan !== plan) continue;
     if (reason === null) break;
-    const choice = await new Promise<"stay" | "discard">((resolve) => {
-      const answer = (given: "stay" | "discard") => {
-        set({ unsavedPrompt: null });
-        resolve(given);
-      };
-      set({ unsavedPrompt: { planName: plan.name, reason, action, answer } });
-    });
+    // One question at a time, and the quit's is the one worth asking.
+    const givesWay = quitting && action !== QUIT;
+    // The user may take longer than the backend waits.
+    if (action === QUIT) void answerQuit(false);
+    const choice = givesWay
+      ? "stay"
+      : await new Promise<"stay" | "discard">((resolve) => {
+          const answer = (given: "stay" | "discard") => {
+            set({ unsavedPrompt: null });
+            resolve(given);
+          };
+          set({ unsavedPrompt: { planName: plan.name, reason, action, answer } });
+        });
     if (choice === "stay") {
-      set({ error: reason });
+      // A stuck save may have ended while the question was up, either way.
+      const stillStuck: Limit = Promise.resolve(TOO_SLOW);
+      set({ error: reason === TOO_SLOW ? await inTime(lastSave, stillStuck) : reason });
       return false;
     }
-    if (get().plan === plan) break;
+    // Discarding on the way out is the last word. The plan may be a new object
+    // by now, because a number field saves its value again when it loses focus
+    // to the question.
+    if (action === QUIT || get().plan === plan) break;
   }
   return true;
 }
@@ -405,7 +473,15 @@ async function leavePlan(
   go: (late: Edit[]) => Promise<void>,
 ): Promise<void> {
   const asked = { id: get().plan?.id, folder: folderChanges };
-  while (leaving) await leaving.over;
+  // Only a quit gives up on what is stuck. Nothing comes after it, while
+  // anything else could be undone by a save, a delete or a restore landing
+  // late. One limit for all of it, because the backend counts from when it
+  // asked.
+  const limit = action === QUIT ? tooSlow() : null;
+  while (leaving || rewriting) {
+    if (leaving) await leaving.over;
+    else if (rewriting && (await inTime(rewriting, limit)) === TOO_SLOW) break;
+  }
   const moved = get().plan?.id !== asked.id || folderChanges !== asked.folder;
   if (about === "this scenario" && moved) throw ANOTHER_OPENED;
 
@@ -421,7 +497,7 @@ async function leavePlan(
   clearTimeout(debounceTimer);
   debounceTimer = undefined;
   try {
-    if (!(await settleEdits(set, get, action))) return;
+    if (!(await settleEdits(set, get, action, limit))) return;
     mine.edits.length = 0;
     await go(mine.edits);
   } finally {
@@ -743,14 +819,16 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   restoreUnreadableFile: async (file, timestamp) => {
     const folder = folderChanges;
     // Lets a change of folder finish, so the file is in the one meant.
-    while (leaving) await leaving.over;
+    while (leaving || rewriting) await (leaving?.over ?? rewriting);
     try {
       if (folderChanges !== folder) throw ANOTHER_OPENED;
       const { plan, household } = get();
       if (!plan) {
-        await restoreUnreadableFileApi(file, timestamp);
-        set({ error: null });
-        await get().init();
+        await besideThePlan(async () => {
+          await restoreUnreadableFileApi(file, timestamp);
+          set({ error: null });
+          await get().init();
+        });
         return;
       }
       // A file that can be restored is named after its household. While the
@@ -758,8 +836,10 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       const itsOwn =
         !household || file.toLowerCase() === `${household.id.toLowerCase()}.yaml`;
       if (!itsOwn) {
-        await restoreUnreadableFileApi(file, timestamp);
-        set({ error: null, scenarios: await listPlans() });
+        await besideThePlan(async () => {
+          await restoreUnreadableFileApi(file, timestamp);
+          set({ error: null, scenarios: await listPlans() });
+        });
         return;
       }
       const action = "restore the snapshot";
@@ -904,6 +984,25 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     set({ showMonteCarloBand: show });
   },
 
+  quit: async () => {
+    const { unsavedPrompt } = get();
+    if (quitting) {
+      // Still saving, and the answer is on its way; or already asking, and
+      // the question stays up until the user has answered it.
+      if (unsavedPrompt) await answerQuit(false);
+      return;
+    }
+    quitting = true;
+    // Whatever the user was being asked about gives way: the edits stay, and
+    // the quit asks about them itself.
+    unsavedPrompt?.answer("stay");
+    try {
+      await leavePlan(set, get, QUIT, "any scenario", () => answerQuit(true));
+    } finally {
+      quitting = false;
+    }
+  },
+
   switchScenario: async (id) => {
     const current = get().plan;
     if (!current || id === current.id) return;
@@ -925,13 +1024,15 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   deleteScenario: async (id) => {
     const folder = folderChanges;
     // Lets a switch under way finish, so which plan is open is known.
-    while (leaving) await leaving.over;
+    while (leaving || rewriting) await (leaving?.over ?? rewriting);
     try {
       if (folderChanges !== folder) throw ANOTHER_OPENED;
       if (get().plan?.id !== id) {
         // The open plan stays open, and so do its edits.
-        await deletePlan(id);
-        set({ scenarios: await listPlans() });
+        await besideThePlan(async () => {
+          await deletePlan(id);
+          set({ scenarios: await listPlans() });
+        });
         return;
       }
       // Its own edits matter even now: a balance among them belongs to the

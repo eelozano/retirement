@@ -2,6 +2,7 @@ mod commands;
 mod migrate;
 #[cfg(target_os = "macos")]
 mod pdf;
+mod quit;
 mod refresh;
 #[cfg(test)]
 mod released_files;
@@ -15,7 +16,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::SnapshotState::default())
+        .manage(commands::HouseholdWrites::default())
         .manage(commands::MonteCarloState::default())
+        .manage(quit::QuitState::default())
+        .setup(|_app| {
+            #[cfg(target_os = "macos")]
+            quit::mac::install(_app.handle());
+            Ok(())
+        })
+        .on_window_event(quit::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::run_projection,
             commands::run_projections,
@@ -53,6 +62,8 @@ pub fn run() {
             commands::export_plans,
             commands::export_text_file,
             commands::export_report_pdf,
+            quit::watch_quit,
+            quit::answer_quit,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

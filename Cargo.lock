@@ -2928,6 +2928,7 @@ name = "retirement"
 version = "1.5.0"
 dependencies = [
  "block2",
+ "dispatch2",
  "engine",
  "objc2",
  "objc2-app-kit",
