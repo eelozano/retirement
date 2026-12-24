@@ -1063,8 +1063,8 @@ override on, picks up the corrected table.
 
 **Spousal benefits are not modelled (#152).** A lower earner is entitled to up
 to 50% of the higher earner's PIA, payable while both are alive, and the engine
-produces none of it: `SocialSecurityBenefit` is one record per person carrying
-that person's own `benefit_at_fra`, and `survivor::social_security_streams`
+produces none of it: each `SocialSecurityBenefit` carries its
+own person's `benefit_at_fra`, and `survivor::social_security_streams`
 handles only the *survivor* case. The gap is silent rather than wrong. The
 input is typed by hand, so a user who enters what the person will actually
 receive, top-up included, gets the right answer, and the field's tooltip says
@@ -1141,7 +1141,7 @@ Mortality here is an assumption (`Person::life_expectancy_age`), not a draw, so 
 
 Almost everything the transition does is expressed as `CashFlowStream`s the main loop already runs, so it adds **no branch to the simulation loop**. Two things cannot be: the expense step-down (a per-period factor) and the filing-status change (a `TaxModel`).
 
-**Social Security.** The household stops drawing two benefits, and the survivor draws the larger of their own and a widow(er)'s benefit on the decedent's record. That benefit is SSA's figure, not the decedent's own check (#171). `SocialSecurityBenefit::widow_benefit` applies SSA's three rules in SSA's order:
+**Social Security.** The household stops drawing two benefits, and the survivor draws the larger of their own and a widow(er)'s benefit on the decedent's record. That benefit is SSA's figure, not the decedent's own check (#171). `widow_benefit` applies SSA's three rules in SSA's order:
 
 1. **The original benefit** (POMS RS 00615.301, .706): the decedent's PIA, plus the delayed credits they earned. Credits count by their claim if they claimed late, or through the death month if they died past FRA without claiming.
 2. **The age reduction** (Handbook §724): up to 28.5% off, spread over the months from 60 to the survivor's *survivor* FRA. That table runs two birth years behind the retirement one (`FullRetirementAge::survivor_for_birth_year`).
@@ -1149,10 +1149,18 @@ Almost everything the transition does is expressed as `CashFlowStream`s the main
 
 A decedent counts as having claimed only if their claiming month came before the death. Rule 3 is the one a household dying in its 80s meets. Rules 1 and 2 matter for an early death or a survivor widowed young. Every case was checked against values derived independently from SSA's rules in #145.
 
+**Several entries for one person** (#225) are read as parts of that person's one earnings record, so they add up on both sides of the comparison. While both people are alive each entry is paid from its own claiming month. From the first death:
+
+- **The survivor's side** is the sum of the entries they have claimed so far. One still to come joins in its own month, and the comparison is made again then. From the first month their total is the larger they draw it instead of the widow(er)'s benefit. Their side only grows and the other is fixed, so they switch at most once.
+- **The decedent's side** is one widow(er)'s benefit on the total. Rule 1 is per entry, since each has its own claiming age. Rule 2 takes one share off everything. Rule 3 compares totals over the entries that had been claimed: what the decedent was being paid, against 82.5% of the PIA behind it. Applied entry by entry, the floor would lift an early entry on top of a full one and leave more than the decedent ever drew. An entry not claimed by the death leaves its PIA and credits, outside rule 3.
+- **Each entry keeps its own COLA** after the death, as its own stream, and no rate is averaged. Entries alike in rate and dates run as one stream, so a benefit typed in two halves projects as the single one it is.
+
+The engine cannot tell a split record from a spousal top-up typed beside a person's own benefit, and assumes the first. A top-up is not inherited and stops at the spouse's death, but counting it changes nothing: it brings a person to at most half their spouse's PIA (62% of it with every delayed credit), while the other side is worth at least 70%, so the side holding a top-up loses either way.
+
 Four simplifications, stated because they are user-visible:
 
-- **Ranking.** The larger benefit is picked in today's dollars. That is the same ranking as at the transition month whenever both benefits share a COLA, which they do unless one sets `cola_override`.
-- **One claiming age per person.** A survivor who has their own benefit steps up no earlier than their own claiming month, reduced for that month. SSA lets the survivor benefit be taken separately as early as 60 (the "survivor benefit at 60, delay your own to 70" move), but a plan carries only one claiming age per person.
+- **Ranking.** The larger benefit is picked in today's dollars. That is the same ranking as in the month itself whenever every entry shares a COLA, which they do unless one sets `cola_override`. With different rates the sides can pass each other later and the survivor stays on the one picked, for a single entry as for several. The most that loses is the gap between the rates since the plan start: two sides equal today, half a point apart, differ by about 9% after 20 years and 14% after 30; a full point apart, about 18% and 25%.
+- **No separate survivor claim.** A survivor who has their own benefit steps up no earlier than their own claiming month, or the first of them if they have several entries, reduced for that month. SSA lets the survivor benefit be taken separately as early as 60 (the "survivor benefit at 60, delay your own to 70" move), but an entry's claiming age is all a plan says about when they file.
 - **No benefit of their own.** Such a survivor draws the widow(er)'s benefit from the death, or from 60 if younger. Benefits before 60 for a disability or a child in care are not modelled, since the plan records neither.
 - **More than one survivor.** A household leaving more than one survivor is left alone entirely. A survivor benefit goes to a spouse, this model has no relationships in it, and handing it to each of two survivors is worse than not modelling it.
 
