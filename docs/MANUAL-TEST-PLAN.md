@@ -3,14 +3,14 @@
 - **What is tested:** every screen and feature of Retirement Planner, on a real build of the desktop app. Written against `develop` at `ea31efb`.
 - **How:** someone clicks and types in the app, then checks the screen and the files on disk. Most tests can be done by Claude driving the app. The rest need a person.
 - **Data:** invented households only.
-- **Status:** the full set was first run on 2026-12-23, on `ea31efb`: 86 passed, 12 met known issues, 8 failed (each filed as an issue) and 7 need a person. 3.10, 3.11 and 5.9 were added later. The steps and expected results come from the code, the docs and hand calculation.
+- **Status:** the full set was first run on 2026-12-23, on `ea31efb`: 86 passed, 12 met known issues, 8 failed (each filed as an issue) and 7 need a person. 3.10, 3.11, 5.9 and 18.15 were added later. The steps and expected results come from the code, the docs and hand calculation.
 
 | Set | New tests here | Existing tests (T1 to T26) | Total |
 |---|---|---|---|
 | **Short set**, before every release | 24 | 6 | **30** |
-| **Full set**, for larger changes | 116 | 26 | **142** |
+| **Full set**, for larger changes | 117 | 26 | **143** |
 
-Of the 116 new tests, 109 can be automated and 7 need a person. Three of those 7 are in the short set.
+Of the 117 new tests, 110 can be automated and 7 need a person. Three of those 7 are in the short set.
 
 **The short set:** 1.2, 1.4, 2.2, 6.1, 6.3, 7.4, 8.2, 9.3, 10.1, 11.1, 12.1, 13.2, 13.4, 14.2, 14.3, 16.1, 17.1, 17.3, 17.5, 18.1, 18.4, 18.9, 18.10 and 18.13, plus T1, T6, T13, T15, T22 and T26. It covers the paths where a mistake would lose data or show a wrong figure.
 
@@ -384,6 +384,7 @@ Every expected result here was worked out by hand, with the working shown. None 
 | 18.12 | Casey born in January, 50 years before Y, retired January 2020. Brokerage of $1,000,000 with cost basis $500,000. An expense of $149,600 from January Y | Withdrawal $151,100, taxes $1,500 in year Y. [Working](#1812-capital-gains) | F | Auto |
 | 18.13 | Casey born January 1960, retired January 2020. Brokerage and cost basis both $1,000,000. An expense of $40,000 from January Y | $0 left at the end of Y+24. "Funds deplete" says Y+25. $1,000,000 ÷ $40,000 is exactly 25 years | R | Auto |
 | 18.14 | A Savings account of $10,000 at 5%. Then set Inflation to 3%, and add a Traditional IRA of $100,000 at a fixed 3% | Each year's savings balance is 1.05 × the last. In "Today's $", the IRA is $100,000 in every year. [Working](#1814-growth-and-inflation) | F | Auto |
+| 18.15 | Casey born in January, 62 years before Y, retired January 2020. A Traditional IRA of $1,000,000. An HSA (self-only) of $0 at "Federal maximum", from January Y to the end of the plan. An expense of $80,000 from January Y. Set "Withdraw" to "In my order", with the Traditional IRA first | Contributions $5,400, withdrawal $96,644, taxes $11,244 and MAGI $91,244 in year Y. [Working](#1815-an-hsa-in-retirement) | F | Auto |
 
 ### Sources
 
@@ -392,6 +393,7 @@ Every expected result here was worked out by hand, with the working shown. None 
 | Tax brackets, standard deduction, capital gains, 2026 | IRS Rev. Proc. 2025-32 |
 | Retirement plan and IRA limits, 2026 | IRS Notice 2025-67 |
 | HSA limits, 2026 | IRS Rev. Proc. 2025-19 |
+| What an HSA contribution is deducted from | IRS Publication 969 |
 | Colorado's rates from 2027 and what they tax | C.R.S. 39-22-104(1.8) |
 | Taxable Social Security | IRS Publication 915, Worksheet 1 |
 | Required withdrawals | IRS Publication 590-B, Table III |
@@ -528,6 +530,14 @@ Half of Brokerage is gain, so a $151,100 withdrawal has $75,550 of gain. After t
 
 - **Savings:** a first part year of m months gives $10,000 × 1.05^(m/12). Started in December 2026, that is $10,040.74 at the end of 2026, and $16,355.31 at the end of 2036. The interest is under the deduction, so no tax is due.
 - **IRA:** growing at exactly the rate of inflation keeps its value the same in today's dollars. In nominal dollars, started in December 2026, it is $134,723 at the end of 2036.
+
+### 18.15 An HSA in retirement
+
+An HSA contribution is deducted from withdrawals too, not only from pay (IRS Publication 969). The $80,000 and the $5,400 both come out of the withdrawal, W, after tax:
+
+- Taxable income is W − $5,400 − $16,100, which falls in the 22% bracket. Tax = $5,800 + 22% × (W − 21,500 − 50,400) = 22% × W − 10,018.
+- W − tax = 85,400, so 78% × W = 75,382 and W = **$96,643.59**. The tax is **$11,243.59**.
+- MAGI is 96,643.59 − 5,400 = **$91,243.59**.
 
 ---
 
