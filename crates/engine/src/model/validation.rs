@@ -318,9 +318,19 @@ fn check_growth(
     control: &str,
     growth: GrowthRule,
 ) {
-    if let GrowthRule::Fixed(rate) = growth {
-        let fix = format!(" {control}, or correct \"growth\" in the plan file.");
+    let GrowthRule::Fixed(rate) = growth else {
+        return;
+    };
+    let fix = format!(" {control}, or correct \"growth\" in the plan file.");
+    if rate.is_finite() {
         check_rate(errors, field, what, &fix, rate);
+    } else {
+        // Said here rather than by `check_numbers`, whose "enter it again"
+        // has no field to point at.
+        errors.push(err(
+            field,
+            &format!("{what} a rate that isn't a usable number.{fix}"),
+        ));
     }
 }
 
@@ -502,7 +512,7 @@ fn validate_contributions<'a>(
         if let ContributionRule::FlatAmount { growth, .. } = entry.rule {
             check_growth(
                 errors,
-                &field("rule"),
+                &field("rule.growth"),
                 &format!("\"{}\"'s contribution grows by", account.name),
                 "Set \"Grows with\" to Inflation",
                 growth,
@@ -826,9 +836,20 @@ fn validate_streams(plan: &Plan, errors: &mut Vec<ValidationError>) {
         let field = format!("streams[{i}].growth");
         if stream.kind == StreamKind::Pension {
             // A pension's card offers its rate directly, as "COLA".
-            if let GrowthRule::Fixed(rate) = stream.growth {
-                let what = format!("\"{}\"'s COLA is", stream.name);
-                check_rate(errors, &field, &what, "", rate);
+            match stream.growth {
+                GrowthRule::Fixed(rate) if rate.is_finite() => {
+                    let what = format!("\"{}\"'s COLA is", stream.name);
+                    check_rate(errors, &field, &what, "", rate);
+                }
+                GrowthRule::Fixed(_) => errors.push(err(
+                    &field,
+                    &format!(
+                        "\"{}\"'s COLA isn't a usable number. Enter it again, or correct \
+                         \"growth\" in the plan file.",
+                        stream.name
+                    ),
+                )),
+                _ => {}
             }
         } else {
             check_growth(
@@ -2166,7 +2187,7 @@ mod tests {
                 },
             ),
             (
-                format!("accounts[{i}].contributions[0].rule"),
+                format!("accounts[{i}].contributions[0].rule.growth"),
                 "contribution grows by -150% a year",
                 |p, rate| {
                     let i = plan_index_of(p, "taxable-brokerage");
@@ -2405,6 +2426,55 @@ mod tests {
     }
 
     /// How a hand-edited file says it, and an emptied value with it.
+    /// The screen shows a fixed growth rate as "None" and has no field for
+    /// the figure, so there is nothing to enter again.
+    #[test]
+    fn says_how_to_replace_a_growth_rate_that_is_not_a_number() {
+        use crate::model::{ContributionRule, GrowthRule, StreamBoundary, StreamKind, YearMonth};
+        let (mut plan, i) = plan_with_one_time(StreamBoundary::Date(YearMonth::new(2040, 6)));
+        let blank = GrowthRule::Fixed(f64::NAN);
+        plan.streams[0].growth = blank;
+        plan.accounts[i].one_time_contributions[0].growth = blank;
+        let j = plan.accounts[i].contributions.len();
+        plan.accounts[i]
+            .contributions
+            .push(crate::model::Contribution {
+                id: "flat".to_string(),
+                name: String::new(),
+                rule: ContributionRule::FlatAmount {
+                    amount: f64::NAN,
+                    growth: blank,
+                },
+                start: StreamBoundary::PlanStart,
+                end: StreamBoundary::PlanEnd,
+            });
+        let stream = errors_on(&plan, "streams[0].growth");
+        assert!(stream[0].ends_with(
+            "isn't a usable number. Set \"Grows with\" to Inflation, or correct \"growth\" in the \
+             plan file."
+        ));
+        let one_time = errors_on(
+            &plan,
+            &format!("accounts[{i}].one_time_contributions[0].growth"),
+        );
+        assert!(one_time[0].contains("Set \"Amount is in\" to \"Today's dollars\""));
+        let rate = errors_on(
+            &plan,
+            &format!("accounts[{i}].contributions[{j}].rule.growth"),
+        );
+        assert!(rate[0].contains("Set \"Grows with\" to Inflation"));
+        // The amount beside it is still reported.
+        errors_on(
+            &plan,
+            &format!("accounts[{i}].contributions[{j}].rule.amount"),
+        );
+
+        plan.streams[0].kind = StreamKind::Pension;
+        plan.streams[0].direction = super::StreamDirection::Income;
+        let pension = errors_on(&plan, "streams[0].growth");
+        assert!(pension[0].contains("COLA isn't a usable number. Enter it again"));
+    }
+
     #[test]
     fn a_plan_file_with_nan_inf_or_no_number_still_reads() {
         let yaml = serde_yaml_ng::to_string(&seed_plan()).expect("seed plan writes");

@@ -284,9 +284,9 @@ export function retirementShiftBounds(plan: Plan, personId: string): ShiftBounds
  * How far the shared longevity knob can travel. One bound that has to hold
  * for everyone, since the knob moves the whole household together.
  *
- * The floor is not a validation rule — `life_expectancy_age` has none — but a
- * horizon that ends before the plan starts is not a shorter life, it is no
- * projection at all. A year of plan is the minimum worth drawing.
+ * The floor is stricter than validation, which only refuses a plan that
+ * nobody outlives the start of: the knob keeps everyone alive for a year,
+ * the minimum worth drawing.
  */
 export function lifeExpectancyShiftBounds(plan: Plan): ShiftBounds {
   const start = monthIndex(plan.sim_config.start);
