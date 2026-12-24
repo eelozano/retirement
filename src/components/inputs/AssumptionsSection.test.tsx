@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import demoJson from "../../../fixtures/demo/screens/demo-base.json";
 import { usePlanStore } from "../../store/planStore";
 import type { Plan } from "../../types/generated/Plan";
 import { AssumptionsSection } from "./AssumptionsSection";
@@ -117,6 +118,7 @@ describe("Investment strategies", () => {
           conservative: 0.4,
           very_conservative: 0.2,
         },
+        state_tax_presets: {},
       },
     } as never);
   const assumptions = () => usePlanStore.getState().plan?.assumptions;
@@ -202,6 +204,153 @@ describe("Reinvest leftover cash into (#227)", () => {
     ]);
     render(<AssumptionsSection />);
     expect(shown()).toBe("The savings");
+  });
+});
+
+describe("State tax defaults (#218)", () => {
+  const colorado = (standard_deduction: number) => ({
+    state: "Colorado",
+    brackets: [
+      { up_to: 25_000, rate: 0.037 },
+      { up_to: null, rate: 0.044 },
+    ],
+    standard_deduction,
+  });
+  const california = (first: number, standard_deduction: number) => ({
+    state: "California",
+    brackets: [
+      { up_to: first, rate: 0.01 },
+      { up_to: null, rate: 0.02 },
+    ],
+    standard_deduction,
+  });
+  const ohio = {
+    state: "Ohio",
+    brackets: [{ up_to: null, rate: 0.035 }],
+    standard_deduction: 0,
+  };
+  const state_tax_presets = {
+    California: {
+      profile: {
+        single: california(11_456, 5_900),
+        married_filing_jointly: california(22_912, 11_800),
+      },
+      checked_tax_year: 2026,
+      note: null,
+    },
+    Colorado: {
+      profile: { single: colorado(16_100), married_filing_jointly: colorado(32_200) },
+      checked_tax_year: 2027,
+      note: "A note about Colorado.",
+    },
+    Ohio: {
+      profile: { single: ohio, married_filing_jointly: ohio },
+      checked_tax_year: null,
+      note: null,
+    },
+  };
+
+  beforeEach(() => {
+    usePlanStore.setState({
+      presets: { ...demoJson.presets, state_tax_presets },
+    } as never);
+  });
+
+  const stateTax = () => usePlanStore.getState().plan?.assumptions.state_tax;
+  const startFrom = (filing_status: string, state_tax: unknown) =>
+    usePlanStore.getState().updatePlan((d) => {
+      Object.assign(d.assumptions, { filing_status, state_tax });
+    });
+  const pickState = (state: string) =>
+    userEvent.selectOptions(screen.getByLabelText("State"), state);
+  const pickStatus = (status: string) =>
+    userEvent.selectOptions(screen.getByLabelText("Filing status"), status);
+
+  it("fills in the schedule for the plan's filing status", async () => {
+    render(<AssumptionsSection />);
+    await pickState("California");
+    expect(stateTax()).toEqual(california(11_456, 5_900));
+
+    await pickState("Other");
+    await pickStatus("MarriedFilingJointly");
+    await pickState("California");
+    expect(stateTax()).toEqual(california(22_912, 11_800));
+  });
+
+  it("follows a change of filing status while the figures are untouched", async () => {
+    render(<AssumptionsSection />);
+    await pickState("California");
+    await pickStatus("MarriedFilingJointly");
+    expect(stateTax()).toEqual(california(22_912, 11_800));
+    await pickStatus("Single");
+    expect(stateTax()).toEqual(california(11_456, 5_900));
+  });
+
+  it.each([
+    ["Bracket 1 rate (%)", "1.5", () => stateTax()?.brackets[0].rate, 0.015],
+    ["Bracket 1 upper bound", "12000", () => stateTax()?.brackets[0].up_to, 12_000],
+    ["Standard deduction ($)", "7000", () => stateTax()?.standard_deduction, 7_000],
+  ])(
+    "keeps an edited %s when filing status changes",
+    async (label, typed, read, value) => {
+      render(<AssumptionsSection />);
+      await pickState("California");
+      const field = screen.getByLabelText(label);
+      await userEvent.clear(field);
+      await userEvent.type(field, typed);
+      await userEvent.tab();
+      expect(read()).toBeCloseTo(value);
+      const edited = stateTax();
+
+      await pickStatus("MarriedFilingJointly");
+      expect(stateTax()).toEqual(edited);
+      expect(screen.getByText(/The figures below are different/)).toBeTruthy();
+    },
+  );
+
+  it("leaves an earlier release's preset alone until a state is picked", async () => {
+    // What Colorado filled in up to v1.6: one rate and no deduction.
+    const earlier = {
+      state: "Colorado",
+      brackets: [{ up_to: null, rate: 0.044 }],
+      standard_deduction: 0,
+    };
+    startFrom("MarriedFilingJointly", earlier);
+    render(<AssumptionsSection />);
+    expect(stateTax()).toEqual(earlier);
+    expect(screen.getByText(/The figures below are different/)).toBeTruthy();
+
+    await pickStatus("Single");
+    await pickStatus("MarriedFilingJointly");
+    expect(stateTax()).toEqual(earlier);
+
+    await pickState("Ohio");
+    await pickState("Colorado");
+    expect(stateTax()).toEqual(colorado(32_200));
+    expect(screen.queryByText(/The figures below are different/)).toBeNull();
+  });
+
+  it("gives the plan its own copy of a preset", async () => {
+    render(<AssumptionsSection />);
+    await pickState("California");
+    expect(stateTax()?.brackets).not.toBe(
+      state_tax_presets.California.profile.single.brackets,
+    );
+  });
+
+  it("says what the figures are, and which states nobody has checked", async () => {
+    render(<AssumptionsSection />);
+    expect(screen.queryByText(/exempt retirement income/)).toBeNull();
+
+    await pickState("Colorado");
+    const checked = screen.getByText(/exempt retirement income/).textContent;
+    expect(checked).toContain("approximate figures for tax year 2027");
+    expect(checked).toContain("A note about Colorado.");
+    expect(checked).not.toContain("checked against");
+
+    await pickState("Ohio");
+    const unchecked = screen.getByText(/exempt retirement income/).textContent;
+    expect(unchecked).toContain("haven't been checked against the state's own");
   });
 });
 

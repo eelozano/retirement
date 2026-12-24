@@ -78,6 +78,9 @@ beforeEach(() => {
   vi.mocked(api.runMonteCarlos).mockImplementation(async (plans) =>
     plans.map((p) => (refused(p) ? { Err: REASON } : { Ok: demo.monte_carlo })),
   );
+  // Called only if a run is still going when it is stopped, so only on a
+  // slow machine.
+  vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);
   vi.mocked(api.runBacktest).mockResolvedValue(demo.backtest);
   vi.mocked(api.runBacktestCohort).mockResolvedValue(demo.cohort);
   vi.mocked(api.getHousehold).mockRejectedValue("not needed here");

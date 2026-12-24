@@ -11977,7 +11977,7 @@
         "simple_ira_catch_up_60_63": 5250.0
       }
     },
-    "state_tax_profiles": {},
+    "state_tax_presets": {},
     "strategy_stock_share": {
       "very_aggressive": 1.0,
       "aggressive": 0.8,

@@ -163,7 +163,7 @@ retirement/
 │   │   ├── presets.rs         # index_to, rmd_age, Uniform Lifetime table,
 │   │   │                      # default assumptions, strategy stock shares,
 │   │   │                      # seed_plan, new_plan
-│   │   └── state_tax_data.rs  # per-state bracket schedules
+│   │   └── state_tax_data.rs  # what the state picker fills in, per filing status
 │   ├── data/                  # historical_us.csv: Shiller's annual series
 │   └── tests/                 # golden-file, micro-case, property, and
 │                              # per-feature tests
@@ -489,6 +489,39 @@ pub struct SimConfig {
 The Monte Carlo band toggle on the chart is session-only by design (see
 `planStore.ts`), so there is deliberately no `show_monte_carlo_band` on the
 plan.
+
+### State tax presets
+
+`Assumptions::state_tax` is the plan's own copy of a state's figures, and the
+engine never looks anywhere else. `Presets::state_tax_presets`
+(`state_tax_data.rs`) is only what picking a state copies in: a
+`StateTaxPreset` with a schedule for each filing status, the tax year it was
+checked for, and a sentence to show beside the picker (#218).
+
+- **Three states are checked.** California and Illinois are typed from the
+  state's own publications for tax year 2026, and Colorado for 2027, cited in
+  the code and tested against them in `tests/published/state_tax.rs`. Every
+  other state has `checked_tax_year: None`: one approximate single-filer
+  schedule, offered to both filing statuses, which the app says is unchecked.
+- **Colorado is a year ahead on purpose.** Its flat 4.4% becomes graduated
+  rates in 2027 (Amendment 87). A plan holds one schedule for every year, and
+  all but the first year of a new one falls under the new rates. `BracketTax`
+  indexes the thresholds to inflation like every state's, though Colorado's
+  law doesn't. The app says both beside the picker.
+- **Colorado's deduction is the federal one.** It taxes federal taxable
+  income, so `presets_for(tax_figures)` reads the deduction from the figures
+  in force instead of a second copy that would go stale when
+  `tax-figures.yaml` moves to another year. That only changes what the next
+  pick fills in. A plan that already holds a Colorado schedule keeps it, like
+  every other plan-owned figure.
+- **Changing filing status refills only untouched figures.** They must equal
+  one of the state's presets exactly (`src/lib/stateTax.ts`). Edited figures
+  stay, and so does a preset from an earlier release or from other tax
+  figures. The app then says they differ from the defaults and how to load
+  those. No plan is changed on open.
+- **What a `StateTaxProfile` can't hold is left out**, and listed on each
+  state's function: exempt retirement income, deductions that depend on age,
+  tax credits, and deductions lost above an income limit.
 
 ### Tax figures
 
@@ -1025,7 +1058,7 @@ Employer money never passes through household cash, so it is `PeriodSnapshot::em
 
 The federal ordinary brackets, the standard deduction and the capital-gains brackets floor to a $25 increment as they index (`indexed_federal_amount`/`indexed_federal_brackets`), so a table steps the way the real statutory schedule does rather than drifting continuously — the same intent as the contribution limits' $500 rounding, reusing `presets::index_to`. $25, not the $50 the IRS uses for a joint return: every built-in federal figure is an exact multiple of $25 for *both* filing statuses (Married figures split evenly at $50; Single figures — `$201,775`, `$256,225` for 2026 — are the real published thresholds and only divide evenly at $25). Flooring to $50 would clip those the moment indexing started. In the figures' own tax year the value is returned untouched, so the table a user typed is the table in force.
 
-The state schedule (`StateTaxProfile`) indexes too, by the raw compounding factor with **no floor** (`scaled_state_amount`/`scaled_state_brackets`). State figures are approximate presets (`state_tax_data`) or a user's own hand-edited numbers, not a table with a known statutory rounding rule — California's real `$11,079` first rung is not a multiple of any round increment, and flooring it to an invented one would clip it the same way a $50 federal floor would have. A per-state flag to disable indexing (some states do not index) is out of scope.
+The state schedule (`StateTaxProfile`) indexes too, by the raw compounding factor with **no floor** (`scaled_state_amount`/`scaled_state_brackets`). State figures are approximate presets (`state_tax_data`) or a user's own hand-edited numbers, not a table with a known statutory rounding rule — California's real `$11,456` first rung is not a multiple of any round increment, and flooring it to an invented one would clip it the same way a $50 federal floor would have. A per-state flag to disable indexing (some states do not index) is out of scope.
 
 **Each period's tables are built once.** The indexed deductions and schedules depend on the period and not on the income, and the drawdown's gross-up calls `tax` many times in each year with a shortfall, on every Monte Carlo path. So `BracketTax` builds a period's tables the first time the period is taxed and keeps them (`PeriodTables`, one `OnceLock` per period, shared by the paths running in parallel). It keeps `STORED_PERIODS` of them, more than any lifetime; a later period is taxed the same way from tables built for that call. Its fields are private so that nothing can change the figures after a table has been built from them — a different price level or filing status is a different `BracketTax`. Anything added to the calculation that depends only on the period belongs in the tables (#220).
 
@@ -1205,7 +1238,7 @@ Four simplifications, stated because they are user-visible:
 
 Not modelled at all: the $255 lump-sum death payment, and child's and mother's/father's benefits.
 
-**Filing status.** `SurvivorTax` wraps two `BracketTax` and switches at `SimConfig::first_period_after(death)` — the period containing the death still files jointly, matching the IRS rule, and the next one does not. Only a joint filer has anything to lose, so a plan already filing Single gets no transition. The state schedule carries over unchanged: `StateTaxProfile` has no filing-status dimension, and inventing a survivor variant of the user's own brackets would be worse than leaving them alone. Qualifying surviving spouse status — joint rates and deduction for the two years after the death, for a survivor with a dependent child (IRC 2(a)) — is deliberately not modelled: no dependents appear in the plan, and a dependent child is rare in the decumulation years these plans are about. A survivor who would qualify is taxed as Single two years early, which overstates their tax. The age-65 additional deduction follows the IRS rule without a special case. A decedent counts on the joint return only if they were 65 at death, and deaths here fall on whole birthdays, so anyone who reached 65 in the year of death did so before dying.
+**Filing status.** `SurvivorTax` wraps two `BracketTax` and switches at `SimConfig::first_period_after(death)` — the period containing the death still files jointly, matching the IRS rule, and the next one does not. Only a joint filer has anything to lose, so a plan already filing Single gets no transition. The state schedule carries over unchanged: a plan holds one `StateTaxProfile`, the user's own figures, and inventing a survivor variant of them would be worse than leaving them alone. Since #218 a joint household's defaults are joint ones, so the survivor keeps joint brackets and a joint deduction while the federal side turns Single, and their state tax is understated. In Colorado, whose brackets are the same for every filer, that is the tax on a $16,100 larger deduction, about $700 a year in 2026 dollars; in California it is wider brackets too. Before #218 the defaults were single-filer figures for everyone, which overstated the couple's tax for the whole of their joint life instead. Switching state schedules at the first death would need a second profile on the plan. Qualifying surviving spouse status — joint rates and deduction for the two years after the death, for a survivor with a dependent child (IRC 2(a)) — is deliberately not modelled: no dependents appear in the plan, and a dependent child is rare in the decumulation years these plans are about. A survivor who would qualify is taxed as Single two years early, which overstates their tax. The age-65 additional deduction follows the IRS rule without a special case. A decedent counts on the joint return only if they were 65 at death, and deaths here fall on whole birthdays, so anyone who reached 65 in the year of death did so before dying.
 
 The death year and the first Single year, with the expense step-down, the pension continuation, the stepped-up benefit, the deduction and the withdrawal gross-up all prorated or switched together, were computed on paper in #145 from Pub 501, Pub 915 and Rev. Proc. 2025-32. The engine matched them to the cent.
 
@@ -1353,7 +1386,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 - **Snapshots.** `list_snapshots(id)` / `restore_snapshot(id, timestamp)`, for the household holding scenario `id`.
 - **Tax figures.** `get_tax_figures()` returns the path, the figures in force, the built-in set and any load error; `save_tax_figures(figures)` validates and writes.
 - **Historical backtest.** `run_backtest(plan) -> BacktestResult` replays every start year; `run_backtest_cohort(plan, start_year) -> CohortDetail` re-runs one for its ledger. Both validate the plan, read the tax figures in force, and run on a blocking thread, like Monte Carlo, but with no progress channel: a whole replay is a few percent of a default Monte Carlo run.
-- **Presets and version.** `get_presets()` returns the default assumptions, the tax figures in force, the state tax profiles and each strategy's stock share, so defaults live in one place (Rust) and the frontend never hardcodes a statutory figure. `engine_version()` is surfaced in the UI.
+- **Presets and version.** `get_presets()` returns the default assumptions, the tax figures in force, the state tax presets and each strategy's stock share, so defaults live in one place (Rust) and the frontend never hardcodes a statutory figure. `engine_version()` is surfaced in the UI.
 - **Quitting.** `watch_quit(on_quit)` hands over the channel that asks the frontend to quit, and `answer_quit(quit)` is its answer (`quit.rs`; section 6).
 - **Storage.** `get_storage_info()`, `choose_storage_dir()` (a native folder picker), `set_storage_dir(path)` (opening the plans there, or copying the current ones if there are none; it returns which; with `get_storage_info`, one of the two commands that work while the folder is missing) and `reveal_storage_dir()`.
 - **Export.** `export_plans()` writes a timestamped backup to a folder the user picks: a copy of `plans/` with `tax-figures.yaml` beside it, laid out as a storage folder, so choosing it under "Change location…" opens it and makes it the folder in use (#300). Until everything is in it, the backup is named `… (unfinished)` and holds `UNFINISHED BACKUP.txt`; a failed export removes it, the marker last, and only a folder that export created. `export_text_file(suggested_name, contents)` is the CSV export's write side; the formatting lives on the frontend, which knows the display basis. `export_report_pdf(suggested_name)` (macOS only, `pdf.rs`) drives WKWebView's print pipeline headlessly — `@media print` in `App.css` decides what is isolated and how it paginates — because there is no cross-platform print-to-file API.

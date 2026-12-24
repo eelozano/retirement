@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::model::{
-    Account, AccountKind, AllocationRef, Assumptions, CashFlowStream, Contribution,
+    Account, AccountKind, AllocationRef, Assumptions, ByFilingStatus, CashFlowStream, Contribution,
     ContributionRule, FilingStatus, GrowthRule, PeriodLength, Person, Plan, PlanType, SimConfig,
     SocialSecurityBenefit, StateCode, StateTaxProfile, StrategyRates, StreamBoundary,
     StreamDirection, StreamKind, TaxFigures, YearMonth, SCHEMA_VERSION,
 };
-use crate::state_tax_data::state_tax_profiles;
+use crate::state_tax_data::state_tax_presets;
 
 /// Indexed figures round down to a statutory increment: $500 for the
 /// deferral, IRA, and employer catch-up limits; $100 for the IRA catch-up.
@@ -81,21 +81,37 @@ pub fn uniform_lifetime_divisor(age: i32) -> Option<f64> {
     Some(UNIFORM_LIFETIME_DIVISORS[idx.min(UNIFORM_LIFETIME_DIVISORS.len() - 1)])
 }
 
+/// What picking a state fills `Assumptions::state_tax` in from: a schedule
+/// for each filing status, and what the app should say about it.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[ts(export)]
+pub struct StateTaxPreset {
+    pub profile: ByFilingStatus<StateTaxProfile>,
+    /// The tax year the figures were read from the state's own publication
+    /// for. `None` is a state nobody has checked: approximate single-filer
+    /// figures, the same for both filing statuses.
+    pub checked_tax_year: Option<i32>,
+    /// Anything a user of this state's figures should know, as a sentence to
+    /// show beside the picker.
+    pub note: Option<String>,
+}
+
 /// Bundle the frontend fetches once at startup.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct Presets {
     pub default_assumptions: Assumptions,
     /// The yearly tax figures and the tax year they are for. The engine's
-    /// `presets()` carries the built-in set; the app replaces it with the
-    /// user's `tax-figures.yaml`, so the frontend shows the figures actually
-    /// in use and never hardcodes a statutory figure of its own.
+    /// `presets()` carries the built-in set; the app passes the user's
+    /// `tax-figures.yaml` to `presets_for`, so the frontend shows the
+    /// figures actually in use and never hardcodes a statutory figure of its
+    /// own.
     pub tax_figures: TaxFigures,
-    /// Prefill bracket schedule for each state's income tax, keyed by
-    /// `StateCode`. Picking a state in the UI copies its entry into
+    /// Prefill for each state's income tax, keyed by `StateCode`. Picking a
+    /// state in the UI copies the schedule for the plan's filing status into
     /// `Assumptions.state_tax`; the plan then owns an editable copy — this
     /// map is never consulted again at simulate time.
-    pub state_tax_profiles: BTreeMap<StateCode, StateTaxProfile>,
+    pub state_tax_presets: BTreeMap<StateCode, StateTaxPreset>,
     /// Each strategy's stock share — `strategy_stock_share`.
     pub strategy_stock_share: StrategyRates,
 }
@@ -211,11 +227,18 @@ pub fn default_assumptions() -> Assumptions {
     }
 }
 
+/// The presets on the built-in tax figures.
 pub fn presets() -> Presets {
+    presets_for(TaxFigures::built_in())
+}
+
+/// The presets on `tax_figures`. Some state deductions follow the federal
+/// one, so the figures are an argument rather than a field to overwrite.
+pub fn presets_for(tax_figures: TaxFigures) -> Presets {
     Presets {
         default_assumptions: default_assumptions(),
-        tax_figures: TaxFigures::built_in(),
-        state_tax_profiles: state_tax_profiles(),
+        state_tax_presets: state_tax_presets(&tax_figures.federal),
+        tax_figures,
         strategy_stock_share: strategy_stock_share(),
     }
 }

@@ -4,6 +4,7 @@ import {
   SS_TRUST_FUND_DEPLETION_YEAR,
   SS_TRUSTEES_PAYABLE_FRACTION,
 } from "../../lib/socialSecurity";
+import { isUntouchedPreset, presetFor, stateTaxHint } from "../../lib/stateTax";
 import { usePlanStore } from "../../store/planStore";
 import type { FilingStatus } from "../../types/generated/FilingStatus";
 import type { Plan } from "../../types/generated/Plan";
@@ -209,6 +210,14 @@ export function AssumptionsSection() {
           onChange={(filing_status: FilingStatus) =>
             updatePlan((d) => {
               d.assumptions.filing_status = filing_status;
+              // The state's schedule is per filing status too, so figures
+              // nobody has edited follow the change. Edited ones, and a
+              // preset from an earlier release, stay as they are.
+              const { state_tax } = d.assumptions;
+              const preset = presets?.state_tax_presets[state_tax.state];
+              if (preset && isUntouchedPreset(state_tax, preset)) {
+                d.assumptions.state_tax = presetFor(preset, filing_status);
+              }
             })
           }
         />
@@ -216,13 +225,19 @@ export function AssumptionsSection() {
           label="State"
           value={assumptions.state_tax.state}
           options={STATE_OPTIONS}
+          hint={stateTaxHint(
+            assumptions.state_tax,
+            assumptions.filing_status,
+            presets?.state_tax_presets[assumptions.state_tax.state],
+            STATE_LABELS[assumptions.state_tax.state],
+          )}
           onChange={(state: StateCode) =>
             updatePlan((d) => {
-              // Prefill from the preset table; the brackets below stay
-              // fully editable afterward regardless of this pick.
-              const preset = presets?.state_tax_profiles[state];
+              // Prefill from the preset for this filing status; the brackets
+              // below stay fully editable afterward regardless of this pick.
+              const preset = presets?.state_tax_presets[state];
               d.assumptions.state_tax = preset
-                ? { ...preset, brackets: preset.brackets.map((b) => ({ ...b })) }
+                ? presetFor(preset, d.assumptions.filing_status)
                 : { state, brackets: [{ up_to: null, rate: 0 }], standard_deduction: 0 };
             })
           }

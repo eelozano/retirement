@@ -319,9 +319,19 @@ scenarios:
     state_tax:
       state: Colorado
       brackets:
-      - up_to: null
+      - up_to: 25000.0
+        rate: 0.037
+      - up_to: 100000.0
+        rate: 0.042
+      - up_to: 500000.0
         rate: 0.044
-      standard_deduction: 0.0
+      - up_to: 750000.0
+        rate: 0.074
+      - up_to: 1000000.0
+        rate: 0.079
+      - up_to: null
+        rate: 0.084
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -538,9 +548,19 @@ scenarios:
     state_tax:
       state: Colorado
       brackets:
-      - up_to: null
+      - up_to: 25000.0
+        rate: 0.037
+      - up_to: 100000.0
+        rate: 0.042
+      - up_to: 500000.0
         rate: 0.044
-      standard_deduction: 0.0
+      - up_to: 750000.0
+        rate: 0.074
+      - up_to: 1000000.0
+        rate: 0.079
+      - up_to: null
+        rate: 0.084
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -757,9 +777,19 @@ scenarios:
     state_tax:
       state: Colorado
       brackets:
-      - up_to: null
+      - up_to: 25000.0
+        rate: 0.037
+      - up_to: 100000.0
+        rate: 0.042
+      - up_to: 500000.0
         rate: 0.044
-      standard_deduction: 0.0
+      - up_to: 750000.0
+        rate: 0.074
+      - up_to: 1000000.0
+        rate: 0.079
+      - up_to: null
+        rate: 0.084
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -976,9 +1006,19 @@ scenarios:
     state_tax:
       state: Colorado
       brackets:
-      - up_to: null
+      - up_to: 25000.0
+        rate: 0.037
+      - up_to: 100000.0
+        rate: 0.042
+      - up_to: 500000.0
         rate: 0.044
-      standard_deduction: 0.0
+      - up_to: 750000.0
+        rate: 0.074
+      - up_to: 1000000.0
+        rate: 0.079
+      - up_to: null
+        rate: 0.084
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -1200,9 +1240,19 @@ scenarios:
     state_tax:
       state: Colorado
       brackets:
-      - up_to: null
+      - up_to: 25000.0
+        rate: 0.037
+      - up_to: 100000.0
+        rate: 0.042
+      - up_to: 500000.0
         rate: 0.044
-      standard_deduction: 0.0
+      - up_to: 750000.0
+        rate: 0.074
+      - up_to: 1000000.0
+        rate: 0.079
+      - up_to: null
+        rate: 0.084
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -1419,9 +1469,19 @@ scenarios:
     state_tax:
       state: Colorado
       brackets:
-      - up_to: null
+      - up_to: 25000.0
+        rate: 0.037
+      - up_to: 100000.0
+        rate: 0.042
+      - up_to: 500000.0
         rate: 0.044
-      standard_deduction: 0.0
+      - up_to: 750000.0
+        rate: 0.074
+      - up_to: 1000000.0
+        rate: 0.079
+      - up_to: null
+        rate: 0.084
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -1654,9 +1714,19 @@ scenarios:
     state_tax:
       state: Colorado
       brackets:
-      - up_to: null
+      - up_to: 25000.0
+        rate: 0.037
+      - up_to: 100000.0
+        rate: 0.042
+      - up_to: 500000.0
         rate: 0.044
-      standard_deduction: 0.0
+      - up_to: 750000.0
+        rate: 0.074
+      - up_to: 1000000.0
+        rate: 0.079
+      - up_to: null
+        rate: 0.084
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
