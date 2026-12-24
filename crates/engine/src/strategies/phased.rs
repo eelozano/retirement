@@ -54,16 +54,18 @@
 //! still rises, since moving a dollar from ordinary income to capital gains
 //! at the same MAGI never raises the tax; `drawdown::solve` needs no more.
 //!
-//! **Phases.** Each phase runs from its start month to the next phase's. A
-//! period a phase boundary falls inside is split at the month, as every
-//! boundary splits a period: the need is divided by the months each phase
-//! covers, and each part is drawn down its own phase's stack, the second
-//! stacked on the income of the first so the period still meets the tax
-//! schedule once. Each part is also judged early or not over its own
-//! months — a draw from the phase that starts at 59½ is never penalized,
-//! even in the year of the birthday. A MAGI-target part draws **last**, so
-//! the MAGI it steers by is the calendar year's: the other part's draws
-//! are headroom already used.
+//! **Phases.** Each phase runs from its start month to the next phase's. The
+//! first listed is the one the plan opens in, and a later phase dated before
+//! plan start takes over at plan start — the latest such date winning, since
+//! the phases before it are over. A period a phase boundary falls inside is
+//! split at the month, as every boundary splits a period: the need is divided
+//! by the months each phase covers, and each part is drawn down its own
+//! phase's stack, the second stacked on the income of the first so the period
+//! still meets the tax schedule once. Each part is also judged early or not
+//! over its own months — a draw from the phase that starts at 59½ is never
+//! penalized, even in the year of the birthday. A MAGI-target part draws
+//! **last**, so the MAGI it steers by is the calendar year's: the other
+//! part's draws are headroom already used.
 
 use crate::model::{
     AccountKind, DrawdownPolicy, PhaseRule, PhaseStart, Plan, PriceLevel, StackSource, YearMonth,
@@ -109,7 +111,8 @@ enum Rule {
 #[derive(Debug)]
 struct Phase {
     id: String,
-    /// The month it takes over from the phase before.
+    /// The month it takes over from the phase before; never before plan
+    /// start.
     start: YearMonth,
     rule: Rule,
 }
@@ -148,11 +151,14 @@ impl PhasedDrawdown {
     ///
     /// Everything is resolved here, once. A phase's start becomes a month,
     /// the way a stream's boundary does; phases then run in the order of
-    /// those months, and two that start in the same month leave the one
-    /// listed later in force. A stack's `Account` entry becomes an index, a
-    /// `Kind` entry every account of that kind no earlier entry named, and
-    /// an account named twice is drawn where it is first named. A MAGI
-    /// target ignores the stack.
+    /// those months, behind the first listed, which is the one the plan
+    /// opens in. Two that start in the same month leave the one listed later
+    /// in force. A month already past counts as plan start, after it has
+    /// ordered the phases: the latest of several past dates is the one in
+    /// force (#224). A stack's `Account` entry becomes an index, a `Kind`
+    /// entry every account of that kind no earlier entry named, and an
+    /// account named twice is drawn where it is first named. A MAGI target
+    /// ignores the stack.
     ///
     /// A start that cannot be resolved — a person no longer in the plan —
     /// or an entry naming a missing account drops out: validation refuses
@@ -165,9 +171,10 @@ impl PhasedDrawdown {
             return None;
         };
         let (plan_start, plan_end) = (plan.sim_config.start, plan.end_month());
-        let mut phases: Vec<Phase> = phases
+        let mut phases: Vec<(bool, Phase)> = phases
             .iter()
-            .filter_map(|phase| {
+            .enumerate()
+            .filter_map(|(listed, phase)| {
                 let start = match &phase.start {
                     PhaseStart::Boundary(boundary) => {
                         resolve_boundary(plan, boundary, plan_start, plan_end)?
@@ -210,14 +217,26 @@ impl PhasedDrawdown {
                         Rule::Stack { rungs, unlisted }
                     }
                 };
-                Some(Phase {
-                    id: phase.id.clone(),
-                    start,
-                    rule,
-                })
+                Some((
+                    listed > 0,
+                    Phase {
+                        id: phase.id.clone(),
+                        start,
+                        rule,
+                    },
+                ))
             })
             .collect();
-        phases.sort_by_key(|phase| phase.start);
+        // The first listed phase runs from plan start, which by now may be
+        // later than another phase's date, so its month cannot order it.
+        phases.sort_by_key(|(later, phase)| (*later, phase.start));
+        let phases = phases
+            .into_iter()
+            .map(|(_, mut phase)| {
+                phase.start = phase.start.max(plan_start);
+                phase
+            })
+            .collect();
         Some(PhasedDrawdown {
             phases,
             start: plan.sim_config.start,
@@ -225,8 +244,8 @@ impl PhasedDrawdown {
         })
     }
 
-    /// The phase in force in `month`: the last to start on or before it.
-    /// The first phase starts at plan start, so it also covers anything
+    /// The phase in force in `month`: the last in order to start on or
+    /// before it. The first starts at plan start, so it also covers anything
     /// earlier.
     fn phase_at(&self, month: YearMonth) -> Option<usize> {
         match self.phases.iter().rposition(|phase| phase.start <= month) {
@@ -1102,6 +1121,159 @@ mod tests {
         );
         let (s, e) = year(2044);
         assert_eq!(ids(drawdown.segments(s, e)), vec![("second", 12)]);
+    }
+
+    /// The seed plan under these phases, in this order, starting at
+    /// `plan_start`: the id in force in the first period.
+    fn first_in_force(plan_start: YearMonth, phases: &[(&str, PhaseStart)]) -> String {
+        let mut plan = seed_plan();
+        plan.sim_config.start = plan_start;
+        plan.assumptions.drawdown = DrawdownPolicy::Phased(
+            phases
+                .iter()
+                .map(|(id, start)| DrawdownPhase {
+                    id: id.to_string(),
+                    name: id.to_string(),
+                    start: start.clone(),
+                    rule: PhaseRule::Stack,
+                    stack: vec![],
+                })
+                .collect(),
+        );
+        assert!(plan.validate().is_empty(), "{:?}", plan.validate());
+        let drawdown = PhasedDrawdown::new(&plan, PriceLevel::Constant(0.0)).unwrap();
+        drawdown.phase(0).expect("a phase").to_string()
+    }
+
+    fn from_plan_start() -> PhaseStart {
+        PhaseStart::Boundary(StreamBoundary::PlanStart)
+    }
+
+    fn dated(year: i32, month: u8) -> PhaseStart {
+        PhaseStart::Boundary(StreamBoundary::Date(YearMonth::new(year, month)))
+    }
+
+    /// #224: of several dates already past, the latest wins, whatever order
+    /// the phases are listed in — and two in the same month leave the one
+    /// listed later in force, as they always have.
+    #[test]
+    fn the_latest_past_date_is_in_force_from_plan_start() {
+        let start = YearMonth::new(2045, 6);
+        let older = ("older", dated(2035, 1));
+        let newer = ("newer", dated(2040, 1));
+        let future = ("future", dated(2050, 1));
+        for listed in [
+            [older.clone(), newer.clone(), future.clone()],
+            [future.clone(), newer.clone(), older.clone()],
+        ] {
+            let mut phases = vec![("first", from_plan_start())];
+            phases.extend(listed);
+            assert_eq!(first_in_force(start, &phases), "newer");
+        }
+
+        for (a, b) in [("a", "b"), ("b", "a")] {
+            let phases = [
+                ("first", from_plan_start()),
+                (a, dated(2040, 1)),
+                (b, dated(2040, 1)),
+            ];
+            assert_eq!(first_in_force(start, &phases), b);
+        }
+    }
+
+    /// The first phase counts as starting at plan start: a later one dated
+    /// that month or the month before takes over at once, and one dated that
+    /// month is later than any past date.
+    #[test]
+    fn a_date_at_plan_start_beats_the_past_and_the_first_phase() {
+        let start = YearMonth::new(2045, 6);
+        let first = ("first", from_plan_start());
+        for date in [dated(2045, 6), dated(2045, 5)] {
+            assert_eq!(
+                first_in_force(start, &[first.clone(), ("later", date)]),
+                "later"
+            );
+        }
+        assert_eq!(
+            first_in_force(start, &[first.clone(), ("later", dated(2045, 7))]),
+            "first"
+        );
+
+        let at = ("at", dated(2045, 6));
+        let before = ("before", dated(2045, 5));
+        for phases in [
+            [first.clone(), at.clone(), before.clone()],
+            [first.clone(), before.clone(), at.clone()],
+        ] {
+            assert_eq!(first_in_force(start, &phases), "at");
+        }
+    }
+
+    /// Every kind of date is turned into its month before the past ones are
+    /// compared. Alex, born August 1983, retires in August 2038, reaches
+    /// 59½ in February 2043 and 62 in August 2045.
+    #[test]
+    fn event_dates_are_resolved_before_they_are_compared() {
+        let alex = || "alex".to_string();
+        let at = |boundary| PhaseStart::Boundary(boundary);
+        let retires = ("retires", at(StreamBoundary::AtRetirement(alex())));
+        let penalty_free = ("penalty-free", PhaseStart::PenaltyFree(alex()));
+        let aged = ("aged", at(StreamBoundary::AtAge(alex(), 62)));
+        let between = ("between", dated(2044, 1));
+        let first = ("first", from_plan_start());
+        // Alex lives to 88: a month long after all of these.
+        let dies = ("dies", at(StreamBoundary::AtDeath(alex())));
+
+        let start = YearMonth::new(2050, 1);
+        for (phases, expected) in [
+            (vec![&penalty_free, &retires], "penalty-free"),
+            (vec![&aged, &between, &penalty_free, &retires], "aged"),
+            (vec![&between, &penalty_free, &dies], "between"),
+        ] {
+            let mut all = vec![first.clone()];
+            all.extend(phases.into_iter().cloned());
+            assert_eq!(first_in_force(start, &all), expected);
+        }
+    }
+
+    /// A phase that is over never draws: the whole plan splits only at the
+    /// dates still ahead.
+    #[test]
+    fn a_finished_phase_covers_no_part_of_any_period() {
+        let mut plan = seed_plan();
+        plan.sim_config.start = YearMonth::new(2045, 6);
+        let phase = |id: &str, start: PhaseStart| DrawdownPhase {
+            id: id.to_string(),
+            name: id.to_string(),
+            start,
+            rule: PhaseRule::Stack,
+            stack: vec![],
+        };
+        plan.assumptions.drawdown = DrawdownPolicy::Phased(vec![
+            phase("first", from_plan_start()),
+            phase("future", dated(2047, 7)),
+            phase("past", dated(2040, 1)),
+        ]);
+        let drawdown = PhasedDrawdown::new(&plan, PriceLevel::Constant(0.0)).unwrap();
+        let ids: Vec<Vec<&str>> = (0..4)
+            .map(|period| {
+                let (from, to) = calendar_period(plan.sim_config.start, period);
+                drawdown
+                    .segments(from, to)
+                    .into_iter()
+                    .map(|(i, _, _)| drawdown.phases[i].id.as_str())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                vec!["past"],
+                vec!["past"],
+                vec!["past", "future"],
+                vec!["future"]
+            ]
+        );
     }
 
     /// Floors are today's dollars: at 3% inflation a $10,000 floor holds

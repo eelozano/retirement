@@ -424,7 +424,7 @@ pub struct Assumptions {
 
 pub enum DrawdownPolicy { Proportional, Phased(Vec<DrawdownPhase>) }
 pub struct DrawdownPhase {           // + id, name
-    pub start: PhaseStart,           // runs until the next phase's start
+    pub start: PhaseStart,           // runs until the next phase's; a past date is plan start
     pub rule: PhaseRule,             // serde(default): Stack
     pub stack: Vec<StackEntry>,      // drawn top to bottom; kept, unread, under a target
 }
@@ -591,6 +591,13 @@ Roth, HSA), with a Roth IRA's contributions counting as penalty-free before
 59½; then the floors. A floor is **soft**: released once everything else is
 spent, rather than reporting a plan as failed with money still in the bank,
 and reported as `FloorReleased`.
+
+Phases run in the order of their start months, whatever order they are listed
+in, except that the first listed is the one the plan opens in. A later phase
+dated before plan start — a balance refresh moves the start forward on its own
+— takes over at plan start, the latest such date winning, so a finished phase
+never comes back (#224). Two in the same month leave the one listed later in
+force.
 
 A period a phase boundary falls inside is split at the month, as every
 boundary splits a period: the need is divided by the months each phase
