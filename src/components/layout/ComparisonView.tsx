@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadPlanNamed, type ProjectionResult, runProjections } from "../../lib/api";
 import { yearMonth } from "../../lib/format";
+import { resultInputs } from "../../lib/planResults";
 import { usePlanStore } from "../../store/planStore";
 import { useMonteCarloBatch } from "../../store/useMonteCarloBatch";
 import type { Plan } from "../../types/generated/Plan";
@@ -39,28 +40,17 @@ export function ComparisonView() {
 
   const [showBand, setShowBand] = useState(false);
 
-  // A number for each plan object, to tell one version of the active plan from
-  // the next: the store replaces the object on every edit.
-  const revisions = useRef(new WeakMap<Plan, number>());
-  const nextRevision = useRef(0);
-  const revisionOf = (plan: Plan) => {
-    let revision = revisions.current.get(plan);
-    if (revision === undefined) {
-      revision = ++nextRevision.current;
-      revisions.current.set(plan, revision);
-    }
-    return revision;
-  };
   const activeId = activePlan?.id;
+  // The store replaces the plan object on every edit, so what is loaded again
+  // goes by what the figures are worked out from: a rename moves none.
+  const activeInputs = activePlan ? resultInputs(activePlan) : "";
+  const latestActive = useRef(activePlan);
+  latestActive.current = activePlan;
   // What a scenario's Monte Carlo answer is found by. It goes by the plan that
   // was loaded, which is the one the run is given, not by what the store holds
-  // now: the two differ until the reload lands. The others are read from disk,
-  // where a new scenario can take a deleted one's id, so they go by their
-  // contents.
-  const keyFor = (r: ScenarioResult) =>
-    r.id === activeId
-      ? `${r.id}:${revisionOf(r.plan)}`
-      : `${r.id}:${JSON.stringify(r.plan)}`;
+  // now: the two differ until the reload lands. By contents, not id, because a
+  // new scenario can take a deleted one's.
+  const keyFor = (r: ScenarioResult) => resultInputs(r.plan);
 
   // Default to the active scenario plus as many others as fit the cap —
   // set once when scenarios first arrive, not on every list refresh, so a
@@ -86,9 +76,10 @@ export function ComparisonView() {
     [comparedKey],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: nothing here reads `taxFigures` or `household`, but every projection is worked out under the figures, and the other scenarios are read again when their file is rewritten.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `activeInputs` stands for the open plan, read through a ref. Nothing here reads `taxFigures` or `household`, but every projection is worked out under the figures, and the other scenarios are read again when their file is rewritten.
   useEffect(() => {
-    if (!activePlan || compared.length === 0) return;
+    const active = latestActive.current;
+    if (!active || compared.length === 0) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -96,7 +87,7 @@ export function ComparisonView() {
     (async () => {
       try {
         const plans: Plan[] = await Promise.all(
-          compared.map((id) => (id === activePlan.id ? activePlan : loadPlanNamed(id))),
+          compared.map((id) => (id === active.id ? active : loadPlanNamed(id))),
         );
         const projections = await runProjections(plans);
         if (cancelled) return;
@@ -123,9 +114,13 @@ export function ComparisonView() {
     return () => {
       cancelled = true;
     };
-  }, [activePlan, compared, taxFigures, household]);
+  }, [activeInputs, compared, taxFigures, household]);
 
-  const projectable = results.filter((r) => r.projection);
+  // The open scenario's name as it is now: renaming it loads nothing again.
+  const named = results.map((r) =>
+    activePlan && r.id === activePlan.id ? { ...r, name: activePlan.name } : r,
+  );
+  const projectable = named.filter((r) => r.projection);
 
   // Monte Carlo runs only once the deterministic table is on screen: the
   // four deterministic columns are milliseconds of work and should not wait
@@ -173,7 +168,7 @@ export function ComparisonView() {
     activePlan.id,
     realDollars,
   );
-  const failed = results.filter((r) => r.error);
+  const failed = named.filter((r) => r.error);
   const baseFailed = failed.some((r) => r.id === activePlan.id);
 
   return (
