@@ -53,8 +53,9 @@ impl SnapshotState {
 }
 
 /// Held while a household file is read, changed and written back, by the two
-/// commands that can do that at the same time (#249). Every other command that
-/// writes one is only sent once the last save has ended (`leavePlan` in
+/// commands that do so off the main thread and can overlap (#249). The others
+/// run on the main thread without it, and rely on the frontend sending them
+/// only once the last save and any delete have ended (`leavePlan` in
 /// `planStore.ts`).
 #[derive(Default)]
 pub struct HouseholdWrites(Mutex<()>);

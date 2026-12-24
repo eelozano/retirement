@@ -176,7 +176,10 @@ pub fn watch_quit(state: tauri::State<QuitState>, on_quit: Channel<()>) {
 pub fn answer_quit(window: tauri::WebviewWindow, state: tauri::State<QuitState>, quit: bool) {
     if !quit {
         // Quitting from the Dock doesn't bring the window up, and the
-        // question is in it.
+        // question is in it. A hidden app has to be shown before its window
+        // can take the focus.
+        #[cfg(target_os = "macos")]
+        let _ = window.app_handle().show();
         let _ = window.unminimize();
         let _ = window.set_focus();
     }

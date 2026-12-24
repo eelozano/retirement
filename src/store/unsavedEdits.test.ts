@@ -786,6 +786,96 @@ describe("quitting", () => {
     expect(store().plan?.id).toBe("base");
   });
 
+  // A number field saves its value again when the question takes its focus.
+  it.each([
+    { when: "at once", ms: 0 },
+    { when: "after longer than a save may take", ms: 4000 },
+  ])(
+    "asks only once when a field commits meanwhile and the user answers $when",
+    async ({ ms }) => {
+      setInflation(9);
+      const done = store().quit();
+      await settle();
+      const prompt = store().unsavedPrompt;
+      setInflation(9);
+      await vi.advanceTimersByTimeAsync(ms);
+      prompt?.answer("discard");
+      await settle();
+      expect(store().unsavedPrompt).toBeNull();
+      expect(answers()).toEqual([false, true]);
+      await done;
+    },
+  );
+
+  it("waits for another scenario to be deleted", async () => {
+    const release = hold(api.deletePlan);
+    const deleting = store().deleteScenario("other");
+    await vi.advanceTimersByTimeAsync(0);
+    const done = store().quit();
+    await settle();
+    expect(answers()).toEqual([]);
+    release();
+    await Promise.all([deleting, done]);
+    expect(answers()).toEqual([true]);
+  });
+
+  it("still asks in time when a delete hangs and holds up the save", async () => {
+    const releaseDelete = hold(api.deletePlan);
+    const deleting = store().deleteScenario("other");
+    await vi.advanceTimersByTimeAsync(0);
+    const releaseSaves = hangSaves();
+    setInflation(0.05);
+    const done = store().quit();
+    // The backend waits five seconds in all.
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    expect(answers()).toEqual([false]);
+    store().unsavedPrompt?.answer("discard");
+    await done;
+    expect(answers()).toEqual([false, true]);
+    releaseDelete();
+    releaseSaves();
+    await deleting;
+    await settle();
+  });
+
+  it("takes the message down once a stuck save lands", async () => {
+    const release = hangSaves();
+    setInflation(0.05);
+    const done = store().quit();
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    store().unsavedPrompt?.answer("stay");
+    await done;
+    expect(store().error).toMatch(/taking far too long/);
+    release();
+    await settle();
+    expect(store()).toMatchObject({ error: null, saveState: "saved" });
+  });
+
+  it("puts no such message up if the save landed before the user stayed", async () => {
+    const release = hangSaves();
+    setInflation(0.05);
+    const done = store().quit();
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    release();
+    await settle();
+    store().unsavedPrompt?.answer("stay");
+    await done;
+    expect(store()).toMatchObject({ error: null, saveState: "saved" });
+  });
+
+  it("leaves any other message alone when a stuck save lands", async () => {
+    const release = hangSaves();
+    setInflation(0.05);
+    const done = store().quit();
+    await vi.advanceTimersByTimeAsync(PAST_SLOW_MS);
+    store().unsavedPrompt?.answer("stay");
+    await done;
+    usePlanStore.setState({ error: "Something else." });
+    release();
+    await settle();
+    expect(store().error).toBe("Something else.");
+  });
+
   // Hung before quitting, when the app is only told so, and by the quit's own
   // save.
   it.each([
@@ -806,6 +896,30 @@ describe("quitting", () => {
     expect(answers()).toEqual([false, true]);
     release();
     await settle();
+  });
+});
+
+// A delete runs beside the main thread, so nothing else keeps the two apart.
+describe("while another scenario is being deleted", () => {
+  // Deleting the open one and changing folder are in the list too.
+  it.each(leaving)("$name waits for it", async ({ run, does }) => {
+    disk.set("third", scenario("third", "A third"));
+    const release = hold(api.deletePlan);
+    const deleting = store().deleteScenario("third");
+    await vi.advanceTimersByTimeAsync(0);
+    const done = run();
+    await settle();
+    expect(calls).toEqual(["delete third"]);
+    release();
+    await Promise.all([deleting, done]);
+    expect(calls).toContain(does);
+  });
+
+  it("carries on once a delete fails", async () => {
+    vi.mocked(api.deletePlan).mockRejectedValueOnce("the disk is gone");
+    const deleting = store().deleteScenario("other");
+    await Promise.all([deleting, refresh()]);
+    expect(calls).toEqual(["refresh base"]);
   });
 });
 
