@@ -279,8 +279,10 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 | 13.1 | Open Settings and choose "Reveal in Finder" | Finder opens at the test data folder. Settings shows the same path | F | Auto: needs access to Finder |
 | 13.2 | Edit something, then "Export all plans…" to a new folder. Cancel once first | Cancelling writes nothing. The backup is named "Retirement Planner Backup" with the time. It holds `plans`, with the plans and snapshots, and `tax-figures.yaml` beside it | R | Auto |
 | 13.3 | From Empty, choose that backup folder directly in Settings. Then, from Empty again, choose an older backup made from it (see [setup commands](#setup-commands)) | The backup opens with the same scenarios and figures, and Settings says edits are now saved there. The older one is refused with steps to restore it, and nothing in it changes. Following the steps opens the same scenarios and figures | F | Auto |
-| 13.4 | "Edit figures…": raise the joint standard deduction from $32,200 to $42,200 and save. Then "Reset to built-in 2026" and save | 2026 taxes fall by $2,200, to $37,376 (10,000 × 22%), and then return to $39,576. Colorado's own deduction stays at $32,200, because the plan keeps its copy. The previous file is kept as `tax-figures.yaml.bak`. **Known #247:** an open comparison or What-if keeps its old answers | R | Auto |
+| 13.4 | "Edit figures…": raise the joint standard deduction from $32,200 to $42,200 and save. Then "Reset to built-in 2026" and save | 2026 taxes fall by $2,200, to $37,376 (10,000 × 22%), and then return to $39,576. Colorado's own deduction stays at $32,200, because the plan keeps its copy. The previous file is kept as `tax-figures.yaml.bak` | R | Auto |
 | 13.5 | Put two brackets out of order and save. Then quit, add a stray line to `tax-figures.yaml` by hand and reopen | The save is refused with "Not saved:" and a reason. The damaged file is named in Settings, the built-in figures are used, and the file isn't changed. **Known #280:** dragging to select text and releasing outside closes the editor and loses the edits | F | Auto |
+| 13.6 | Open Scenarios and press Run if it is offered. Without leaving the screen, make the change in 13.4 and save. Then do the same on What-if with Spending moved, and afterwards "Reset to built-in 2026" | Every row is worked out again, the success rates included, and no rate from the old figures stays up | F | Auto |
+| 13.7 | Reset the demo and relaunch. On "Base plan", change the Joint brokerage balance to $500,000, then open Scenarios and note every row. Without leaving the screen, restore the newest entry in Snapshot history | Every row changes to the restored balance, the other scenarios' success rates included. What-if does the same | F | Auto |
 
 ## 14. Report, PDF and CSV
 
@@ -555,7 +557,7 @@ The open review issues when this plan was written, less those fixed since, and w
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #231, #232, #247, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
+| A test here runs into it | #231, #232, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
 | Test it with its own fix, using the steps in the issue | #233, #234, #235, #236, #252, #275 |
 | Nothing to test by hand: documentation, code structure, speed or automated tests | #195, #221, #222, #230, #237, #256, #257 |
 
