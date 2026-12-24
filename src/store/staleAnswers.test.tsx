@@ -38,6 +38,7 @@ import { useScenarioPlans } from "../components/layout/ScenarioChanges";
 import { WhatIfScreen } from "../components/layout/WhatIfScreen";
 import * as api from "../lib/api";
 import { useBacktest } from "../lib/backtest";
+import { currencyCompact } from "../lib/format";
 import { usePlanStore } from "./planStore";
 
 const NAMES: Record<string, string> = { base: "Base plan", other: "Other plan" };
@@ -173,6 +174,10 @@ async function restoreSnapshot() {
   await settle();
 }
 
+/** An amount as the tables write it. Node versions disagree on whether a round
+ * one keeps its ".0", so it is never typed out here. */
+const money = (millions: number) => currencyCompact(millions * 1_000_000);
+
 /** A results-table row: scenario, net worth at plan end, and success rate. */
 function row(name: string) {
   const cells = screen.getByRole("row", { name: new RegExp(`^${name}`) }).children;
@@ -229,24 +234,24 @@ describe("Comparison, open", () => {
     await open(paths);
     render(<ComparisonView />);
     await settle();
-    expect(row("Base plan")).toEqual(["$4M", expect.stringContaining("40%")]);
-    expect(row("Other plan")).toEqual(["$5M", expect.stringContaining("50%")]);
+    expect(row("Base plan")).toEqual([money(4), expect.stringContaining("40%")]);
+    expect(row("Other plan")).toEqual([money(5), expect.stringContaining("50%")]);
   }
 
   it("works every figure out again when the tax figures change", async () => {
     await compare();
     await changeTaxFigures();
 
-    expect(row("Base plan")).toEqual(["$2M", expect.stringContaining("20%")]);
-    expect(row("Other plan")).toEqual(["$2.5M", expect.stringContaining("25%")]);
+    expect(row("Base plan")).toEqual([money(2), expect.stringContaining("20%")]);
+    expect(row("Other plan")).toEqual([money(2.5), expect.stringContaining("25%")]);
   });
 
   it("works every figure out again after a snapshot restore", async () => {
     await compare();
     await restoreSnapshot();
 
-    expect(row("Base plan")).toEqual(["$6M", expect.stringContaining("60%")]);
-    expect(row("Other plan")).toEqual(["$7M", expect.stringContaining("70%")]);
+    expect(row("Base plan")).toEqual([money(6), expect.stringContaining("60%")]);
+    expect(row("Other plan")).toEqual([money(7), expect.stringContaining("70%")]);
   });
 
   it("shows no success rate from the old figures while a new one waits for Run", async () => {
@@ -255,16 +260,16 @@ describe("Comparison, open", () => {
     await settle();
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     await settle();
-    expect(row("Other plan")).toEqual(["$5M", expect.stringContaining("50%")]);
+    expect(row("Other plan")).toEqual([money(5), expect.stringContaining("50%")]);
 
     await changeTaxFigures();
-    expect(row("Base plan")).toEqual(["$2M", "—"]);
-    expect(row("Other plan")).toEqual(["$2.5M", "—"]);
+    expect(row("Base plan")).toEqual([money(2), "—"]);
+    expect(row("Other plan")).toEqual([money(2.5), "—"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     await settle();
-    expect(row("Base plan")).toEqual(["$2M", expect.stringContaining("20%")]);
-    expect(row("Other plan")).toEqual(["$2.5M", expect.stringContaining("25%")]);
+    expect(row("Base plan")).toEqual([money(2), expect.stringContaining("20%")]);
+    expect(row("Other plan")).toEqual([money(2.5), expect.stringContaining("25%")]);
   });
 
   it("drops a run that was in flight when the tax figures changed", async () => {
@@ -281,8 +286,8 @@ describe("Comparison, open", () => {
     await act(async () => answer.shift()?.());
     await settle();
 
-    expect(row("Base plan")).toEqual(["$2M", expect.stringContaining("20%")]);
-    expect(row("Other plan")).toEqual(["$2.5M", expect.stringContaining("25%")]);
+    expect(row("Base plan")).toEqual([money(2), expect.stringContaining("20%")]);
+    expect(row("Other plan")).toEqual([money(2.5), expect.stringContaining("25%")]);
   });
 
   it("reads the other scenarios again when a save reaches them", async () => {
@@ -296,8 +301,8 @@ describe("Comparison, open", () => {
     });
     await settle();
 
-    expect(row("Base plan")).toEqual(["$8M", expect.stringContaining("80%")]);
-    expect(row("Other plan")).toEqual(["$8M", expect.stringContaining("80%")]);
+    expect(row("Base plan")).toEqual([money(8), expect.stringContaining("80%")]);
+    expect(row("Other plan")).toEqual([money(8), expect.stringContaining("80%")]);
   });
 
   it("works every figure out again after a balance refresh", async () => {
@@ -311,8 +316,8 @@ describe("Comparison, open", () => {
     });
     await settle();
 
-    expect(row("Base plan")).toEqual(["$8M", expect.stringContaining("80%")]);
-    expect(row("Other plan")).toEqual(["$9M", expect.stringContaining("90%")]);
+    expect(row("Base plan")).toEqual([money(8), expect.stringContaining("80%")]);
+    expect(row("Other plan")).toEqual([money(9), expect.stringContaining("90%")]);
   });
 
   it("reads another household's file again once it is restored", async () => {
@@ -325,7 +330,7 @@ describe("Comparison, open", () => {
     });
     await settle();
 
-    expect(row("Other plan")).toEqual(["$9M", expect.stringContaining("90%")]);
+    expect(row("Other plan")).toEqual([money(9), expect.stringContaining("90%")]);
   });
 
   it("recalculates nothing when nothing changed", async () => {
@@ -362,24 +367,24 @@ describe("What-if, open with a knob moved", () => {
     render(<WhatIfScreen />);
     fireEvent.change(screen.getByLabelText("Spending"), { target: { value: "0.8" } });
     await settle();
-    expect(row("Base plan")).toEqual(["$4M", expect.stringContaining("40%")]);
-    expect(row("What-if")).toEqual(["$4M", expect.stringContaining("40%")]);
+    expect(row("Base plan")).toEqual([money(4), expect.stringContaining("40%")]);
+    expect(row("What-if")).toEqual([money(4), expect.stringContaining("40%")]);
   }
 
   it("works both sides out again when the tax figures change", async () => {
     await whatIf();
     await changeTaxFigures();
 
-    expect(row("Base plan")).toEqual(["$2M", expect.stringContaining("20%")]);
-    expect(row("What-if")).toEqual(["$2M", expect.stringContaining("20%")]);
+    expect(row("Base plan")).toEqual([money(2), expect.stringContaining("20%")]);
+    expect(row("What-if")).toEqual([money(2), expect.stringContaining("20%")]);
   });
 
   it("works both sides out again after a snapshot restore", async () => {
     await whatIf();
     await restoreSnapshot();
 
-    expect(row("Base plan")).toEqual(["$6M", expect.stringContaining("60%")]);
-    expect(row("What-if")).toEqual(["$6M", expect.stringContaining("60%")]);
+    expect(row("Base plan")).toEqual([money(6), expect.stringContaining("60%")]);
+    expect(row("What-if")).toEqual([money(6), expect.stringContaining("60%")]);
   });
 
   it("recalculates nothing when nothing changed", async () => {
