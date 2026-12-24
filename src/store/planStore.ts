@@ -38,6 +38,7 @@ import {
   type MonteCarloRun,
   withinAutoRun,
 } from "../lib/monteCarloRunner";
+import { sameResults } from "../lib/planResults";
 import type { Household } from "../types/generated/Household";
 import type { MonteCarloResult } from "../types/generated/MonteCarloResult";
 import type { Plan } from "../types/generated/Plan";
@@ -46,7 +47,8 @@ import type { Projection } from "../types/generated/Projection";
 
 // Inputs (plan) and results (projection) are kept separate so a stale
 // projection is detectable; edits debounce into re-project + save, and the
-// previous projection is held on screen while the new one computes.
+// previous projection is held on screen while the new one computes. An edit
+// that can move no number is saved and nothing more (`lib/planResults.ts`).
 //
 // Only the active scenario's plan/projection are held in memory —
 // `scenarios` is just the id/name list for the switcher. Switching,
@@ -303,6 +305,11 @@ let settling = 0;
 /** Goes up with each call of `projectAndSave`: the latest does the work. */
 let turn = 0;
 
+/** True from an edit that can move a number until the plan is next projected.
+ * False, `projectAndSave` only has a save to do: the results on screen, and
+ * any on their way, are still about the plan. */
+let resultsOwed = false;
+
 /** Whether an account was added, removed, retyped or re-owned between the two.
  * Only decides whether to ask the engine, which has its own say on what
  * changed and what follows from it. */
@@ -424,6 +431,7 @@ async function settleOpenPlan(set: SetState, get: GetState): Promise<boolean> {
     if (get().plan !== plan) return false;
     lastSettled = next;
     if (changed.length === 0) return true;
+    resultsOwed = true;
     const scenarios = [plan.name];
     set({ plan: next });
     tellEffects(set, get, {
@@ -552,7 +560,8 @@ async function rereadHousehold(set: SetState, get: GetState, saved: Plan) {
   } catch {}
 }
 
-/** Re-projects the plan on screen, and saves it if it has an edit waiting.
+/** Re-projects the plan on screen if an edit has moved what it is worked out
+ * from, and saves it if it has an edit waiting.
  *
  * The two are judged apart: a projection that worked is shown even when the
  * save didn't. `keepError` leaves a message already up in place, for a plan
@@ -576,19 +585,27 @@ async function projectAndSave(
   }
   const { plan, saveState } = get();
   if (!plan) return;
+  const owed = resultsOwed;
+  resultsOwed = false;
   // Off to the side, so the tiles below update at projection speed however
   // many paths the user has asked for. The previous success rate stays on
   // screen until the new one lands.
-  if (!onDemand(get())) void startMonteCarlo(set, get, plan);
+  if (owed && !onDemand(get())) void startMonteCarlo(set, get, plan);
   const figures = get().taxFiguresRevision;
   const [projected, unsaved] = await Promise.all([
-    project(plan),
+    owed ? project(plan) : null,
     saveState === "waiting" ? save(set, get, plan) : null,
   ]);
-  // Another edit, or another plan, has its own results on the way.
-  if (get().plan !== plan) return;
   const kept = keepError ? get().error : null;
-  set({ ...projectedUnder(get, figures, projected), error: unsaved ?? kept });
+  set({
+    // An edit that moves a number, or another plan, has its own results on the
+    // way. A rename meanwhile has not, and these are still its figures.
+    ...(projected && sameResults(get().plan, plan)
+      ? projectedUnder(get, figures, projected)
+      : {}),
+    // Any edit meanwhile has its own save, and its own word on it.
+    ...(get().plan === plan ? { error: unsaved ?? kept } : {}),
+  });
 }
 
 /** Resolves once something that should take milliseconds must be stuck. */
@@ -853,7 +870,7 @@ async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promis
   const outcome = ending.outcomes[0];
   if (outcome === undefined || outcome === "failed") {
     set({ monteCarlo: null, monteCarloStale: false, monteCarloRun: null });
-  } else if (get().plan === plan) {
+  } else if (sameResults(get().plan, plan)) {
     set({ monteCarlo: outcome, monteCarloStale: false, monteCarloRun: null });
   } else {
     // An edit landed during the run and, in auto mode, is about to start
@@ -907,6 +924,8 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
   const sameScenario = get().plan?.id === plan.id;
   stored = plan;
   lastSettled = plan;
+  // Projected below. An edit made again on top of it says so itself.
+  resultsOwed = false;
   const householdOf = (id: string | undefined) =>
     get().scenarios.find((s) => s.id === id)?.household_id;
   set({
@@ -947,8 +966,9 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
   // and the Accounts pane's per-account dates just stay unset.
   getHousehold(plan.id)
     .then((household) => {
-      // Superseded by a later switch while this was in flight.
-      if (get().plan === plan) set({ household });
+      // Superseded by a later switch while this was in flight, or by an edit
+      // whose own save reads it again.
+      if (sameResults(get().plan, plan)) set({ household });
     })
     .catch(() => {});
   // Recorded even if it turns out not to project: the shell opens on such a
@@ -958,8 +978,8 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
     project(plan),
     setActivePlan(plan.id).catch(() => {}),
   ]);
-  // An edit or another switch made meanwhile brings its own results.
-  if (get().plan === plan) set(projectedUnder(get, figures, projected));
+  // An edit that moves a number, or another switch, brings its own results.
+  if (sameResults(get().plan, plan)) set(projectedUnder(get, figures, projected));
 }
 
 export const usePlanStore = create<PlanStore>((set, get) => ({
@@ -1129,14 +1149,20 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     if (!current) return;
     const draft: Plan = structuredClone(current);
     mutate(draft);
-    set({ plan: draft, projecting: true, saveState: "waiting" });
+    set({ plan: draft, saveState: "waiting" });
 
-    // On demand: the result is stale from this keystroke, not from when the
-    // debounce fires, and a run in flight is now computing a plan the user
-    // has left — stop it rather than let it land and be dropped.
-    if (onDemand(get())) {
-      set({ monteCarloStale: true });
-      get().cancelMonteCarlo();
+    // A rename or a change of dollar basis moves no number, so every result,
+    // and every one on its way, stands.
+    if (!sameResults(current, draft)) {
+      resultsOwed = true;
+      set({ projecting: true });
+      // On demand: the result is stale from this keystroke, not from when the
+      // debounce fires, and a run in flight is now computing a plan the user
+      // has left — stop it rather than let it land and be dropped.
+      if (onDemand(get())) {
+        set({ monteCarloStale: true });
+        get().cancelMonteCarlo();
+      }
     }
 
     if (leaving) {
@@ -1191,9 +1217,9 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     if (!plan) return;
     set({ projecting: true });
     const projected = await project(plan);
-    // Dropped if an edit or a switch landed meanwhile; that run has the new
-    // figures too.
-    if (get().plan === plan) set({ ...projected, projecting: false });
+    // Dropped if an edit that moves a number, or a switch, landed meanwhile;
+    // that run has the new figures too.
+    if (sameResults(get().plan, plan)) set({ ...projected, projecting: false });
   },
 
   runMonteCarloNow: () => {

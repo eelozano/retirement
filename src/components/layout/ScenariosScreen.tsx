@@ -124,9 +124,12 @@ export function ScenariosScreen() {
   const [deleting, setDeleting] = useState<PlanSummary | null>(null);
   const planFor = useScenarioPlans(scenarios, plan);
 
+  // By name and not the plan object, which a switch of dollars also replaces:
+  // that must not wipe what is being typed.
+  const name = plan?.name;
   useEffect(() => {
-    if (plan) setNewName(`${plan.name} copy`);
-  }, [plan]);
+    if (name !== undefined) setNewName(`${name} copy`);
+  }, [name]);
 
   if (!plan) return null;
 

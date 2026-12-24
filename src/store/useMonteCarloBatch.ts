@@ -24,8 +24,8 @@ import { usePlanStore } from "./planStore";
  * not hold every percentile fan it has ever computed. */
 const REMEMBERED = 12;
 
-/** One plan a screen wants an answer for. The same `key` must always mean the
- * same plan: it is what a remembered answer is found by. */
+/** One plan a screen wants an answer for. The same `key` must always mean a
+ * plan with the same results: it is what a remembered answer is found by. */
 export interface MonteCarloJob {
   key: string;
   plan: Plan;
