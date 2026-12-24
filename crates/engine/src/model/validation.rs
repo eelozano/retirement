@@ -93,30 +93,40 @@ fn check_date(errors: &mut Vec<ValidationError>, field: &str, label: &str, date:
     }
 }
 
-/// A boundary pinned to an age has to name someone who exists and an age
-/// a person could reach; both would otherwise resolve to nothing and the
-/// window would silently span the whole plan.
-fn check_boundary(
+/// Everything that can be wrong with one dated field: a month or year nobody
+/// could mean, or an event of a person who isn't in the plan — which resolves
+/// to no month at all, so the engine drops the entry, or never sweeps.
+///
+/// `what` names the field in the messages, and `date` names it where the
+/// calendar month itself is at fault.
+fn check_when(
     errors: &mut Vec<ValidationError>,
     plan: &Plan,
     field: &str,
-    label: &str,
-    boundary: &StreamBoundary,
+    what: &str,
+    date: &str,
+    when: &StreamBoundary,
 ) {
-    let StreamBoundary::AtAge(person, age) = boundary else {
-        return;
+    let (person, event) = match when {
+        StreamBoundary::PlanStart | StreamBoundary::PlanEnd => return,
+        StreamBoundary::Date(month) => return check_date(errors, field, date, *month),
+        StreamBoundary::AtRetirement(person) => (person, "the retirement"),
+        StreamBoundary::AtDeath(person) => (person, "the death"),
+        StreamBoundary::AtAge(person, age) => {
+            if *age > MAX_AGE {
+                errors.push(err(
+                    field,
+                    &format!("{what} must be an age of {MAX_AGE} or less (got {age})."),
+                ));
+            }
+            (person, "an age")
+        }
     };
-    if *age > MAX_AGE {
-        errors.push(ValidationError {
-            field: field.to_string(),
-            message: format!("{label} must be an age of {MAX_AGE} or less (got {age})."),
-        });
-    }
     if plan.person(person).is_none() {
-        errors.push(ValidationError {
-            field: field.to_string(),
-            message: format!("{label} is pinned to an age of someone who isn't in the plan."),
-        });
+        errors.push(err(
+            field,
+            &format!("{what} is pinned to {event} of someone who isn't in the plan."),
+        ));
     }
 }
 
@@ -311,19 +321,13 @@ fn validate_contributions<'a>(
             _ => {}
         }
         for (boundary, edge) in [(&entry.start, "start"), (&entry.end, "end")] {
-            if let StreamBoundary::Date(date) = boundary {
-                check_date(
-                    errors,
-                    &field(edge),
-                    &format!("\"{}\"'s contribution {edge} date", account.name),
-                    *date,
-                );
-            }
-            check_boundary(
+            let what = format!("\"{}\"'s contribution {edge}", account.name);
+            check_when(
                 errors,
                 plan,
                 &field(edge),
-                &format!("\"{}\"'s contribution {edge}", account.name),
+                &what,
+                &format!("{what} date"),
                 boundary,
             );
         }
@@ -433,23 +437,10 @@ fn validate_one_time_contributions<'a>(
                     account.name
                 ),
             )),
-            StreamBoundary::Date(date) => check_date(
-                errors,
-                &field("date"),
-                &format!("The date of {what_mid} into \"{}\"", account.name),
-                *date,
-            ),
-            StreamBoundary::AtRetirement(_)
-            | StreamBoundary::AtDeath(_)
-            | StreamBoundary::AtAge(..) => {}
+            _ => {}
         }
-        check_boundary(
-            errors,
-            plan,
-            &field("date"),
-            &format!("The date of {what_mid} into \"{}\"", account.name),
-            &entry.date,
-        );
+        let label = format!("The date of {what_mid} into \"{}\"", account.name);
+        check_when(errors, plan, &field("date"), &label, &label, &entry.date);
     }
 }
 
@@ -613,19 +604,13 @@ fn validate_streams(plan: &Plan, errors: &mut Vec<ValidationError>) {
             }
         }
         for (boundary, edge) in [(&stream.start, "start"), (&stream.end, "end")] {
-            if let StreamBoundary::Date(date) = boundary {
-                check_date(
-                    errors,
-                    &format!("streams[{i}].{edge}"),
-                    &format!("\"{}\"'s {edge} date", stream.name),
-                    *date,
-                );
-            }
-            check_boundary(
+            let what = format!("\"{}\"'s {edge}", stream.name);
+            check_when(
                 errors,
                 plan,
                 &format!("streams[{i}].{edge}"),
-                &format!("\"{}\"'s {edge}", stream.name),
+                &what,
+                &format!("{what} date"),
                 boundary,
             );
         }
@@ -760,6 +745,12 @@ fn validate_assumptions(plan: &Plan, errors: &mut Vec<ValidationError>) {
         ));
     }
     if let Some(cut) = &plan.assumptions.social_security_reduction {
+        check_date(
+            errors,
+            "assumptions.social_security_reduction.from",
+            "The date the Social Security cut starts",
+            cut.from,
+        );
         if !(0.0..=1.0).contains(&cut.payable_fraction) {
             errors.push(err(
                 "assumptions.social_security_reduction",
@@ -841,42 +832,46 @@ fn validate_assumptions(plan: &Plan, errors: &mut Vec<ValidationError>) {
             Some(_) => {}
         }
     }
+    if let Some(from) = &plan.assumptions.sweep_surplus_from {
+        check_when(
+            errors,
+            plan,
+            "assumptions.sweep_surplus_from",
+            "\"Invest leftover cash from\"",
+            "The \"Invest leftover cash from\" date",
+            from,
+        );
+    }
 }
 
 /// An ordered drawdown has to say what happens from plan start, and every
 /// account and person it names has to exist — an entry naming a deleted
 /// account would otherwise quietly drop out of the stack.
 fn validate_phases(plan: &Plan, phases: &[DrawdownPhase], errors: &mut Vec<ValidationError>) {
-    let mut err = |field: String, message: String| {
-        errors.push(ValidationError { field, message });
-    };
     let field = "assumptions.drawdown";
 
     let Some(first) = phases.first() else {
-        err(
-            field.to_string(),
-            "An ordered drawdown needs at least one phase.".to_string(),
-        );
+        errors.push(err(field, "An ordered drawdown needs at least one phase."));
         return;
     };
     if first.start != PhaseStart::Boundary(StreamBoundary::PlanStart) {
-        err(
-            format!("{field}[0].start"),
-            format!(
+        errors.push(err(
+            &format!("{field}[0].start"),
+            &format!(
                 "\"{}\" is the first phase, so it has to start at the start of the plan.",
                 first.name
             ),
-        );
+        ));
     }
 
     let mut seen_ids = HashSet::new();
     for (i, phase) in phases.iter().enumerate() {
         let at = format!("{field}[{i}]");
         if !seen_ids.insert(phase.id.as_str()) {
-            err(
-                format!("{at}.id"),
-                format!("Duplicate phase id \"{}\".", phase.id),
-            );
+            errors.push(err(
+                &format!("{at}.id"),
+                &format!("Duplicate phase id \"{}\".", phase.id),
+            ));
         }
         let person = match &phase.start {
             PhaseStart::PenaltyFree(person)
@@ -888,21 +883,31 @@ fn validate_phases(plan: &Plan, phases: &[DrawdownPhase], errors: &mut Vec<Valid
             PhaseStart::Boundary(_) => None,
         };
         if person.is_some_and(|p| plan.person(p).is_none()) {
-            err(
-                format!("{at}.start"),
-                format!(
+            errors.push(err(
+                &format!("{at}.start"),
+                &format!(
                     "\"{}\" starts at a date of someone who isn't in the plan.",
                     phase.name
                 ),
+            ));
+        } else if let PhaseStart::Boundary(boundary) = &phase.start {
+            let what = format!("\"{}\"'s start", phase.name);
+            check_when(
+                errors,
+                plan,
+                &format!("{at}.start"),
+                &what,
+                &format!("{what} date"),
+                boundary,
             );
         }
 
         if let PhaseRule::MagiTarget { target } = phase.rule {
             if !target.is_finite() || target < 0.0 {
-                err(
-                    format!("{at}.rule"),
-                    format!("\"{}\" needs a MAGI target of zero or more.", phase.name),
-                );
+                errors.push(err(
+                    &format!("{at}.rule"),
+                    &format!("\"{}\" needs a MAGI target of zero or more.", phase.name),
+                ));
             }
         }
 
@@ -910,27 +915,27 @@ fn validate_phases(plan: &Plan, phases: &[DrawdownPhase], errors: &mut Vec<Valid
         for (j, entry) in phase.stack.iter().enumerate() {
             let at = format!("{at}.stack[{j}]");
             if !seen_sources.insert(format!("{:?}", entry.source)) {
-                err(
-                    at.clone(),
-                    format!("\"{}\" lists the same source twice.", phase.name),
-                );
+                errors.push(err(
+                    &at,
+                    &format!("\"{}\" lists the same source twice.", phase.name),
+                ));
             }
             if let StackSource::Account(id) = &entry.source {
                 if !plan.accounts.iter().any(|a| &a.id == id) {
-                    err(
-                        at.clone(),
-                        format!(
+                    errors.push(err(
+                        &at,
+                        &format!(
                             "\"{}\" draws from an account that isn't on this plan.",
                             phase.name
                         ),
-                    );
+                    ));
                 }
             }
             if !entry.floor.is_finite() || entry.floor < 0.0 {
-                err(
-                    format!("{at}.floor"),
-                    "A balance to keep can't be negative.".to_string(),
-                );
+                errors.push(err(
+                    &format!("{at}.floor"),
+                    "A balance to keep can't be negative.",
+                ));
             }
         }
     }
@@ -1676,5 +1681,143 @@ mod tests {
         let mut plan = seed_plan();
         plan.assumptions.reinvest_into = Some("taxable-brokerage".to_string());
         assert!(plan.validate().is_empty());
+    }
+
+    /// The errors on `field`, and a check that there is at least one.
+    fn errors_on(plan: &crate::model::Plan, field: &str) -> Vec<String> {
+        let errors = plan.validate();
+        let on: Vec<String> = errors
+            .iter()
+            .filter(|e| e.field == field)
+            .map(|e| e.message.clone())
+            .collect();
+        assert!(!on.is_empty(), "no error on {field}: {errors:?}");
+        on
+    }
+
+    type SetBoundary = fn(&mut crate::model::Plan, super::StreamBoundary);
+
+    /// Every field of a plan that holds a date or a person's event, with a
+    /// setter for it. The seed plan stays valid with each set to plan end.
+    fn dated_fields() -> (crate::model::Plan, Vec<(String, SetBoundary)>) {
+        use crate::model::{
+            DrawdownPhase, DrawdownPolicy, PhaseRule, PhaseStart, StreamBoundary, YearMonth,
+        };
+        let (mut plan, i) = plan_with_one_time(StreamBoundary::Date(YearMonth::new(2040, 6)));
+        assert_eq!(plan.accounts[i].id, "taxable-brokerage");
+        let DrawdownPolicy::Phased(mut phases) = phased(vec![]).assumptions.drawdown else {
+            unreachable!()
+        };
+        phases.push(DrawdownPhase {
+            id: "later".to_string(),
+            name: "Later".to_string(),
+            start: PhaseStart::Boundary(StreamBoundary::PlanEnd),
+            rule: PhaseRule::Stack,
+            stack: vec![],
+        });
+        plan.assumptions.drawdown = DrawdownPolicy::Phased(phases);
+
+        fn brokerage(plan: &mut crate::model::Plan) -> &mut crate::model::Account {
+            let i = plan_index_of(plan, "taxable-brokerage");
+            &mut plan.accounts[i]
+        }
+        let fields: Vec<(String, SetBoundary)> = vec![
+            ("streams[0].start".to_string(), |p, b| {
+                p.streams[0].start = b
+            }),
+            ("streams[0].end".to_string(), |p, b| p.streams[0].end = b),
+            (format!("accounts[{i}].contributions[0].start"), |p, b| {
+                brokerage(p).contributions[0].start = b
+            }),
+            (format!("accounts[{i}].contributions[0].end"), |p, b| {
+                brokerage(p).contributions[0].end = b
+            }),
+            (
+                format!("accounts[{i}].one_time_contributions[0].date"),
+                |p, b| brokerage(p).one_time_contributions[0].date = b,
+            ),
+            ("assumptions.sweep_surplus_from".to_string(), |p, b| {
+                p.assumptions.sweep_surplus_from = Some(b)
+            }),
+            ("assumptions.drawdown[1].start".to_string(), |p, b| {
+                let DrawdownPolicy::Phased(phases) = &mut p.assumptions.drawdown else {
+                    unreachable!()
+                };
+                phases[1].start = PhaseStart::Boundary(b);
+            }),
+        ];
+        assert_eq!(plan.validate(), vec![]);
+        (plan, fields)
+    }
+
+    #[test]
+    fn every_dated_field_refuses_an_event_of_someone_not_in_the_plan() {
+        use crate::model::StreamBoundary;
+        let (base, fields) = dated_fields();
+        for (field, set) in fields {
+            for boundary in [
+                StreamBoundary::AtRetirement("ghost".to_string()),
+                StreamBoundary::AtDeath("ghost".to_string()),
+                StreamBoundary::AtAge("ghost".to_string(), 65),
+            ] {
+                let mut plan = base.clone();
+                set(&mut plan, boundary.clone());
+                let errors = errors_on(&plan, &field);
+                assert!(
+                    errors.iter().any(|m| m.contains("who isn't in the plan")),
+                    "{field} {boundary:?}: {errors:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_dated_field_checks_its_month_year_and_age() {
+        use crate::model::{StreamBoundary, YearMonth};
+        let (base, fields) = dated_fields();
+        for (field, set) in fields {
+            for (boundary, expected) in [
+                (
+                    StreamBoundary::Date(YearMonth {
+                        year: 2040,
+                        month: 85,
+                    }),
+                    "has an invalid month (85)",
+                ),
+                (
+                    StreamBoundary::Date(YearMonth {
+                        year: 20_400,
+                        month: 1,
+                    }),
+                    "must be between 1900 and 2200 (got 20400)",
+                ),
+                (
+                    StreamBoundary::AtAge("alex".to_string(), 200),
+                    "must be an age of 120 or less (got 200)",
+                ),
+            ] {
+                let mut plan = base.clone();
+                set(&mut plan, boundary.clone());
+                let errors = errors_on(&plan, &field);
+                assert!(
+                    errors.iter().any(|m| m.contains(expected)),
+                    "{field} {boundary:?}: {errors:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn checks_the_date_a_social_security_cut_starts() {
+        let mut plan = seed_plan();
+        plan.assumptions.social_security_reduction = Some(crate::model::SocialSecurityReduction {
+            from: super::YearMonth {
+                year: 2034,
+                month: 13,
+            },
+            payable_fraction: 0.77,
+        });
+        let errors = errors_on(&plan, "assumptions.social_security_reduction.from");
+        assert!(errors[0].contains("invalid month (13)"), "{errors:?}");
     }
 }
