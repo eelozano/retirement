@@ -11,8 +11,6 @@ ts-rs = { workspace = true }
 rand = { workspace = true }
 rand_distr = { workspace = true }
 rayon = { workspace = true }
-
-[dev-dependencies]
-# The on-disk plan format, so the migration tests read the YAML shape a
-# real plan file carries rather than a JSON approximation of it.
+# The on-disk plan format. Validation walks a plan as a YAML value, which can
+# hold NaN and infinity, and the tests read the shape a real plan file carries.
 serde_yaml_ng = "0.10"

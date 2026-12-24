@@ -38,7 +38,11 @@ pub enum GrowthRule {
     /// Track the plan's inflation assumption (typical for spending, salary).
     Inflation,
     /// Fixed annual growth rate (decimal).
-    Fixed(f64),
+    Fixed(
+        #[serde(with = "crate::model::number::or_nan")]
+        #[ts(as = "f64")]
+        f64,
+    ),
     /// Flat in nominal dollars.
     None,
 }
@@ -90,6 +94,8 @@ pub struct CashFlowStream {
     pub direction: StreamDirection,
     /// Annual amount in simulation-start dollars; scaled by `growth` over
     /// time and prorated for partial-period activity.
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub annual_amount: f64,
     pub start: StreamBoundary,
     pub end: StreamBoundary,

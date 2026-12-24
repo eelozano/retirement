@@ -140,6 +140,8 @@ pub struct SocialSecurityBenefit {
     pub owner: PersonId,
     /// Estimated annual benefit at full retirement age (the PIA), in
     /// today's dollars, as reported on the user's SSA statement.
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub benefit_at_fra: f64,
     /// `None` takes SSA's published age for the owner's birth year, which is
     /// the normal case: the table is fixed law and the birth month is

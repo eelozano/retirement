@@ -59,7 +59,11 @@ pub enum PhaseRule {
     /// like a floor. Soft: a year that cannot stay under it goes over and is
     /// reported, rather than failing with money in the bank. The order is
     /// fixed and written down in `strategies::phased`.
-    MagiTarget { target: f64 },
+    MagiTarget {
+        #[serde(with = "crate::model::number::or_nan")]
+        #[ts(as = "f64")]
+        target: f64,
+    },
 }
 
 /// When a phase begins.
@@ -84,7 +88,8 @@ pub struct StackEntry {
     /// fallback — is spent, in today's dollars, grown with inflation. A
     /// soft floor: it is released rather than letting the plan report
     /// running out while money remains. `0` holds nothing back.
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub floor: f64,
 }
 

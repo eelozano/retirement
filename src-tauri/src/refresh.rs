@@ -1215,7 +1215,8 @@ mod tests {
         let untouched = fs::read(&parents).unwrap();
 
         // As the screen sends it: every id a key, one of another household.
-        let mut request = sitting("smiths/base-plan", LATER);
+        let read = YearMonth::new(2028, 1);
+        let mut request = sitting("smiths/base-plan", read);
         request.rates = vec![stream_rate(
             "alex-salary",
             123_456.0,
@@ -1228,7 +1229,7 @@ mod tests {
 
         for scenario in ["smiths/base-plan", "smiths/retire-early"] {
             let plan = storage::load_plan(&base.0, scenario).unwrap();
-            assert_eq!(plan.sim_config.start, LATER);
+            assert_eq!(plan.sim_config.start, read);
             assert_eq!(stream_amount(&plan, "alex-salary"), 123_456.0);
         }
         assert_eq!(fs::read(&parents).unwrap(), untouched);

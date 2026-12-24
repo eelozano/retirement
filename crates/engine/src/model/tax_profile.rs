@@ -19,6 +19,8 @@ pub enum FilingStatus {
 #[ts(export)]
 pub struct TaxBracket {
     pub up_to: Option<f64>,
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub rate: f64,
 }
 
@@ -115,6 +117,8 @@ pub enum StateCode {
 pub struct StateTaxProfile {
     pub state: StateCode,
     pub brackets: Vec<TaxBracket>,
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub standard_deduction: f64,
 }
 

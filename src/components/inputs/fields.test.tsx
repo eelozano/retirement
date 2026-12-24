@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { YearMonth } from "../../types/generated/YearMonth";
 import { AmountField, NumberField, PercentField, YearMonthField } from "./fields";
 
@@ -194,5 +194,36 @@ describe("AmountField", () => {
 
     await user.selectOptions(unit, "year");
     expect(input).toHaveValue(2400);
+  });
+});
+
+// A `.nan` or an empty value in a plan file arrives as `null` (#228). It has
+// to stay blank: read as 0, leaving the field would store a figure nobody
+// typed and clear the message saying it needs one.
+describe("a figure that is blank", () => {
+  const blank = null as unknown as number;
+
+  async function clickInAndTabOut(label: string) {
+    const user = userEvent.setup();
+    await user.click(screen.getByLabelText(label));
+    await user.tab();
+  }
+
+  it("shows an empty percentage and stores nothing", async () => {
+    const onChange = vi.fn();
+    render(<PercentField label="Inflation" rate={blank} onChange={onChange} />);
+    expect(screen.getByLabelText("Inflation (%)")).toHaveValue(null);
+    await clickInAndTabOut("Inflation (%)");
+    expect(screen.getByLabelText("Inflation (%)")).toHaveValue(null);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("shows an empty amount per month and stores nothing", async () => {
+    const onChange = vi.fn();
+    render(<AmountField label="Amount" value={blank} onChange={onChange} />);
+    await userEvent.selectOptions(screen.getByLabelText("Amount unit"), "month");
+    expect(screen.getByLabelText("Amount")).toHaveValue(null);
+    await clickInAndTabOut("Amount");
+    expect(onChange).not.toHaveBeenCalled();
   });
 });
