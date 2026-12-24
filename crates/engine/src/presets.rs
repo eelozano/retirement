@@ -14,15 +14,20 @@ use crate::model::{
 };
 use crate::state_tax_data::state_tax_presets;
 
-/// Indexed figures round down to a statutory increment: $500 for the
-/// deferral, IRA, and employer catch-up limits; $100 for the IRA catch-up.
-/// Modelling the rounding matters because it is what makes a limit sit still
-/// for a few years and then step — smooth exponential growth would drift
-/// away from the real schedule. `factor` is how much prices rose since the
-/// figure was published (`PriceLevel::over_calendar_years`).
+/// A contribution limit indexed from its published figure: the increase since
+/// publication rounds down to a statutory step — $500 for the deferral, IRA,
+/// and employer catch-up limits, $100 for the IRA catch-up — and is added to
+/// the figure. Modelling the rounding matters because it is what makes a
+/// limit sit still for a few years and then step — smooth exponential growth
+/// would drift away from the real schedule. `factor` is how much prices rose
+/// since the figure was published (`PriceLevel::over_calendar_years`).
+///
+/// It is the increase that rounds, never the figure (IRC 414(v)(2)(C)(i),
+/// #303): the 60–63 catch-up is $11,250, which is not on the $500 step. For a
+/// figure that is on its step the two come to the same.
 pub(crate) fn index_to(base: f64, increment: f64, factor: f64) -> f64 {
-    let indexed = base * factor;
-    (indexed / increment).floor() * increment
+    let off_step = base % increment;
+    ((base * factor - off_step) / increment).floor() * increment + off_step
 }
 
 /// Age at which required minimum distributions begin, for someone born in

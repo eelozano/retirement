@@ -3,7 +3,6 @@ use std::sync::OnceLock;
 use crate::model::{
     bracket_tax, FederalSchedule, FilingStatus, PriceLevel, StateTaxProfile, TaxBracket, TaxFigures,
 };
-use crate::presets::index_to;
 use crate::strategies::PeriodIndex;
 
 /// Income for one period, split by character. `ordinary` covers wages and
@@ -129,9 +128,8 @@ fn federally_taxable_social_security(other_income: f64, benefit: f64, status: Fi
 /// moment indexing started.
 const FEDERAL_ROUNDING: f64 = 25.0;
 
-/// `base` grown by `factor`, rounded down to [`FEDERAL_ROUNDING`] — the
-/// same convention `TaxFigures::annual_limit` applies to statutory
-/// contribution caps, reused via `presets::index_to`.
+/// `base` grown by `factor`, rounded down to [`FEDERAL_ROUNDING`] — a
+/// table that steps, as the contribution limits do.
 ///
 /// `None` is the figures' own tax year, where the value is returned
 /// untouched: the table the user typed is the table in force, even a figure
@@ -139,7 +137,7 @@ const FEDERAL_ROUNDING: f64 = 25.0;
 fn indexed_federal_amount(base: f64, factor: Option<f64>) -> f64 {
     match factor {
         None => base,
-        Some(factor) => index_to(base, FEDERAL_ROUNDING, factor),
+        Some(factor) => (base * factor / FEDERAL_ROUNDING).floor() * FEDERAL_ROUNDING,
     }
 }
 
@@ -163,7 +161,7 @@ fn indexed_federal_brackets(brackets: &[TaxBracket], factor: Option<f64>) -> Vec
 /// invented increment would silently clip it at `years == 0`, the same
 /// failure a $50 federal floor would have caused; scaling without a floor
 /// still indexes the schedule (#105's actual bug), just without the
-/// step-not-drift realism `index_to` gives the federal table.
+/// step-not-drift realism of the federal table.
 fn scaled_state_amount(base: f64, factor: f64) -> f64 {
     base * factor
 }

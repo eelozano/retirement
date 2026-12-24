@@ -366,10 +366,11 @@ impl TaxFigures {
 
     /// The annual limit for `plan_type` in calendar year `year`, for an owner
     /// who reaches `age` during that year, indexed forward from `tax_year`
-    /// by `prices`. Each figure rounds down to its statutory increment —
-    /// $500 for the deferral, IRA and employer catch-up limits, $100 for the
-    /// IRA catch-up — which is what makes a limit sit still for a few years
-    /// and then step, as the real schedule does.
+    /// by `prices`. Each figure's increase over `tax_year` rounds down to its
+    /// statutory increment — $500 for the deferral, IRA and employer catch-up
+    /// limits, $100 for the IRA catch-up — which is what makes a limit sit
+    /// still for a few years and then step, as the real schedule does. In
+    /// `tax_year` itself the figure is used as written, on the step or off it.
     ///
     /// `None` means "no statutory cap" — a taxable brokerage.
     ///
@@ -531,6 +532,30 @@ mod tests {
                 "missing {expected:?} in:\n{errors}"
             );
         }
+    }
+
+    /// A figure off its step is the figure used in its own year, and what
+    /// rounds afterwards is the increase over it (#303).
+    #[test]
+    fn a_figure_off_its_step_is_used_as_written() {
+        let mut figures = TaxFigures::tax_year_2026();
+        let l = &mut figures.contribution_limits;
+        l.employer_plan = 24_507.0;
+        l.employer_plan_catch_up_60_63 = 11_257.0;
+        l.annual_additions = 72_007.0;
+        l.ira = 7_650.0;
+        l.ira_catch_up_50 = 1_107.0;
+        let prices = PriceLevel::Constant(0.03);
+
+        let limit = |plan_type, age, year| figures.annual_limit(plan_type, age, year, &prices);
+        assert_eq!(limit(PlanType::EmployerPlan, 61, 2026), Some(35_764.0));
+        assert_eq!(limit(PlanType::Ira, 55, 2026), Some(8_757.0));
+        assert_eq!(figures.annual_additions_limit(61, 2026, &prices), 83_264.0);
+
+        // 7,650 x (1.03^2 - 1) = 465.89: under a step. A year later it is
+        // 7,650 x (1.03^3 - 1) = 709.36: one step.
+        assert_eq!(limit(PlanType::Ira, 40, 2028), Some(7_650.0));
+        assert_eq!(limit(PlanType::Ira, 40, 2029), Some(8_150.0));
     }
 
     /// The limits index from `tax_year`, so moving it moves every year's
