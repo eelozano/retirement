@@ -1,4 +1,5 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../lib/api");
@@ -8,8 +9,9 @@ import { usePlanStore } from "../../store/planStore";
 import { Dashboard } from "./Dashboard";
 
 // With settings.json and its backup both unreadable (#243), every command that
-// needs the plans folder fails, so the app opens on the welcome screen. It has
-// to say why, or it looks like a new install that lost the user's plans.
+// needs the plans folder fails, so the app opens on the failed-load screen
+// (#246) and says why. The welcome screen would look like a new install that
+// lost the user's plans.
 
 describe("settings that can't be read", () => {
   it("says so on the screen the app opens to", async () => {
@@ -28,5 +30,17 @@ describe("settings that can't be read", () => {
     await usePlanStore.getState().init();
 
     expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(
+      screen.getByRole("heading", { name: "Your plans couldn't be opened" }),
+    ).toBeInTheDocument();
+
+    // Settings needs the same folder, so it opens and says the same, rather
+    // than waiting for something that won't come.
+    vi.mocked(api.getStorageInfo).mockRejectedValue(message);
+    vi.mocked(api.getTaxFigures).mockRejectedValue(message);
+    await userEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+    const settings = screen.getByRole("dialog", { name: "Settings" });
+    expect(await within(settings).findByRole("alert")).toHaveTextContent(message);
+    expect(settings).not.toHaveTextContent("Loading…");
   });
 });

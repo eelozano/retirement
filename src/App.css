@@ -1076,6 +1076,29 @@ button.remove:disabled {
   margin: 0;
 }
 
+/* A projection takes milliseconds, so the wait is only worth saying when it
+   isn't: shown at once, it would flash on every switch of scenario. */
+.empty-state-late {
+  animation: empty-state-late 0s 300ms both;
+}
+
+@keyframes empty-state-late {
+  from {
+    visibility: hidden;
+  }
+}
+
+.no-projection {
+  max-width: 560px;
+}
+
+.no-projection p {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--t-body);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 /* Tooltip: values lead, names follow, line keys not boxes. */
 .chart-tooltip {
   background: var(--surface-1);
@@ -2896,8 +2919,13 @@ button.remove:disabled {
   color: var(--status-warn);
 }
 
+.welcome-inner > .banner {
+  margin: 0;
+}
+
 .welcome-actions {
   display: flex;
+  gap: var(--sp-2);
   justify-content: flex-end;
   margin-top: var(--sp-4);
 }

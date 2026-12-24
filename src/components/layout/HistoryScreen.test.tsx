@@ -165,6 +165,30 @@ beforeEach(() => {
 });
 
 describe("the History screen", () => {
+  it("never shows another scenario's replay while its own runs (#246)", async () => {
+    render(<HistoryScreen />);
+    await settle();
+    expect(screen.getByText("67%")).toBeTruthy();
+
+    vi.mocked(api.runBacktest).mockReturnValue(new Promise(() => {}));
+    act(() =>
+      usePlanStore.setState({
+        plan: { ...plan, id: "other-plan" },
+        projection: { ...projection },
+      }),
+    );
+    expect(screen.queryByText("67%")).toBeNull();
+    expect(screen.getByText(/Replaying your plan/)).toBeTruthy();
+  });
+
+  it("keeps its own replay up while an edit is replayed", async () => {
+    render(<HistoryScreen />);
+    await settle();
+    vi.mocked(api.runBacktest).mockReturnValue(new Promise(() => {}));
+    act(() => usePlanStore.setState({ projection: { ...projection } }));
+    expect(screen.getByText("67%")).toBeTruthy();
+  });
+
   it("leads with the decided rate and says what it leaves out", async () => {
     render(<HistoryScreen />);
     await settle();

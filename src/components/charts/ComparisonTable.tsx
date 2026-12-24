@@ -65,14 +65,14 @@ export function ComparisonTable(props: {
               <td>{currencyCompact(row.finalNetWorth)}</td>
               <td
                 className={
-                  row.deltaVsBase > 0
-                    ? "delta-positive"
-                    : row.deltaVsBase < 0
-                      ? "delta-negative"
-                      : ""
+                  row.deltaVsBase === null || row.deltaVsBase === 0
+                    ? ""
+                    : row.deltaVsBase > 0
+                      ? "delta-positive"
+                      : "delta-negative"
                 }
               >
-                {row.isBase
+                {row.isBase || row.deltaVsBase === null
                   ? "—"
                   : `${row.deltaVsBase >= 0 ? "+" : ""}${currencyCompact(row.deltaVsBase)}`}
               </td>

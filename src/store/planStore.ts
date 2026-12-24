@@ -101,6 +101,12 @@ export interface UnsavedPrompt {
   answer: (choice: "stay" | "discard") => void;
 }
 
+/** What the app knows when the plans could not be loaded at all: that they
+ * may well exist, and what stopped it reading them. */
+export interface LoadFailure {
+  reason: string;
+}
+
 interface PlanStore {
   scenarios: PlanSummary[];
   /** The open plan, or null when the user has none.
@@ -108,7 +114,8 @@ interface PlanStore {
    * Null is a real destination, not a loading state — `initialized`
    * separates the two. A fresh install has no plan and shows the welcome
    * screen; the app does not invent a household so the charts have
-   * something to draw (#103). */
+   * something to draw (#103). `loadFailure` separates it from plans that
+   * couldn't be read (#246). */
   plan: Plan | null;
   /** The active scenario's household: its facts, and the as-of dates the
    * `Plan` itself does not carry (#110). Fetched off to the side of
@@ -120,10 +127,19 @@ interface PlanStore {
    * `plan` only means "not read yet", and the shell shows Loading rather
    * than the welcome screen. */
   initialized: boolean;
+  /** Set when `init` could not read the plans, so a null `plan` says nothing
+   * about whether the user has any. Null while it is still trying. */
+  loadFailure: LoadFailure | null;
   /** State-tax bracket prefills and other Rust-side defaults, fetched once
    * at startup so the frontend never duplicates them. */
   presets: Presets | null;
+  /** The open plan's own projection. Never another scenario's: opening one
+   * clears it (#246). While the same scenario is edited or replaced it stays
+   * until its successor lands, and is null when that one was refused. */
   projection: Projection | null;
+  /** Why the open plan can't project, or null when it can. Kept while the
+   * next attempt runs, so the reason doesn't blink as the user fixes it. */
+  projectionError: string | null;
   /** Percentile fan + success rate for the active plan. Null only before the
    * first run, or if a Monte Carlo run failed while the projection succeeded. */
   monteCarlo: MonteCarloResult | null;
@@ -145,6 +161,8 @@ interface PlanStore {
   monteCarloStale: boolean;
   /** The run in flight, or null. Progress ticks update it in place. */
   monteCarloRun: MonteCarloRun | null;
+  /** What else went wrong, for the shell's banner. A plan that can't project
+   * says so in `projectionError`. */
   error: string | null;
   saveState: SaveState;
   /** Set while the user is being asked about edits that can't be saved. */
@@ -152,6 +170,8 @@ interface PlanStore {
   realDollars: boolean;
   showMonteCarloBand: boolean;
 
+  /** Reads the plans and opens one: at launch, after a change of folder, and
+   * to try again after a `loadFailure`. */
   init: () => Promise<void>;
   // Every action below that leaves or replaces the open plan saves its edits
   // first. When they can't be saved it asks (`unsavedPrompt`), and resolves
@@ -269,6 +289,17 @@ function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> 
   return saving;
 }
 
+/** What the engine makes of `plan`: its projection, or why there is none. */
+async function project(
+  plan: Plan,
+): Promise<Pick<PlanStore, "projection" | "projectionError">> {
+  try {
+    return { projection: await runProjection(plan), projectionError: null };
+  } catch (e) {
+    return { projection: null, projectionError: String(e) };
+  }
+}
+
 /** Reads the household again after a save, which may have re-dated a balance
  * or changed who is in it. After every save rather than only those: it is one
  * small file, and nothing waits for it.
@@ -300,17 +331,13 @@ async function projectAndSave(
   // screen until the new one lands.
   if (!onDemand(get())) void startMonteCarlo(set, get, plan);
   const [projected, unsaved] = await Promise.all([
-    runProjection(plan).then(
-      (projection) => ({ projection, failure: null }),
-      (e) => ({ projection: null, failure: String(e) }),
-    ),
+    project(plan),
     saveState === "waiting" ? save(set, get, plan) : null,
   ]);
   // Another edit, or another plan, has its own results on the way.
   if (get().plan !== plan) return;
-  if (projected.projection) set({ projection: projected.projection });
   const kept = keepError ? get().error : null;
-  set({ projecting: false, error: projected.failure ?? unsaved ?? kept });
+  set({ ...projected, projecting: false, error: unsaved ?? kept });
 }
 
 /** Gets the open plan's edits onto disk, or the user's word that they can go.
@@ -457,6 +484,7 @@ function closePlan(set: SetState) {
     saveState: "saved",
     household: null,
     projection: null,
+    projectionError: null,
     projecting: false,
     monteCarlo: null,
     monteCarloStale: false,
@@ -555,8 +583,13 @@ async function branch(
  * to load on next launch, and adopts its own real-dollars preference. */
 async function activate(set: SetState, get: GetState, plan: Plan): Promise<void> {
   hasLeft();
+  const sameScenario = get().plan?.id === plan.id;
   set({
     plan,
+    // Another scenario's figures must never stand under this one's name, not
+    // even until its own arrive (#246). A newer version of the same scenario
+    // keeps them until then, as an edit does.
+    ...(sameScenario ? {} : { projection: null, projectionError: null }),
     saveState: "saved",
     projecting: true,
     // Cleared here and not once projected, so a message raised meanwhile
@@ -588,16 +621,14 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
       if (get().plan === plan) set({ household });
     })
     .catch(() => {});
-  try {
-    const [projection] = await Promise.all([
-      runProjection(plan),
-      setActivePlan(plan.id).catch(() => {}),
-    ]);
-    // An edit or another switch made meanwhile brings its own results.
-    if (get().plan === plan) set({ projection, projecting: false });
-  } catch (e) {
-    if (get().plan === plan) set({ error: String(e), projecting: false });
-  }
+  // Recorded even if it turns out not to project: the shell opens on such a
+  // scenario, so the next launch can still fix it or switch away.
+  const [projected] = await Promise.all([
+    project(plan),
+    setActivePlan(plan.id).catch(() => {}),
+  ]);
+  // An edit or another switch made meanwhile brings its own results.
+  if (get().plan === plan) set({ ...projected, projecting: false });
 }
 
 export const usePlanStore = create<PlanStore>((set, get) => ({
@@ -605,8 +636,10 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   plan: null,
   household: null,
   initialized: false,
+  loadFailure: null,
   presets: null,
   projection: null,
+  projectionError: null,
   monteCarlo: null,
   projecting: false,
   monteCarloPaths: null,
@@ -621,6 +654,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   showMonteCarloBand: false,
 
   init: async () => {
+    set({ initialized: false, loadFailure: null });
     try {
       const [scenarios, plan, presets, monteCarloPaths, monteCarloLimits] =
         await Promise.all([
@@ -638,7 +672,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       if (plan) await activate(set, get, plan);
       set({ initialized: true });
     } catch (e) {
-      set({ error: String(e), initialized: true });
+      set({ loadFailure: { reason: String(e) }, initialized: true });
     }
   },
 
@@ -745,14 +779,10 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       void startMonteCarlo(set, get, plan);
     }
     set({ projecting: true });
-    try {
-      const projection = await runProjection(plan);
-      // Dropped if an edit or a switch landed meanwhile; that run has the
-      // new figures too.
-      if (get().plan === plan) set({ projection, projecting: false, error: null });
-    } catch (e) {
-      set({ error: String(e), projecting: false });
-    }
+    const projected = await project(plan);
+    // Dropped if an edit or a switch landed meanwhile; that run has the new
+    // figures too.
+    if (get().plan === plan) set({ ...projected, projecting: false });
   },
 
   runMonteCarloNow: () => {

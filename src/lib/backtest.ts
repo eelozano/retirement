@@ -14,7 +14,8 @@ import { runBacktest, runBacktestCohort } from "./api";
 // has settled — keying off the plan would replay on every keystroke. While a
 // re-run is in flight the previous result stays on screen, as the Plan
 // screen keeps its previous projection, and a response that arrives after a
-// newer request has gone out is dropped.
+// newer request has gone out is dropped. That holds within one scenario only:
+// another one's replay is never shown (#246).
 
 export interface Loadable<T> {
   data: T | null;
@@ -22,29 +23,35 @@ export interface Loadable<T> {
   error: string | null;
 }
 
+/** `scenario` is what the answer is about: a new one starts from nothing. */
 function useLatest<T>(
+  scenario: string | undefined,
   key: unknown,
   enabled: boolean,
   fetch: () => Promise<T>,
 ): Loadable<T> {
-  const [state, setState] = useState<Loadable<T>>({
-    data: null,
-    loading: false,
-    error: null,
-  });
+  const nothing = { scenario, data: null, loading: false, error: null };
+  const [state, setState] = useState<Loadable<T> & { scenario?: string }>(nothing);
   const request = useRef(0);
   const fetchRef = useRef(fetch);
   fetchRef.current = fetch;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the trigger; `fetch` is read through a ref so a new closure each render does not re-run it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the trigger, and changes with `scenario`; `fetch` is read through a ref so a new closure each render does not re-run it.
   useEffect(() => {
     if (!enabled) return;
     const id = ++request.current;
-    setState((s) => ({ ...s, loading: true, error: null }));
+    setState((s) => ({
+      scenario,
+      data: s.scenario === scenario ? s.data : null,
+      loading: true,
+      error: null,
+    }));
     fetchRef
       .current()
       .then((data) => {
-        if (id === request.current) setState({ data, loading: false, error: null });
+        if (id === request.current) {
+          setState({ scenario, data, loading: false, error: null });
+        }
       })
       .catch((e: unknown) => {
         if (id === request.current) {
@@ -53,7 +60,7 @@ function useLatest<T>(
       });
   }, [key, enabled]);
 
-  return state;
+  return state.scenario === scenario ? state : nothing;
 }
 
 /** Every start year, for the plan as of its latest projection. */
@@ -61,7 +68,7 @@ export function useBacktest(
   plan: Plan | null,
   projection: Projection | null,
 ): Loadable<BacktestResult> {
-  return useLatest(projection, plan !== null && projection !== null, () =>
+  return useLatest(plan?.id, projection, plan !== null && projection !== null, () =>
     runBacktest(plan as Plan),
   );
 }
@@ -73,6 +80,7 @@ export function useCohort(
   startYear: number | null,
 ): Loadable<CohortDetail> {
   return useLatest(
+    plan?.id,
     projection === null ? null : `${projectionId(projection)}:${startYear}`,
     plan !== null && projection !== null && startYear !== null,
     () => runBacktestCohort(plan as Plan, startYear as number),

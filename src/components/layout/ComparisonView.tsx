@@ -165,12 +165,15 @@ export function ComparisonView() {
     realDollars,
   );
   const failed = results.filter((r) => r.error);
+  const baseFailed = failed.some((r) => r.id === activePlan.id);
 
   return (
     <section className="card compare-view">
       <h2>Compare scenarios</h2>
       <p className="compare-hint">
-        {activePlan.name} is the base — other scenarios are shown relative to it.
+        {baseFailed
+          ? `${activePlan.name} is the base, but it can't be projected, so the others have nothing to be measured against.`
+          : `${activePlan.name} is the base — other scenarios are shown relative to it.`}
         {scenarios.length > MAX_COMPARE && ` Up to ${MAX_COMPARE} at a time.`}
       </p>
       {/* Every scenario compared here is a projection of the same household's
@@ -202,15 +205,22 @@ export function ComparisonView() {
           {error}
         </p>
       )}
-      {failed.map((f) => (
-        <p role="alert" className="banner critical" key={f.id}>
-          {f.name}: {f.error}
-        </p>
-      ))}
+      {/* The open scenario's own reason is in the shell's banner. */}
+      {failed
+        .filter((f) => f.id !== activePlan.id)
+        .map((f) => (
+          <p role="alert" className="banner critical" key={f.id}>
+            {f.name}: {f.error}
+          </p>
+        ))}
 
       {ok.length === 0 ? (
         <p className="empty-state">
-          {loading ? "Projecting…" : "Select at least one scenario to compare."}
+          {loading
+            ? "Projecting…"
+            : failed.length > 0
+              ? "None of these scenarios can be projected."
+              : "Select at least one scenario to compare."}
         </p>
       ) : (
         <div className={loading ? "refreshing" : ""}>

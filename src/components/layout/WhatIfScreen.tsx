@@ -70,6 +70,16 @@ const DRAFT_ID = "draft";
  * out of a live control. */
 const SETTLE_MS = 220;
 
+/** What the engine made of the hypothetical. */
+interface Draft {
+  /** The scenario the knobs were applied to. */
+  scenario: string | null;
+  projection: Projection | null;
+  error: string | null;
+}
+
+const NO_DRAFT: Draft = { scenario: null, projection: null, error: null };
+
 /** Whether two versions of the same scenario differ in anything the draft is
  * built from. A rename comes through as a new plan object like any other
  * edit, but it moves no number — and "the plan changed while this was open"
@@ -167,8 +177,11 @@ export function WhatIfScreen() {
   const draftOverrides = useSettled(overrides, SETTLE_MS);
   const atRest = isBaseline(draftOverrides);
 
-  const [draftProjection, setDraftProjection] = useState<Projection | null>(null);
-  const [draftError, setDraftError] = useState<string | null>(null);
+  // The last answer, and the scenario it was asked of: after a switch the one
+  // before's must not stand beside this one's figures (#246).
+  const [draft, setDraft] = useState<Draft>(NO_DRAFT);
+  const { projection: draftProjection, error: draftError } =
+    draft.scenario === plan?.id ? draft : NO_DRAFT;
   const [projecting, setProjecting] = useState(false);
 
   const [showBand, setShowBand] = useState(false);
@@ -232,9 +245,7 @@ export function WhatIfScreen() {
     setProjecting(true);
     runProjection(draftPlan)
       .then((projection) => {
-        if (cancelled) return;
-        setDraftProjection(projection);
-        setDraftError(null);
+        if (!cancelled) setDraft({ scenario: draftPlan.id, projection, error: null });
       })
       .catch((e: unknown) => {
         // The previous draft stays on screen behind the message. The sliders
@@ -242,7 +253,12 @@ export function WhatIfScreen() {
         // `retirementShiftBounds`), so this is the engine reporting a rule
         // that clamp does not know about — rare, and worth reading rather
         // than replacing the screen with.
-        if (!cancelled) setDraftError(String(e));
+        if (cancelled) return;
+        setDraft((last) => ({
+          scenario: draftPlan.id,
+          projection: last.scenario === draftPlan.id ? last.projection : null,
+          error: String(e),
+        }));
       })
       .finally(() => {
         if (!cancelled) setProjecting(false);

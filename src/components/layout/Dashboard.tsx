@@ -7,6 +7,8 @@ import { CommandPalette } from "./CommandPalette";
 import { GrowthScreen } from "./GrowthScreen";
 import { HistoryScreen } from "./HistoryScreen";
 import { IgnoredFilesNotice } from "./IgnoredFilesNotice";
+import { LoadFailedScreen } from "./LoadFailedScreen";
+import { NoProjection } from "./NoProjection";
 import { PlanScreen } from "./PlanScreen";
 import { type Destination, Rail } from "./Rail";
 import { RefreshScreen } from "./RefreshScreen";
@@ -29,11 +31,27 @@ import { WhatIfScreen } from "./WhatIfScreen";
 // What stays in this header is what is genuinely global: the scenario
 // identity, and the dollar basis every screen reads.
 
+/** Which destinations are made of the open plan's figures. Those have nothing
+ * to show while it can't project, and `NoProjection` stands in for them. The
+ * rest are how the user fixes the plan or leaves it, so they always work. */
+const NEEDS_PROJECTION: Record<Destination, boolean> = {
+  plan: true,
+  cashflow: true,
+  growth: true,
+  history: true,
+  whatif: true,
+  inputs: false,
+  refresh: false,
+  scenarios: false,
+};
+
 export function Dashboard() {
   const plan = usePlanStore((s) => s.plan);
   const projection = usePlanStore((s) => s.projection);
+  const projectionError = usePlanStore((s) => s.projectionError);
   const projecting = usePlanStore((s) => s.projecting);
   const error = usePlanStore((s) => s.error);
+  const loadFailure = usePlanStore((s) => s.loadFailure);
   const realDollars = usePlanStore((s) => s.realDollars);
   const setRealDollars = usePlanStore((s) => s.setRealDollars);
   const scenarios = usePlanStore((s) => s.scenarios);
@@ -53,6 +71,31 @@ export function Dashboard() {
   const [railCollapsed, toggleRailCollapsed] = useRailCollapsed();
   const [paletteOpen, setPaletteOpen] = useState(false);
 
+  const settings = (
+    <StorageSettings
+      open={storageOpen}
+      onClose={() => {
+        setStorageOpen(false);
+        setLocationNotice(null);
+      }}
+      locationNotice={locationNotice}
+      onLocationNotice={setLocationNotice}
+    />
+  );
+
+  // The plans couldn't be read, so the user may well have some.
+  if (!plan && loadFailure) {
+    return (
+      <>
+        <LoadFailedScreen
+          failure={loadFailure}
+          onOpenSettings={() => setStorageOpen(true)}
+        />
+        {settings}
+      </>
+    );
+  }
+
   // No plan, and we have finished looking: a fresh install, or the user
   // just deleted their last scenario. That is a destination, not a failure
   // — the app does not invent a household to fill the screen (#103).
@@ -60,20 +103,20 @@ export function Dashboard() {
     return <WelcomeScreen />;
   }
 
-  // A hard failure (nothing has ever loaded) has no shell to show yet.
-  if (!plan || !projection) {
+  // Still reading, or the first projection is on its way. Once that has ended
+  // the shell shows however it went: without it, a scenario that can't
+  // project could be neither fixed nor left (#246).
+  if (!plan || (!initialized && !projection && projectionError === null)) {
     return (
       <main className="page">
-        {error ? (
-          <p role="alert" className="banner critical">
-            {error}
-          </p>
-        ) : (
-          <p>Loading…</p>
-        )}
+        <p>Loading…</p>
       </main>
     );
   }
+
+  // The backend refuses to save a plan it won't project, for the same reason
+  // in the same words, and that is one thing to tell the user.
+  const refusedToo = projectionError !== null && error === projectionError;
 
   return (
     <div className={`app-shell ${railCollapsed ? "" : "app-shell-labelled"}`}>
@@ -154,15 +197,7 @@ export function Dashboard() {
           onOpenReport={() => setReportMenuOpen(true)}
           onOpenStorage={() => setStorageOpen(true)}
         />
-        <StorageSettings
-          open={storageOpen}
-          onClose={() => {
-            setStorageOpen(false);
-            setLocationNotice(null);
-          }}
-          locationNotice={locationNotice}
-          onLocationNotice={setLocationNotice}
-        />
+        {settings}
         <ReportMenu
           open={reportMenuOpen}
           onClose={() => setReportMenuOpen(false)}
@@ -173,7 +208,15 @@ export function Dashboard() {
         />
         <ReportView open={reportOpen} onClose={() => setReportOpen(false)} />
 
-        {error && (
+        {projectionError !== null && (
+          <p role="alert" className="banner critical">
+            This scenario can't be projected{refusedToo && " or saved"} until this is
+            fixed:
+            {"\n"}
+            {projectionError}
+          </p>
+        )}
+        {error && !refusedToo && (
           <p role="alert" className="banner critical">
             Something went wrong:
             {"\n"}
@@ -184,6 +227,12 @@ export function Dashboard() {
         <IgnoredFilesNotice />
 
         <div className="content">
+          {!projection && NEEDS_PROJECTION[destination] && (
+            <NoProjection onOpenInputs={() => setDestination("inputs")} />
+          )}
+          {/* Mounted either way, where those that need a projection show nothing
+              of their own without one: what the user had chosen on a screen, such
+              as a pinned year, is there again when the figures are. */}
           {destination === "cashflow" ? (
             <CashFlowScreen />
           ) : destination === "growth" ? (
