@@ -191,9 +191,10 @@ interface PlanStore {
    * Rejects without having switched when the folder is refused, so the
    * settings window can say why. */
   changeStorageDir: (path: string) => Promise<StorageChange | null>;
-  /** Puts a snapshot in place of a plan file that can't be read (#242). It
-   * isn't the open plan's, which stays open; with none open, one is opened
-   * as at launch. */
+  /** Puts a snapshot in place of a damaged plan file (#242). With no plan
+   * open, one is then opened as at launch. When the file is the open plan's
+   * own, damaged since it was opened, the plan is read again, so its edits
+   * are settled first; any other file leaves the open plan alone. */
   restoreUnreadableFile: (file: string, timestamp: string) => Promise<void>;
   /** Creates a plan for `people` — no accounts, no income, no spending —
    * and opens it. The "start from scratch" half of the welcome screen. */
@@ -494,7 +495,7 @@ async function onlyUnreadable(): Promise<LoadFailure | null> {
   const files = (await listUnreadableFiles()) ?? [];
   if (files.length === 0) return null;
   const reason =
-    "There are plan files in the plans folder, but none of them can be read.";
+    "There are plan files in the plans folder, but none of them can be opened.";
   return { reason, files, missingFolder: null };
 }
 
@@ -745,10 +746,48 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     while (leaving) await leaving.over;
     try {
       if (folderChanges !== folder) throw ANOTHER_OPENED;
-      await restoreUnreadableFileApi(file, timestamp);
-      set({ error: null });
-      if (get().plan) set({ scenarios: await listPlans() });
-      else await get().init();
+      const { plan, household } = get();
+      if (!plan) {
+        await restoreUnreadableFileApi(file, timestamp);
+        set({ error: null });
+        await get().init();
+        return;
+      }
+      // A file that can be restored is named after its household. While the
+      // open plan's isn't known, the file may be its own.
+      const itsOwn =
+        !household || file.toLowerCase() === `${household.id.toLowerCase()}.yaml`;
+      if (!itsOwn) {
+        await restoreUnreadableFileApi(file, timestamp);
+        set({ error: null, scenarios: await listPlans() });
+        return;
+      }
+      const action = "restore the snapshot";
+      await leavePlan(set, get, action, "this scenario", async (late) => {
+        await restoreUnreadableFileApi(file, timestamp);
+        // What is on screen is not what is on disk any more, and the next edit
+        // would write it there. So one way or the other it has to go.
+        let restored: Plan | null = null;
+        try {
+          const scenarios = await listPlans();
+          set({ scenarios });
+          // One branched since the snapshot is not in it.
+          const next =
+            scenarios.find((s) => s.id === plan.id) ??
+            scenarios.find((s) => s.household_id === household?.id);
+          if (next) restored = await loadPlanNamed(next.id);
+        } catch {
+          // Opening again as at launch says what is wrong.
+        }
+        if (restored) {
+          await openReplacement(set, get, late, restored);
+          return;
+        }
+        const lost = late.length > 0;
+        closePlan(set);
+        await get().init();
+        if (lost) set({ error: LATE_EDIT_LOST });
+      });
     } catch (e) {
       set({ error: String(e) });
     }

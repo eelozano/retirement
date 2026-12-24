@@ -173,9 +173,13 @@ export function listIgnoredFiles(): Promise<IgnoredFile[]> {
  * `storage::UnreadableFile`. */
 export interface UnreadableFile {
   file: string;
+  /** Only `damaged` says anything against what is in the file. */
+  problem: "damaged" | "newer_version" | "no_access";
   reason: string;
-  /** The copy that was opened in its place, if there is one. */
+  /** The file in use that holds the same household, if there is one. */
   used: string | null;
+  /** What it was called before it was renamed, if that is known and free. */
+  old_name: string | null;
   /** The timestamp of the newest snapshot that could replace it. */
   snapshot: string | null;
 }

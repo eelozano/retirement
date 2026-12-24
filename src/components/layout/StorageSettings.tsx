@@ -45,12 +45,13 @@ const PATH_PRESETS: { paths: number; label: string; cost: string }[] = [
   { paths: 100_000, label: "100,000", cost: "~3.3 s" },
 ];
 
-/** What to say once the folder has changed, given the one just left and
- * whether the plans in the new one opened. */
+/** What to say once the folder has changed, given the one just left, whether
+ * the plans in the new one opened, and whether there were any in the old. */
 function locationNotice(
   change: StorageChange,
   left: StorageInfo,
   opened: boolean,
+  hadPlans: boolean,
 ): string {
   switch (change) {
     case "unchanged":
@@ -71,7 +72,7 @@ function locationNotice(
           ? "The tax figures now come from this folder too."
           : "It had no tax figures the app can use, so the built-in ones now apply.",
       ];
-      if (!left.missing) {
+      if (hadPlans && !left.missing) {
         sentences.push(`The plans you were using are still in ${left.effective_dir}.`);
       }
       return sentences.join(" ");
@@ -139,7 +140,7 @@ export function StorageSettings({
         // Unless it was the same folder, this window has been reloaded by
         // now and has read the new location itself.
         const opened = usePlanStore.getState().loadFailure === null;
-        if (change) onLocationNotice(locationNotice(change, info, opened));
+        if (change) onLocationNotice(locationNotice(change, info, opened, !noPlans));
       }
     } catch (e) {
       setError(String(e));

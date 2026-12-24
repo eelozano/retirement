@@ -43,7 +43,7 @@ export function LoadFailedScreen(props: {
 
         {files.length > 0 && (
           <section className="card welcome-card" aria-labelledby="unreadable-files">
-            <h2 id="unreadable-files">Files that can't be read</h2>
+            <h2 id="unreadable-files">Files that can't be opened</h2>
             <UnreadableFiles files={files} />
           </section>
         )}
