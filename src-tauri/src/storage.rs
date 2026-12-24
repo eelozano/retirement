@@ -32,6 +32,8 @@ use engine::model::{
     Scenario, YearMonth, SCHEMA_VERSION,
 };
 
+use crate::tax_figures;
+
 /// One file per household — every scenario the household keeps lives inside
 /// it, keyed by the household's stable `id` (not its editable `name`) so
 /// renaming never moves the file.
@@ -1145,14 +1147,17 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// Writes a timestamped copy of the whole plans directory (snapshot history
-/// and trash included) into `dest_parent`. This is the off-machine backup
-/// story: point it at an external drive or a sync folder, by explicit user
-/// action — the app never syncs anything on its own. Returns the created
-/// folder's path.
+/// and trash included) and the tax figures into `dest_parent`. This is the
+/// off-machine backup story: point it at an external drive or a sync folder,
+/// by explicit user action — the app never syncs anything on its own. Returns
+/// the created folder's path.
+///
+/// The folder is laid out as a storage folder, `plans/` with the tax figures
+/// beside it, so that choosing it under "Change location…" opens it (#300).
 pub fn export_plans(base: &Path, dest_parent: &Path) -> Result<PathBuf, String> {
-    let source = plans_dir(base);
     let dest = dest_parent.join(format!("Retirement Planner Backup {}", iso_stamp_now()));
-    copy_dir_recursive(&source, &dest)?;
+    copy_dir_recursive(&plans_dir(base), &plans_dir(&dest))?;
+    tax_figures::copy(base, &dest)?;
     Ok(dest)
 }
 
@@ -2361,8 +2366,8 @@ mod tests {
         let dest = export_plans(&base.0, &dest_parent.0).unwrap();
 
         assert!(dest.starts_with(&dest_parent.0));
-        assert!(dest.join("base-plan.yaml").exists());
-        assert!(dest
+        assert!(plans_dir(&dest).join("base-plan.yaml").exists());
+        assert!(plans_dir(&dest)
             .join(".history")
             .join("base-plan")
             .read_dir()

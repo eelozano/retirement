@@ -102,6 +102,10 @@ pub enum StorageChange {
 /// a plan, so there is something to stay with. Otherwise (#242), it is
 /// opened, and the app names the files and offers their snapshots.
 ///
+/// A folder with plan files directly in it and none in `plans/` is refused,
+/// with what to do about it (#300): copying into it would put the current
+/// plans inside what is likely a backup from an earlier version.
+///
 /// The setting is written last. If anything fails before that, the app still
 /// points at the old folder and what the copy did is undone: left behind,
 /// the plans copied so far would look like plans the folder already had, and
@@ -114,6 +118,11 @@ pub fn change_storage_dir(
     // The chosen folder may not exist yet, and a path has to exist to be
     // resolved.
     fs::create_dir_all(new_base).map_err(|e| format!("creating {}: {e}", new_base.display()))?;
+    // Ahead of the folder already in use: an earlier version pointed at its
+    // own backup stayed pointed at it.
+    if plans_outside_plans_folder(new_base) {
+        return Err(how_to_open(new_base));
+    }
     if is_same_dir(old_base, new_base) {
         return Ok(StorageChange::Unchanged);
     }
@@ -145,6 +154,65 @@ pub fn change_storage_dir(
             Err(e)
         }
     }
+}
+
+/// Whether `dir` has plan files directly in it and none in `plans/`, where
+/// the app looks. That is a backup as earlier versions wrote it (#300), or a
+/// `plans` folder itself.
+///
+/// It goes by what is in the files, so other YAML doesn't count, and by the
+/// snapshots too, which still tell when the plan files are gone or damaged.
+fn plans_outside_plans_folder(dir: &Path) -> bool {
+    let is_plan =
+        |path: &PathBuf| storage::load_household_file(path).is_ok() || read_v1(path).is_some();
+    let holds_one = |dir: &Path| storage::yaml_files(dir).is_ok_and(|f| f.iter().any(is_plan));
+    let kept_one = |kind: &&str| {
+        let entries = fs::read_dir(dir.join(kind)).into_iter().flatten();
+        entries.flatten().any(|entry| holds_one(&entry.path()))
+    };
+    storage::household_file_paths(dir).is_ok_and(|files| files.is_empty())
+        && (holds_one(dir) || storage::KEPT_BY_ID.iter().any(kept_one))
+}
+
+/// What to do about a folder `plans_outside_plans_folder` picks out. Nothing
+/// is moved for the user: a backup stays as it was written.
+fn how_to_open(dir: &Path) -> String {
+    let has_figures = tax_figures::path(dir).exists();
+    let chosen = dir.display();
+    let is_plans = dir
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("plans"));
+    if let Some(parent) = dir.parent().filter(|_| is_plans) {
+        let parent = parent.display();
+        let figures = if has_figures {
+            format!("Move tax-figures.yaml from it up into {parent} first. ")
+        } else {
+            String::new()
+        };
+        return format!(
+            "{chosen} is a “plans” folder itself, and the app looks for one inside the \
+             folder you choose. Nothing was changed. {figures}Choose the folder above it, \
+             {parent}, instead."
+        );
+    }
+    let mut steps = vec![
+        "Make a new, empty folder.",
+        "Copy this folder into it, and rename the copy to “plans”.",
+    ];
+    if has_figures {
+        steps.push("Move tax-figures.yaml from “plans” up into the new folder.");
+    }
+    steps.push("Choose the new folder.");
+    let steps: String = steps
+        .iter()
+        .enumerate()
+        .map(|(i, step)| format!("\n{}. {step}", i + 1))
+        .collect();
+    format!(
+        "The plan files in {chosen} aren't in a folder named “plans”, which is where the app \
+         looks. A backup from an earlier version of the app is like this. Nothing was \
+         changed. To restore it:{steps}"
+    )
 }
 
 /// Whether two paths lead to the same folder, past symlinks, a trailing
@@ -414,18 +482,7 @@ pub fn migrate_v1_plans(base: &Path, active: Option<&str>) -> Result<usize, Stri
 fn read_v1_files(base: &Path) -> Result<Vec<V1>, String> {
     let mut files = Vec::new();
     for path in storage::household_file_paths(base)? {
-        let Ok(yaml) = fs::read_to_string(&path) else {
-            continue;
-        };
-        // Read the version before the document: a version-2 household file
-        // is not a `Plan` and must not be reported as an unreadable one.
-        let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&yaml) else {
-            continue;
-        };
-        if value.get("schema_version").and_then(|v| v.as_u64()) != Some(1) {
-            continue;
-        }
-        let Ok(mut plan) = serde_yaml_ng::from_str::<Plan>(&yaml) else {
+        let Some(mut plan) = read_v1(&path) else {
             continue;
         };
         // Plans written before #6 have no id; they were keyed by filename.
@@ -446,6 +503,18 @@ fn read_v1_files(base: &Path) -> Result<Vec<V1>, String> {
         });
     }
     Ok(files)
+}
+
+/// The plan in `path`, when it is a version-1 file.
+fn read_v1(path: &Path) -> Option<Plan> {
+    let yaml = fs::read_to_string(path).ok()?;
+    // Read the version before the document: a version-2 household file is
+    // not a `Plan` and must not be reported as an unreadable one.
+    let value = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&yaml).ok()?;
+    if value.get("schema_version").and_then(|v| v.as_u64()) != Some(1) {
+        return None;
+    }
+    serde_yaml_ng::from_str(&yaml).ok()
 }
 
 /// Whose balances the household keeps: the scenario the user had open if it
@@ -617,7 +686,7 @@ pub fn open_at_startup(
 
 #[cfg(test)]
 mod tests {
-    use engine::model::YearMonth;
+    use engine::model::{TaxFigures, YearMonth};
 
     use super::*;
 
@@ -1080,6 +1149,200 @@ mod tests {
             assert_eq!(tree(&new), before);
             assert_eq!(m.in_use(), m.old);
         }
+    }
+
+    // ---- backups (#300) ----
+
+    /// An app that has opened nothing: its default folder is not there yet.
+    fn empty_app(tag: &str) -> Move {
+        let root = TempDir::new(tag);
+        let (config, old) = (root.0.join("config"), root.0.join("Default"));
+        Move { root, config, old }
+    }
+
+    /// The backup "Export all plans…" writes of the folder in `from`, after
+    /// an edit, so that it has a snapshot to bring.
+    fn backup_of(from: &Move) -> PathBuf {
+        storage::snapshot_plan(&from.old, "base-plan").unwrap();
+        tax_figures::save(&from.old, &TaxFigures::tax_year_2026()).unwrap();
+        let drive = from.root.0.join("Drive");
+        fs::create_dir_all(&drive).unwrap();
+        storage::export_plans(&from.old, &drive).unwrap()
+    }
+
+    /// Choosing `backup` opens what was exported from `from`, and changes
+    /// nothing in either.
+    fn assert_restores(app: &Move, from: &Move, backup: &Path) {
+        let (exported, backed_up) = (contents(&from.old), contents(backup));
+
+        assert_eq!(app.to(backup).unwrap(), StorageChange::OpenedExisting);
+
+        assert_eq!(app.in_use(), backup);
+        assert_eq!(contents(backup), backed_up);
+        assert_eq!(contents(&from.old), exported);
+        let opens = |base: &Path| {
+            serde_json::to_value(storage::load_first(base).unwrap().unwrap()).unwrap()
+        };
+        assert_eq!(opens(backup), opens(&from.old));
+        assert_eq!(
+            storage::list_snapshots(backup, "base-plan").unwrap(),
+            storage::list_snapshots(&from.old, "base-plan").unwrap()
+        );
+        assert_eq!(
+            fs::read(tax_figures::path(backup)).unwrap(),
+            fs::read(tax_figures::path(&from.old)).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_empty_app_opens_a_backup() {
+        let from = Move::new("backup-empty-from");
+        let backup = backup_of(&from);
+        let app = empty_app("backup-empty");
+
+        assert_restores(&app, &from, &backup);
+        assert!(!app.old.exists());
+    }
+
+    #[test]
+    fn an_app_with_other_plans_opens_a_backup_and_adds_nothing_to_it() {
+        let from = Move::new("backup-other-from");
+        let backup = backup_of(&from);
+        let app = Move::new("backup-other");
+        storage::create_sample_plan(&app.old, YearMonth::new(2026, 1)).unwrap();
+        fs::write(tax_figures::path(&app.old), "theirs").unwrap();
+        let before = contents(&app.old);
+
+        assert_restores(&app, &from, &backup);
+        assert_eq!(contents(&app.old), before);
+    }
+
+    /// The backup earlier versions wrote of the folder in `from`: what `plans/`
+    /// holds, with the tax figures among it.
+    fn earlier_backup_of(from: &Move) -> PathBuf {
+        let backup = backup_of(from);
+        let flat = from.root.0.join("Renamed by hand");
+        fs::rename(storage::plans_dir(&backup), &flat).unwrap();
+        fs::rename(tax_figures::path(&backup), tax_figures::path(&flat)).unwrap();
+        flat
+    }
+
+    /// Choosing `folder` is refused, and nothing anywhere is written.
+    fn assert_refused(app: &Move, folder: &Path) -> String {
+        let (before, chosen) = (tree(&app.root.0), contents(folder));
+        let kept = app.old.exists().then(|| contents(&app.old));
+        let in_use = app.in_use();
+
+        let error = app.to(folder).unwrap_err();
+
+        assert_eq!(contents(folder), chosen, "{error}");
+        assert_eq!(app.old.exists().then(|| contents(&app.old)), kept);
+        assert_eq!(tree(&app.root.0), before);
+        assert_eq!(app.in_use(), in_use);
+        error
+    }
+
+    #[test]
+    fn an_earlier_backup_is_refused_with_how_to_restore_it() {
+        let from = Move::new("backup-earlier-from");
+        let backup = earlier_backup_of(&from);
+
+        for app in [
+            empty_app("backup-earlier-empty"),
+            Move::new("backup-earlier"),
+        ] {
+            let error = assert_refused(&app, &backup);
+            assert!(error.contains("earlier version"), "{error}");
+            assert!(error.contains("rename the copy to “plans”"), "{error}");
+            assert!(error.contains("Move tax-figures.yaml"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_earlier_backup_restored_as_told_opens_with_everything() {
+        let from = Move::new("backup-steps-from");
+        let backup = earlier_backup_of(&from);
+        let app = Move::new("backup-steps");
+
+        // A new folder, the backup copied into it as `plans`, and the tax
+        // figures moved up.
+        let new = app.root.0.join("Restored");
+        for (path, bytes) in contents(&backup) {
+            let copy = storage::plans_dir(&new).join(path.strip_prefix(&backup).unwrap());
+            fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            fs::write(copy, bytes).unwrap();
+        }
+        fs::rename(
+            storage::plans_dir(&new).join(tax_figures::FILE_NAME),
+            tax_figures::path(&new),
+        )
+        .unwrap();
+
+        assert_restores(&app, &from, &new);
+    }
+
+    /// An earlier version pointed at its own backup stayed pointed at it, so
+    /// choosing it again has to say the same.
+    #[test]
+    fn an_earlier_backup_already_in_use_is_explained_too() {
+        let from = Move::new("backup-in-use-from");
+        let backup = earlier_backup_of(&from);
+        let app = empty_app("backup-in-use");
+        settings::set_plans_dir(&app.config, &backup).unwrap();
+        let app = Move {
+            old: backup.clone(),
+            ..app
+        };
+
+        let error = assert_refused(&app, &backup);
+        assert!(error.contains("earlier version"), "{error}");
+    }
+
+    /// Recognised by what is in it, so with the plan files gone or damaged the
+    /// snapshots still say what it is; and backups from before households.
+    #[test]
+    fn an_earlier_backup_is_known_by_any_plan_it_keeps() {
+        let from = Move::new("backup-kinds-from");
+        let app = Move::new("backup-kinds");
+
+        let only_history = earlier_backup_of(&from);
+        fs::write(only_history.join("base-plan.yaml"), "").unwrap();
+        fs::remove_file(tax_figures::path(&only_history)).unwrap();
+        let error = assert_refused(&app, &only_history);
+        assert!(!error.contains("tax-figures"), "{error}");
+
+        let version_1 = app.root.0.join("Version 1");
+        write_v1(&version_1, &v1_scenario("base-plan", "From an old version"));
+        let error = assert_refused(&app, &storage::plans_dir(&version_1));
+        assert!(error.contains("Choose the folder above it"), "{error}");
+    }
+
+    #[test]
+    fn the_plans_folder_itself_is_refused_for_the_one_above() {
+        let app = Move::new("backup-inner");
+        let error = assert_refused(&app, &storage::plans_dir(&app.old));
+        assert!(
+            error.contains(&format!(
+                "Choose the folder above it, {}",
+                app.old.display()
+            )),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_folder_with_other_yaml_files_is_not_taken_for_a_backup() {
+        let m = Move::new("backup-other-yaml");
+        let new = m.root.0.join("New");
+        fs::create_dir_all(new.join(".history").join("x")).unwrap();
+        fs::write(new.join("compose.yaml"), "services: {}\n").unwrap();
+        fs::write(new.join("notes.yaml"), "schema_version: 1\nname: Notes\n").unwrap();
+        fs::write(new.join("later.yaml"), "schema_version: 9\n").unwrap();
+        fs::write(new.join("empty.yaml"), "").unwrap();
+        fs::write(new.join(".history/x/y.yaml"), "a: 1\n").unwrap();
+        fs::write(tax_figures::path(&new), "theirs").unwrap();
+
+        assert_eq!(m.to(&new).unwrap(), StorageChange::Copied);
     }
 
     /// Every path under `dir`, folders included.

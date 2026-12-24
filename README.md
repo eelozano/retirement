@@ -597,7 +597,8 @@ dir. If the new folder has no plans, yours are copied there, along with their
 snapshots, the copies kept before each balance refresh, and the tax figures
 unless it already has its own. If it already has plans, the app opens those and
 copies nothing. Either way the old folder keeps its files, and no existing file
-is overwritten.
+is overwritten. A folder with plan files directly in it, rather than in `plans/`,
+is refused, and the app says what to do with it (see [Backups](#backups)).
 
 If you used a version before this one, your existing plans are converted to
 households on first launch. Nothing is deleted: the old files move to
@@ -648,6 +649,32 @@ on its own.
 The plans directory is still an ordinary folder of small text files
 underneath all of this, so copying it by hand works too, and Time Machine
 already versions it.
+
+#### Restoring a backup
+
+A backup is a folder named `Retirement Planner Backup <time>`, holding `plans/`
+and `tax-figures.yaml`, the same layout the app keeps its own files in.
+
+1. To keep the backup as it is, copy it, for example into Documents. Opening a
+   folder makes it the one the app saves to, so edits change what is in it.
+2. Choose that copy under **Settings → Plan storage → Change location…**.
+
+The app opens its plans, with their snapshots and its tax figures, and copies
+nothing into it. The folder you were using keeps its files.
+
+**A backup made by an earlier version** has the plan files directly in it, with
+no `plans` folder. The app won't open it as it is; it changes nothing and gives
+these steps:
+
+1. Make a new, empty folder.
+2. Copy the backup folder into it, and rename the copy to `plans`.
+3. Move `tax-figures.yaml`, if there is one, from `plans` up into the new folder.
+4. Choose the new folder under **Change location…**.
+
+If an earlier version was already pointed at such a backup while you had other
+plans open, it copied those into a `plans` folder inside the backup, and
+choosing the backup opens them rather than the backup's. The steps above still
+restore the backup's own plans, which are the files directly in it.
 
 ## Stack
 
