@@ -1,3 +1,82 @@
+//! What the app tells the user after an edit to an account reached settings
+//! they may not be looking at (#202, #227). The rules themselves are the
+//! engine's, in `engine::model::settle_accounts`.
+
+use engine::model::{
+    compose, decompose, settle_accounts, AccountsBefore, Household, Plan, Scenario, Settled,
+};
+use serde::Serialize;
+
+/// The same thing done to one or more scenarios, given by name. The frontend
+/// mirrors it as `ScenarioChange` in `src/lib/api.ts`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScenarioChange {
+    pub what: String,
+    pub scenarios: Vec<String>,
+}
+
+/// What a save did beyond the scenario it was asked to save. The frontend
+/// mirrors it as `AccountEffects` in `src/lib/api.ts`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AccountEffects {
+    pub changed: Vec<ScenarioChange>,
+    /// What keeps a scenario from projecting until the user has dealt with it.
+    pub left: Vec<ScenarioChange>,
+}
+
+impl AccountEffects {
+    /// Adds what was done to the scenario called `scenario`.
+    pub(crate) fn add(&mut self, scenario: &str, settled: Settled) {
+        for (list, said) in [
+            (&mut self.changed, settled.changed),
+            (&mut self.left, settled.left),
+        ] {
+            for what in said {
+                match list.iter_mut().find(|c| c.what == what) {
+                    Some(change) => change.scenarios.push(scenario.to_string()),
+                    None => list.push(ScenarioChange {
+                        what,
+                        scenarios: vec![scenario.to_string()],
+                    }),
+                }
+            }
+        }
+    }
+}
+
+/// The open plan with its settings brought into line with its accounts, and
+/// what that changed. The frontend mirrors it as `SettledPlan`.
+#[derive(Serialize)]
+pub struct SettledPlan {
+    plan: Plan,
+    changed: Vec<String>,
+}
+
+/// `settle_accounts` for the plan on screen, whose accounts were `before` when
+/// it was last saved. Goes by plans alone and reads nothing from disk, so an
+/// edit still projects when the disk can't be reached.
+pub fn settle_open(mut plan: Plan, before: &Plan) -> SettledPlan {
+    // What is left to the user is said by validation, on this very screen.
+    let Settled { changed, left: _ } = settle_accounts(&mut plan, &before.into());
+    SettledPlan { plan, changed }
+}
+
+/// `settle_accounts` for a scenario in a file, which must have a policy for
+/// every entity in `household`. One it changes nothing in is left exactly as
+/// it was.
+pub(crate) fn settle_stored(
+    scenario: &mut Scenario,
+    household: &Household,
+    before: &AccountsBefore,
+) -> Result<Settled, String> {
+    let mut plan = compose(household, scenario).map_err(|e| e.to_string())?;
+    let settled = settle_accounts(&mut plan, before);
+    if !settled.changed.is_empty() {
+        *scenario = decompose(&plan, household).1;
+    }
+    Ok(settled)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -5,10 +84,11 @@ mod tests {
 
     use engine::model::{
         AccountKind, ContributionRule, DrawdownPolicy, EmployerMatch, GrowthRule, MatchDestination,
-        Plan, PlanType, StackSource, StreamBoundary, YearMonth,
+        PlanType, StackSource, StreamBoundary, YearMonth,
     };
 
-    use crate::storage::{list_plans, load_plan, plans_dir, save_plan};
+    use super::*;
+    use crate::storage::{household_of, list_plans, load_plan, plans_dir, save_plan};
 
     struct Demo(PathBuf);
 
@@ -22,8 +102,7 @@ mod tests {
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(plans_dir(&dir)).unwrap();
             fs::copy(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../fixtures/demo/demo-household.yaml"),
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/demo/demo-household.yaml"),
                 plans_dir(&dir).join("demo-household.yaml"),
             )
             .unwrap();
@@ -257,6 +336,93 @@ mod tests {
                 amount: 0.0,
                 growth: GrowthRule::None
             }
+        );
+    }
+
+    // ---- What is left alone, and what is said ----
+
+    /// A sibling that can't project already is the user's to put right. An
+    /// edit that has nothing to do with it must not rewrite it.
+    #[test]
+    fn an_edit_that_changes_no_account_leaves_a_refused_sibling_as_it_was() {
+        let demo = Demo::new("untouched");
+        let mut broken = demo.plan("retire-at-55-on-a-bridge");
+        broken.assumptions.reinvest_into = Some("gone".to_string());
+        account(&mut broken, "alex-401k").contributions[0].end = StreamBoundary::PlanEnd;
+        account(&mut broken, "alex-401k")
+            .employer_match
+            .as_mut()
+            .unwrap()
+            .deposit_into = Some("gone".to_string());
+        save_plan(&demo.0, &broken).unwrap();
+        let refused = demo.refused();
+        assert_eq!(refused[0].1.len(), 3, "{refused:?}");
+        let siblings = || -> Vec<String> {
+            let (_, file) = household_of(&demo.0, "base-plan").unwrap();
+            file.scenarios
+                .iter()
+                .filter(|s| s.id != "base-plan")
+                .map(|s| serde_json::to_string(s).unwrap())
+                .collect()
+        };
+        let before = siblings();
+
+        let mut plan = demo.base_plan();
+        account(&mut plan, "alex-401k").balance += 1_000.0;
+        account(&mut plan, "alex-401k").name = "Renamed".to_string();
+        account(&mut plan, "alex-401k").employer_match = None;
+        plan.assumptions.inflation = 0.03;
+        let effects = save_plan(&demo.0, &plan).unwrap();
+        assert_eq!(effects, AccountEffects::default());
+        assert_eq!(siblings(), before);
+
+        // Nor does a change to an account none of its trouble is about.
+        let refused = demo.refused();
+        let mut plan = demo.base_plan();
+        account(&mut plan, "jordan-roth-ira").owner = "alex".to_string();
+        save_plan(&demo.0, &plan).unwrap();
+        assert_eq!(demo.refused(), refused);
+    }
+
+    #[test]
+    fn a_save_names_each_scenario_it_changed_and_what_is_left() {
+        let demo = Demo::new("said");
+        let mut plan = demo.base_plan();
+        retype(
+            &mut plan,
+            "joint-brokerage",
+            AccountKind::Roth,
+            PlanType::Ira,
+        );
+        // As the app sends it: the open plan is already settled.
+        let settled = settle_open(plan, &demo.base_plan());
+        assert_eq!(
+            settled.changed,
+            ["Leftover cash is invested in the default account again"]
+        );
+        let effects = save_plan(&demo.0, &settled.plan).unwrap();
+
+        assert_eq!(effects.changed.len(), 1, "{effects:?}");
+        assert_eq!(effects.changed[0].what, settled.changed[0]);
+        assert_eq!(
+            effects.changed[0].scenarios,
+            [
+                "Retire two years early",
+                "Claim Social Security at 62",
+                "Leaner retirement spending",
+                "Sell the house at retirement",
+                "Retire at 55 on a bridge",
+                "Retire at 55, MAGI under $80k",
+            ]
+        );
+        assert_eq!(
+            effects.left,
+            [ScenarioChange {
+                what: "\"House sale\" can't go into \"Joint brokerage\" any more, and has to be \
+                       removed there under Inputs → Accounts"
+                    .to_string(),
+                scenarios: vec!["Sell the house at retirement".to_string()],
+            }]
         );
     }
 }

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  type AccountEffects,
   answerQuit,
   createPlan as createPlanApi,
   createSamplePlan as createSamplePlanApi,
@@ -23,10 +24,12 @@ import {
   restoreSnapshot as restoreSnapshotApi,
   restoreUnreadableFile as restoreUnreadableFileApi,
   runProjection,
+  type ScenarioChange,
   type StorageChange,
   savePlan,
   setActivePlan,
   setStorageDir as setStorageDirApi,
+  settleAccounts,
   type UnreadableFile,
 } from "../lib/api";
 import {
@@ -178,6 +181,11 @@ interface PlanStore {
    * says so in `projectionError`. */
   error: string | null;
   saveState: SaveState;
+  /** What edits to accounts changed in settings that depend on them, by
+   * scenario, for the shell to say. Most of it is in scenarios the user isn't
+   * looking at. Collects until dismissed; null when there is nothing to say. */
+  accountEffects: AccountEffects | null;
+  dismissAccountEffects: () => void;
   /** Set while the user is being asked about edits that can't be saved. */
   unsavedPrompt: UnsavedPrompt | null;
   realDollars: boolean;
@@ -269,6 +277,73 @@ let debounceTimer: ReturnType<typeof setTimeout> | undefined;
  * failed, or null. Never rejects. */
 let lastSave: Promise<string | null> = Promise.resolve(null);
 
+/** The open plan as it was last read or saved, whose accounts an edit's are
+ * compared with. */
+let stored: Plan | null = null;
+
+/** How many calls of `projectAndSave` are waiting for `settleOpenPlan`, and so
+ * still have the projection and the save to do. */
+let settling = 0;
+
+/** Whether an account was added, removed, retyped or re-owned between the two.
+ * Only decides whether to ask the engine, which has its own say on what
+ * changed and what follows from it. */
+function accountsDiffer(a: Plan, b: Plan): boolean {
+  const facts = (plan: Plan) =>
+    JSON.stringify(plan.accounts.map((x) => [x.id, x.owner, x.kind, x.plan_type]));
+  return facts(a) !== facts(b);
+}
+
+/** `more` added to `soFar`: a change said before gets the new scenarios. */
+function addEffects(soFar: AccountEffects | null, more: AccountEffects): AccountEffects {
+  const add = (list: ScenarioChange[], added: ScenarioChange[]) => {
+    const merged = list.map((c) => ({ ...c }));
+    for (const { what, scenarios } of added) {
+      const said = merged.find((c) => c.what === what);
+      if (said) said.scenarios = [...new Set([...said.scenarios, ...scenarios])];
+      else merged.push({ what, scenarios });
+    }
+    return merged;
+  };
+  return {
+    changed: add(soFar?.changed ?? [], more.changed),
+    left: add(soFar?.left ?? [], more.left),
+  };
+}
+
+function tellEffects(set: SetState, get: GetState, more: AccountEffects) {
+  if (more.changed.length === 0 && more.left.length === 0) return;
+  set({ accountEffects: addEffects(get().accountEffects, more) });
+}
+
+/** Whether the open plan's accounts have changed since it was saved, so that
+ * its other settings may not fit them. */
+function needsSettling(get: GetState): boolean {
+  const { plan } = get();
+  return plan !== null && stored?.id === plan.id && accountsDiffer(stored, plan);
+}
+
+/** Has the engine bring the open plan's settings into line with its accounts
+ * (#202, #227). Comes before both the projection and the save, so the plan
+ * that is shown, projected and saved is one and the same; the save then does
+ * it for the other scenarios. An edit made meanwhile is left for its own turn. */
+async function settleOpenPlan(set: SetState, get: GetState): Promise<void> {
+  const { plan } = get();
+  if (!plan || !stored) return;
+  try {
+    const settled = await settleAccounts(plan, stored);
+    if (get().plan !== plan || settled.changed.length === 0) return;
+    const scenarios = [plan.name];
+    set({ plan: settled.plan });
+    tellEffects(set, get, {
+      changed: settled.changed.map((what) => ({ what, scenarios })),
+      left: [],
+    });
+  } catch {
+    // The projection and the save say what is wrong with the plan as it is.
+  }
+}
+
 /** The action now leaving or replacing the open plan, if there is one.
  *
  * Until it opens the next plan, edits still show on screen but no timer saves
@@ -317,7 +392,9 @@ function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> 
     let failure: string | null = null;
     try {
       await previous;
-      await savePlan(plan);
+      const effects = await savePlan(plan);
+      if (stored?.id === plan.id) stored = plan;
+      tellEffects(set, get, effects);
     } catch (e) {
       failure = String(e);
     }
@@ -378,6 +455,15 @@ async function projectAndSave(
   get: GetState,
   keepError = false,
 ): Promise<void> {
+  if (needsSettling(get)) {
+    const id = get().plan?.id;
+    settling++;
+    await settleOpenPlan(set, get);
+    settling--;
+    // Another edit has its own turn coming, and so does another plan. An
+    // action now leaving this one saves it, and projects it if it stays.
+    if (debounceTimer !== undefined || leaving || get().plan?.id !== id) return;
+  }
   const { plan, saveState } = get();
   if (!plan) return;
   // Off to the side, so the tiles below update at projection speed however
@@ -422,6 +508,7 @@ async function settleEdits(
   while (get().plan && get().saveState !== "saved") {
     // One already on its way must not land after what comes next.
     const stuck = (await inTime(lastSave, limit)) === TOO_SLOW;
+    if (needsSettling(get)) await inTime(settleOpenPlan(set, get), limit);
     const { plan, saveState } = get();
     if (!plan || saveState === "saved") break;
     // Tried again even if it failed before: the cause may have gone away.
@@ -493,7 +580,7 @@ async function leavePlan(
   leaving = mine;
 
   const before = get().plan;
-  const interrupted = debounceTimer !== undefined;
+  const interrupted = debounceTimer !== undefined || settling > 0;
   clearTimeout(debounceTimer);
   debounceTimer = undefined;
   try {
@@ -503,7 +590,7 @@ async function leavePlan(
   } finally {
     if (leaving === mine) {
       hasLeft();
-      // Still here, so what the cleared timer was for is still owed. With no
+      // Still here, so what was interrupted is still owed. With no
       // plan left open there is nothing to do.
       if (interrupted || get().plan !== before) void projectAndSave(set, get, true);
     }
@@ -599,6 +686,7 @@ function closePlan(set: SetState) {
     projecting: false,
     monteCarlo: null,
     monteCarloStale: false,
+    accountEffects: null,
     error: null,
   });
 }
@@ -695,8 +783,16 @@ async function branch(
 async function activate(set: SetState, get: GetState, plan: Plan): Promise<void> {
   hasLeft();
   const sameScenario = get().plan?.id === plan.id;
+  stored = plan;
+  const householdOf = (id: string | undefined) =>
+    get().scenarios.find((s) => s.id === id)?.household_id;
   set({
     plan,
+    // Still worth reading in the household's other scenarios, which is where
+    // the user goes to see what changed.
+    ...(householdOf(plan.id) === householdOf(get().plan?.id)
+      ? {}
+      : { accountEffects: null }),
     // Another scenario's figures must never stand under this one's name, not
     // even until its own arrive (#246). A newer version of the same scenario
     // keeps them until then, as an edit does.
@@ -760,6 +856,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   monteCarloRun: null,
   error: null,
   saveState: "saved",
+  accountEffects: null,
   unsavedPrompt: null,
   realDollars: false,
   showMonteCarloBand: false,
@@ -921,11 +1018,16 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       return;
     }
     clearTimeout(debounceTimer);
+    // A change to an account is one click, not typing, and until the engine
+    // has settled what depends on it the screen shows settings that don't fit.
+    const pause = accountsDiffer(current, draft) ? 0 : DEBOUNCE_MS;
     debounceTimer = setTimeout(() => {
       debounceTimer = undefined;
       void projectAndSave(set, get);
-    }, DEBOUNCE_MS);
+    }, pause);
   },
+
+  dismissAccountEffects: () => set({ accountEffects: null }),
 
   setRealDollars: (real) => {
     set({ realDollars: real });
@@ -1098,7 +1200,8 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
         // The switcher is refreshed before activating, not after: restoring a
         // household restores its scenario *list* too, so one branched since
         // the snapshot is gone and one deleted since is back.
-        set({ scenarios: await listPlans() });
+        // What edits to accounts had changed is as it was, too.
+        set({ scenarios: await listPlans(), accountEffects: null });
         await openReplacement(set, get, late, restored);
       });
     } catch (e) {

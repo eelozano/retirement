@@ -4,7 +4,6 @@ import type { Person } from "../types/generated/Person";
 import type { Plan } from "../types/generated/Plan";
 import {
   bridgePolicy,
-  forgetAccount,
   penalizedUntil,
   penaltyFreeMonth,
   penaltyWarning,
@@ -166,33 +165,6 @@ describe("bridgePolicy", () => {
     const plan = household();
     plan.people = [person("late", [1960, 1], [2026, 1])];
     expect(bridgePolicy(plan)).toBeNull();
-  });
-});
-
-describe("forgetAccount", () => {
-  it("drops a deleted account from every stack and leaves the rest", () => {
-    const plan = household();
-    plan.assumptions.drawdown = bridgePolicy(plan) ?? "Proportional";
-    forgetAccount(plan, "brokerage");
-    const policy = plan.assumptions.drawdown;
-    if (policy === "Proportional") throw new Error("expected phases");
-    expect(policy.Phased[0].stack.map((e) => e.source)).toEqual([
-      { Account: "his-403b" },
-    ]);
-  });
-
-  it("puts an employer formula paying into the deleted account back on automatic", () => {
-    const plan = household();
-    const source = plan.accounts.find((a) => a.id === "his-403b");
-    if (!source) throw new Error("expected his-403b");
-    source.employer_match = {
-      nonelective_percent: 0.05,
-      tiers: [],
-      destination: "PreTax",
-      deposit_into: "employer-contract",
-    };
-    forgetAccount(plan, "employer-contract");
-    expect(source.employer_match.deposit_into).toBeNull();
   });
 });
 

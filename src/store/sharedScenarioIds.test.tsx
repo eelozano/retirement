@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../fixtures/demo/screens/demo-base.json";
-import { planSummary } from "../test/fixtures";
+import { NO_EFFECTS, planSummary } from "../test/fixtures";
 import type { Plan } from "../types/generated/Plan";
 import type { Presets } from "../types/generated/Presets";
 import type { Projection } from "../types/generated/Projection";
@@ -42,6 +42,7 @@ beforeEach(async () => {
   vi.mocked(api.loadPlanNamed).mockImplementation(async (id) => disk.get(id) as Plan);
   vi.mocked(api.savePlan).mockImplementation(async (plan) => {
     disk.set(plan.id, plan);
+    return NO_EFFECTS;
   });
   vi.mocked(api.deletePlan).mockImplementation(async (id) => {
     disk.delete(id);

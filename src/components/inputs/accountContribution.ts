@@ -82,6 +82,16 @@ export function automaticDeposit(
   return depositCandidates(plan, source, destination)[0];
 }
 
+/**
+ * What a list of accounts calls the stored one when it doesn't offer it, so
+ * that it shows what is stored rather than its first option (#227).
+ */
+export function unofferedAccount(plan: Plan, id: string): string {
+  const account = plan.accounts.find((a) => a.id === id);
+  if (!account) return "An account that was removed";
+  return `${account.name || "Untitled account"} (can't receive this money)`;
+}
+
 export function contributionMode(rule: ContributionRule): ContributionMode {
   if (rule === "FederalMaximum") return "FederalMaximum";
   return "PercentOfSalary" in rule ? "PercentOfSalary" : "FlatAmount";

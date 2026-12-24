@@ -410,12 +410,17 @@ export function SelectField<T extends string>(props: {
   label: string;
   value: T;
   options: readonly { value: T; label: string }[];
+  /** What to call a stored value that is none of `options`. A `<select>`
+   * would show its first option for one, and picking the option already shown
+   * does nothing (#227). */
+  otherLabel?: string;
   onChange: (value: T) => void;
   hint?: string;
   /** A fact shown on hover/focus of an "i" badge next to the label, rather
    * than as a permanent line under the control — see `InfoTooltip`. */
   tooltip?: string;
 }) {
+  const offered = props.options.some((o) => o.value === props.value);
   return (
     <label className={props.hint ? "field field-with-hint" : "field"}>
       <span>
@@ -430,6 +435,9 @@ export function SelectField<T extends string>(props: {
         value={props.value}
         onChange={(e) => props.onChange(e.currentTarget.value as T)}
       >
+        {!offered && (
+          <option value={props.value}>{props.otherLabel ?? "No longer valid"}</option>
+        )}
         {props.options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}

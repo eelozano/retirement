@@ -1056,6 +1056,15 @@ button.remove:disabled {
   margin: 2px 0;
 }
 
+.account-effects ul {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+
+.account-effects-where {
+  color: var(--text-secondary);
+}
+
 /* Plan files that can't be read, in the notice and on the failed-load screen. */
 .unreadable-files {
   list-style: none;

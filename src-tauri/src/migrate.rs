@@ -19,8 +19,11 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use engine::model::{decompose, empty_household, Household, HouseholdFile, HouseholdId, Plan};
+use engine::model::{
+    decompose, empty_household, AccountsBefore, Household, HouseholdFile, HouseholdId, Plan,
+};
 
+use crate::account_changes::settle_stored;
 use crate::opened::ScenarioRef;
 use crate::storage::Problem;
 use crate::{settings, storage, tax_figures};
@@ -572,6 +575,17 @@ pub fn migrate_v1_plans(base: &Path, active: Option<&str>) -> Result<usize, Stri
             // have (or lacked ones it does): line its policy up with the
             // facts that were kept, exactly as a save does.
             storage::fill_in(&mut scenario, &chosen_scenario);
+            let before = AccountsBefore::from(&member.plan);
+            let settled = settle_stored(&mut scenario, &household, &before)?;
+            if !settled.changed.is_empty() {
+                report += &format!(
+                    "  Scenario \"{}\" ({}) — settings changed to fit those accounts\n",
+                    member.plan.name, member.plan.id
+                );
+                for what in &settled.changed {
+                    report += &format!("    {what}\n");
+                }
+            }
             scenarios.push(scenario);
         }
 
@@ -1866,6 +1880,48 @@ mod tests {
                 .unwrap()
                 .accounts
                 .len()
+        );
+    }
+
+    /// The household keeps one type for each account, so a scenario that had
+    /// another is settled as it would be after that edit on screen, and the
+    /// report says what changed.
+    #[test]
+    fn a_scenario_whose_account_had_another_type_still_projects() {
+        let base = TempDir::new("v1-other-type");
+        let id = "alex-401k";
+        let mut kept = v1_scenario("base-plan", "Base plan");
+        let mut other = v1_scenario("with-match", "With a match");
+        for plan in [&mut kept, &mut other] {
+            let account = plan.accounts.iter_mut().find(|a| a.id == id).unwrap();
+            account.employer_match = Some(engine::model::EmployerMatch {
+                nonelective_percent: 0.05,
+                tiers: vec![],
+                destination: engine::model::MatchDestination::PreTax,
+                deposit_into: None,
+            });
+        }
+        let account = kept.accounts.iter_mut().find(|a| a.id == id).unwrap();
+        account.plan_type = engine::model::PlanType::Ira;
+        account.employer_match = None;
+        write_v1(&base.0, &kept);
+        write_v1(&base.0, &other);
+
+        migrate_v1_plans(&base.0, Some("base-plan")).unwrap();
+
+        let plan = storage::load_plan(&base.0, "with-match").unwrap();
+        assert_eq!(plan.validate(), vec![]);
+        let account = plan.accounts.iter().find(|a| a.id == id).unwrap();
+        assert_eq!(account.employer_match, None);
+        let report = fs::read_dir(storage::plans_dir(&base.0))
+            .unwrap()
+            .filter_map(|e| Some(e.ok()?.path()))
+            .find(|p| p.extension().is_some_and(|e| e == "txt"))
+            .unwrap();
+        let report = fs::read_to_string(report).unwrap();
+        assert!(
+            report.contains("no longer has employer contributions"),
+            "{report}"
         );
     }
 

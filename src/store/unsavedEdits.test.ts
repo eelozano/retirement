@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../fixtures/demo/screens/demo-base.json";
-import { planSummary } from "../test/fixtures";
+import { NO_EFFECTS, planSummary } from "../test/fixtures";
 import type { Household } from "../types/generated/Household";
 import type { Plan } from "../types/generated/Plan";
 import type { Presets } from "../types/generated/Presets";
@@ -82,6 +82,7 @@ beforeEach(async () => {
     calls.push(`save ${plan.id}`);
     if (invalid(plan)) throw REFUSED;
     disk.set(plan.id, plan);
+    return NO_EFFECTS;
   });
   vi.mocked(api.duplicatePlan).mockImplementation(async (id, name) => {
     calls.push(`duplicate ${id}`);
@@ -695,6 +696,7 @@ describe("quitting", () => {
     vi.mocked(api.savePlan).mockImplementation(async (plan) => {
       await gate;
       await real?.(plan);
+      return NO_EFFECTS;
     });
     return () => release();
   }

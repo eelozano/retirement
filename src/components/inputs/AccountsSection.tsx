@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { forgetAccount, penaltyFreeMonth, rule55 } from "../../lib/drawdown";
+import { penaltyFreeMonth, rule55 } from "../../lib/drawdown";
 import { currency, ratePercent, yearMonth } from "../../lib/format";
 import { usePlanStore } from "../../store/planStore";
 import type { Account } from "../../types/generated/Account";
@@ -117,6 +117,11 @@ function rule55Hint(plan: Plan, account: Account): { hint: string; tooltip: stri
  * and can outlive a retirement, so the 3% on a savings account and the
  * match on a 401(k) read as facts about the account — which is where the
  * data model always kept them.
+ *
+ * The type, owner and "Remove account" handlers change the account only. What
+ * that means for the settings that depend on it — here, on other screens and
+ * in the other scenarios — is the engine's `settle_accounts`, which the store
+ * asks for as soon as an account has changed (#202, #227).
  */
 export function AccountsSection() {
   const plan = usePlanStore((s) => s.plan);
@@ -269,7 +274,7 @@ export function AccountsSection() {
           />
           <SelectField
             label="Type"
-            value={accountTypeFor(selected.kind, selected.plan_type)?.value ?? "taxable"}
+            value={accountTypeFor(selected.kind, selected.plan_type)?.value ?? ""}
             options={ACCOUNT_TYPE_OPTIONS}
             tooltip={accountTypeFor(selected.kind, selected.plan_type)?.description}
             onChange={(value) =>
@@ -290,9 +295,6 @@ export function AccountsSection() {
                 } else if (type.kind !== "Roth" || !wasRoth) {
                   account.cost_basis = null;
                 }
-                if (type.planType !== "EmployerPlan") {
-                  account.rule_of_55 = false;
-                }
                 // A newly-typed Savings account starts on a savings rate
                 // rather than a market strategy. Leaving the Savings type no
                 // longer rewrites it: since #129 a fixed rate is legal on
@@ -300,19 +302,6 @@ export function AccountsSection() {
                 // nobody chose would be the wrong move.
                 if (type.kind === "Savings" && !wasSavings) {
                   account.allocation = { FixedRate: DEFAULT_SAVINGS_RATE };
-                }
-                // Retyping an account re-picks its statutory bucket: the old
-                // bucket may be meaningless under the new one, and an
-                // uncapped account has no federal maximum to resolve.
-                if (type.planType !== "EmployerPlan") {
-                  account.employer_match = null;
-                }
-                if (type.planType === "None") {
-                  for (const entry of account.contributions) {
-                    if (entry.rule === "FederalMaximum") {
-                      entry.rule = NO_CONTRIBUTION;
-                    }
-                  }
                 }
               })
             }
@@ -323,24 +312,7 @@ export function AccountsSection() {
             options={plan.people.map((p) => ({ value: p.id, label: p.name }))}
             onChange={(owner) =>
               updatePlan((d) => {
-                const account = d.accounts[selectedIndex];
-                // "Until the owner retires" means *this* account's owner —
-                // handing the account to someone else has to carry those
-                // boundaries with it, or the entries silently keep running
-                // to a date that no longer has anything to do with them.
-                for (const entry of account.contributions) {
-                  for (const edge of ["start", "end"] as const) {
-                    const boundary = entry[edge];
-                    if (
-                      typeof boundary === "object" &&
-                      "AtRetirement" in boundary &&
-                      boundary.AtRetirement === account.owner
-                    ) {
-                      entry[edge] = { AtRetirement: owner };
-                    }
-                  }
-                }
-                account.owner = owner;
+                d.accounts[selectedIndex].owner = owner;
               })
             }
           />
@@ -480,7 +452,8 @@ export function AccountsSection() {
               </button>
             )}
           </div>
-          {selected.plan_type === "EmployerPlan" && (
+          {(selected.plan_type === "EmployerPlan" ||
+            selected.employer_match !== null) && (
             <div className="band">
               <p className="band-label">Employer contributions</p>
               <EmployerMatchFields
@@ -496,7 +469,6 @@ export function AccountsSection() {
             className="remove"
             onClick={() =>
               updatePlan((d) => {
-                forgetAccount(d, d.accounts[selectedIndex].id);
                 d.accounts.splice(selectedIndex, 1);
               })
             }

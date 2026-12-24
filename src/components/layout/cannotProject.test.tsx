@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../../fixtures/demo/screens/demo-base.json";
-import { planSummary, taxFigures } from "../../test/fixtures";
+import { NO_EFFECTS, planSummary, taxFigures } from "../../test/fixtures";
 import type { BacktestResult } from "../../types/generated/BacktestResult";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
 import type { MonteCarloResult } from "../../types/generated/MonteCarloResult";
@@ -66,6 +66,7 @@ beforeEach(() => {
   vi.mocked(api.savePlan).mockImplementation(async (plan) => {
     if (refused(plan)) throw REASON;
     disk.set(plan.id, plan);
+    return NO_EFFECTS;
   });
   vi.mocked(api.runProjection).mockImplementation(async (plan) => {
     if (refused(plan)) throw REASON;

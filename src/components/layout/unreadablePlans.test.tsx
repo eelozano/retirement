@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../../fixtures/demo/screens/demo-base.json";
 import type { UnreadableFile } from "../../lib/api";
 import { formatSnapshotTimestamp } from "../../lib/snapshotTime";
-import { planSummary, taxFigures } from "../../test/fixtures";
+import { NO_EFFECTS, planSummary, taxFigures } from "../../test/fixtures";
 import type { Plan } from "../../types/generated/Plan";
 import type { Presets } from "../../types/generated/Presets";
 import type { Projection } from "../../types/generated/Projection";
@@ -274,6 +274,7 @@ describe("the open plan's own file, damaged since it was opened", () => {
       const at = plans.findIndex((p) => p.id === saved.id);
       if (at < 0) throw "no scenario in any household";
       plans[at] = saved;
+      return NO_EFFECTS;
     });
     vi.mocked(api.loadPlanNamed).mockImplementation(async (id) => {
       const found = folder().plans.find((p) => p.id === id);
