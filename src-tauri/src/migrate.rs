@@ -19,8 +19,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use engine::model::{decompose, empty_household, Household, HouseholdFile, Plan};
+use engine::model::{decompose, empty_household, Household, HouseholdFile, HouseholdId, Plan};
 
+use crate::opened::ScenarioRef;
 use crate::storage::Problem;
 use crate::{settings, storage, tax_figures};
 
@@ -335,7 +336,7 @@ fn is_same_dir(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether opening `base` would find a plan to show. Version-1 files count:
-/// `open_at_startup` turns them into households before it looks.
+/// `find_at_startup` turns them into households before it looks.
 fn opens_a_plan(base: &Path) -> bool {
     match storage::load_first(base) {
         Ok(Some(_)) => true,
@@ -774,26 +775,43 @@ fn set_aside(base: &Path, path: &Path) -> Result<(), String> {
 ///
 /// Then the active scenario, if there is one and it still loads; otherwise
 /// the first stored one — an active id whose plan was deleted or moved must
-/// not keep the app from opening. `None` is a fresh install, unless
-/// `storage::unreadable_files` names files that couldn't be opened.
-pub fn open_at_startup(
+/// not keep the app from opening. It comes with its household's id. `None` is
+/// a fresh install, unless `storage::unreadable_files` names files that
+/// couldn't be opened.
+///
+/// `active` is a key as `settings::active_plan_id` gives it. The version-1
+/// migration goes by the scenario's id alone: those files have no households.
+pub fn find_at_startup(
     base: &Path,
     legacy_plans: impl FnOnce() -> Result<PathBuf, String>,
     active: Option<&str>,
     used_before: bool,
-) -> Result<Option<Plan>, String> {
+) -> Result<Option<(HouseholdId, Plan)>, String> {
     if !used_before && !storage::plans_dir(base).exists() {
         let legacy_plans = legacy_plans()?;
         if legacy_plans.exists() {
             migrate_json_dir_to_yaml(&legacy_plans, base)?;
         }
     }
-    migrate_v1_plans(base, active)?;
+    let active = active.map(ScenarioRef::from);
+    migrate_v1_plans(base, active.as_ref().map(|at| at.id.as_str()))?;
     storage::cleanup(base)?;
-    if let Some(plan) = active.and_then(|id| storage::load_plan(base, id).ok()) {
-        return Ok(Some(plan));
+    if let Some(found) = active.and_then(|at| storage::last_open(base, &at)) {
+        return Ok(Some(found));
     }
-    storage::load_first(base)
+    storage::first_stored(base)
+}
+
+/// `find_at_startup` without the household.
+#[cfg(test)]
+pub fn open_at_startup(
+    base: &Path,
+    legacy_plans: impl FnOnce() -> Result<PathBuf, String>,
+    active: Option<&str>,
+    used_before: bool,
+) -> Result<Option<Plan>, String> {
+    let found = find_at_startup(base, legacy_plans, active, used_before)?;
+    Ok(found.map(|(_, plan)| plan))
 }
 
 #[cfg(test)]
@@ -2227,5 +2245,56 @@ mod tests {
             assert_eq!(m.in_use(), new);
             assert_eq!(contents(&new), before);
         }
+    }
+
+    // ---- which plan opens when two households share a scenario id (#302) ----
+
+    /// Two households, each with the scenario `base-plan`.
+    fn sharing_an_id(tag: &str) -> TempDir {
+        let base = TempDir::new(tag);
+        storage::create_plan(&base.0, engine::presets::seed_plan()).unwrap();
+        let original = storage::household_path(&base.0, "base-plan");
+        for id in ["parents", "smiths"] {
+            let mut file = storage::load_household_file(&original).unwrap();
+            file.id = id.to_string();
+            storage::save_household_file(&storage::household_path(&base.0, id), &file).unwrap();
+        }
+        fs::remove_file(&original).unwrap();
+        base
+    }
+
+    fn opened_with(base: &TempDir, active: &str) -> (String, String) {
+        let (household, plan) = find_at_startup(&base.0, || unreachable!(), Some(active), true)
+            .unwrap()
+            .expect("a plan opens");
+        (household, plan.id)
+    }
+
+    #[test]
+    fn startup_opens_the_household_that_was_open() {
+        let base = sharing_an_id("startup-which");
+        for household in ["smiths", "parents"] {
+            let active = crate::opened::key(household, "base-plan");
+            assert_eq!(
+                opened_with(&base, &active),
+                (household.to_string(), "base-plan".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn startup_with_an_older_versions_settings_opens_what_it_had_open() {
+        // One household holds the id: that one, wherever it sorts.
+        let base = sharing_an_id("startup-older");
+        storage::duplicate_plan(&base.0, "smiths/base-plan", "Sell the home").unwrap();
+        assert_eq!(
+            opened_with(&base, "sell-the-home"),
+            ("smiths".to_string(), "sell-the-home".to_string())
+        );
+        // Both do: the first, the only one the older version could open.
+        assert_eq!(
+            opened_with(&base, "base-plan"),
+            ("parents".to_string(), "base-plan".to_string())
+        );
     }
 }
