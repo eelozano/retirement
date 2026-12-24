@@ -11,7 +11,7 @@ you choose. No cloud, no accounts, no telemetry, no network calls.
 
 ## What it looks like
 
-![The Plan screen: a probability-of-success tile reading 82% of 5,000 paths, a
+![The Plan screen: a probability-of-success tile reading 81% of 5,000 paths, a
 fund-depletion tile reading Never, a notice that the balances are as of Jan
 2026, and a stacked area chart of net worth and account balances through 2072,
 with a year inspector pinned to 2042.](docs/screenshots/plan.png)
@@ -76,8 +76,8 @@ Nothing is written until you save it as a scenario of its own.
 ![The What-if screen with sliders for retirement dates, spending, returns,
 volatility, inflation, life expectancy and Social Security, comparing the
 Base plan to a hypothetical where Alex retires two years earlier and spending
-is cut to 92%: $240.9K less at plan end, and an 84% probability of success
-against the plan's 82%.](docs/screenshots/what-if.png)
+is cut to 92%: $48.2K more at plan end, and an 84% probability of success
+against the plan's 81%.](docs/screenshots/what-if.png)
 
 **Cash flow.** Money in above the line and money out below it, year by year,
 then where it actually went in the year you pick, as a Sankey — salaries and
