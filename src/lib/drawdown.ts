@@ -100,7 +100,9 @@ export function sourceLabel(plan: Plan, source: StackSource): string {
 /**
  * The earliest month, from `from` on, that some account behind `source` is
  * still penalized until — what the stack row's badge warns about. Null when
- * every account it draws from is penalty-free by then.
+ * every account it draws from is penalty-free by then. Nothing is drawn
+ * before the plan starts, so a phase dated earlier counts from plan start, as
+ * the engine has it.
  */
 export function penaltyWarning(
   plan: Plan,
@@ -108,10 +110,11 @@ export function penaltyWarning(
   from: YearMonth | null,
 ): YearMonth | null {
   if (!from) return null;
+  const drawn = Math.max(monthIndex(from), monthIndex(plan.sim_config.start));
   let latest: YearMonth | null = null;
   for (const account of sourceAccounts(plan, source)) {
     const until = penalizedUntil(plan, account);
-    if (until && monthIndex(until) > monthIndex(from)) {
+    if (until && monthIndex(until) > drawn) {
       if (!latest || monthIndex(until) > monthIndex(latest)) latest = until;
     }
   }
