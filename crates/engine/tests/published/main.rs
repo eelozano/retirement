@@ -32,11 +32,16 @@
 //!   money into a qualified plan)
 //! - IRS Notice 2024-2, Q&A L-2 (designated Roth employer contributions)
 //!
+//! Verified against the documents on 2026-12-24:
+//! - IRS Publication 969 (2025) (who may deduct an HSA contribution)
+//! - Instructions for Form 8962 (2025), line 3, and Form 5329, Part I
+//!
 //! The state publications behind the state tax presets are listed in
 //! `state_tax.rs`.
 
 mod analytic_floor;
 mod employer_contributions;
+mod hsa_deduction;
 mod social_security;
 mod state_tax;
 mod tax_figures_2026;
