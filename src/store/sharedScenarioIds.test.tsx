@@ -54,6 +54,9 @@ beforeEach(async () => {
     plans.map(() => ({ Ok: demo.projection })),
   );
   vi.mocked(api.runMonteCarlos).mockResolvedValue(null);
+  // Called only if a run is still going when it is stopped, so only on a
+  // slow machine.
+  vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);
   vi.mocked(api.listIgnoredFiles).mockResolvedValue([]);
   vi.mocked(api.getPresets).mockResolvedValue({} as Presets);
   vi.mocked(api.getMonteCarloPaths).mockResolvedValue(1000);
