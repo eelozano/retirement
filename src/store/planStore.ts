@@ -535,9 +535,7 @@ function projectedUnder(
   figures: number,
   projected: Awaited<ReturnType<typeof project>>,
 ): Partial<PlanStore> {
-  return get().taxFiguresRevision === figures
-    ? { ...projected, projecting: false }
-    : {};
+  return get().taxFiguresRevision === figures ? { ...projected, projecting: false } : {};
 }
 
 /** Reads the household again after a save, which may have re-dated a balance
