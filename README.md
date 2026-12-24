@@ -606,6 +606,11 @@ households on first launch. Nothing is deleted: the old files move to
 the app writes a `plans/migration-<date>.txt` listing what it kept and what it
 dropped.
 
+Plan files from two computers can share a folder, even when their scenarios
+have the same names. If another file takes the place of the one your open plan
+came from, the app stops saving and says which file it is, rather than writing
+over it.
+
 The files are plain YAML, deliberately readable and hand-editable outside the
 app. They are stored outside the repository on purpose — never commit them.
 `.gitignore` covers both the default location and the optional `data/` folder

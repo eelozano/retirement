@@ -1,5 +1,6 @@
 mod commands;
 mod migrate;
+mod opened;
 #[cfg(target_os = "macos")]
 mod pdf;
 mod quit;
@@ -16,6 +17,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::SnapshotState::default())
+        .manage(opened::Session::default())
         .manage(commands::HouseholdWrites::default())
         .manage(commands::MonteCarloState::default())
         .manage(quit::QuitState::default())
