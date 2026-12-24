@@ -32,6 +32,8 @@ use engine::model::{
     Scenario, YearMonth, SCHEMA_VERSION,
 };
 
+use crate::tax_figures;
+
 /// One file per household — every scenario the household keeps lives inside
 /// it, keyed by the household's stable `id` (not its editable `name`) so
 /// renaming never moves the file.
@@ -315,9 +317,9 @@ pub enum Problem {
 
 /// A household file that doesn't open, with a reason that leaves out which
 /// file it is about, for a screen that has named it.
-struct Unopened {
-    problem: Problem,
-    reason: String,
+pub(crate) struct Unopened {
+    pub(crate) problem: Problem,
+    pub(crate) reason: String,
 }
 
 impl Unopened {
@@ -329,7 +331,7 @@ impl Unopened {
     }
 }
 
-fn parse_household_file(path: &Path) -> Result<HouseholdFile, Unopened> {
+pub(crate) fn parse_household_file(path: &Path) -> Result<HouseholdFile, Unopened> {
     let bytes = fs::read(path).map_err(|e| Unopened {
         problem: Problem::NoAccess,
         reason: e.to_string(),
@@ -1145,15 +1147,87 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// Writes a timestamped copy of the whole plans directory (snapshot history
-/// and trash included) into `dest_parent`. This is the off-machine backup
-/// story: point it at an external drive or a sync folder, by explicit user
-/// action — the app never syncs anything on its own. Returns the created
-/// folder's path.
+/// and trash included) and the tax figures into `dest_parent`. This is the
+/// off-machine backup story: point it at an external drive or a sync folder,
+/// by explicit user action — the app never syncs anything on its own. Returns
+/// the created folder's path.
+///
+/// The folder is laid out as a storage folder, `plans/` with the tax figures
+/// beside it, so that choosing it under "Change location…" opens it (#300).
+///
+/// It has the backup's name only once everything is in it. Until then it is
+/// "… (unfinished)" and holds `UNFINISHED_MARKER`, which is what it keeps if
+/// the app is killed or the drive goes. An export that fails removes it.
 pub fn export_plans(base: &Path, dest_parent: &Path) -> Result<PathBuf, String> {
-    let source = plans_dir(base);
-    let dest = dest_parent.join(format!("Retirement Planner Backup {}", iso_stamp_now()));
-    copy_dir_recursive(&source, &dest)?;
-    Ok(dest)
+    export_discarding(base, dest_parent, discard_unfinished)
+}
+
+/// In a backup from before the first file is copied until the last one is.
+/// Folders get renamed, so `change_storage_dir` goes by this and not by the
+/// folder's name.
+pub(crate) const UNFINISHED_MARKER: &str = "UNFINISHED BACKUP.txt";
+
+const UNFINISHED_NOTE: &str = "This backup was not finished, so plans or their history may be \
+missing from it.\nExport again rather than restoring from this folder.\n";
+
+/// `export_plans`, with what removes a failed export left to the caller, for
+/// a test to stand in one that can't.
+pub(crate) fn export_discarding(
+    base: &Path,
+    dest_parent: &Path,
+    discard: impl FnOnce(&Path),
+) -> Result<PathBuf, String> {
+    let name = format!("Retirement Planner Backup {}", iso_stamp_now());
+    let dest = dest_parent.join(&name);
+    let unfinished = dest_parent.join(format!("{name} (unfinished)"));
+    // Not `create_dir_all`: only a folder made here may be removed.
+    fs::create_dir(&unfinished).map_err(|e| format!("creating {}: {e}", unfinished.display()))?;
+
+    let marker = unfinished.join(UNFINISHED_MARKER);
+    let mark = || {
+        fs::write(&marker, UNFINISHED_NOTE)
+            .map_err(|e| format!("writing {}: {e}", marker.display()))
+    };
+    let written = mark()
+        .and_then(|()| copy_dir_recursive(&plans_dir(base), &plans_dir(&unfinished)))
+        .and_then(|()| tax_figures::copy(base, &unfinished))
+        .and_then(|_| {
+            fs::remove_file(&marker).map_err(|e| format!("removing {}: {e}", marker.display()))
+        })
+        .and_then(|()| {
+            fs::rename(&unfinished, &dest)
+                .map_err(|e| format!("renaming {}: {e}", unfinished.display()))
+        });
+    let Err(e) = written else {
+        return Ok(dest);
+    };
+
+    // Back again, in case it was the renaming that failed.
+    let _ = mark();
+    discard(&unfinished);
+    // A drive that has gone takes the folder out of sight, not off the drive.
+    let removed = dest_parent.exists()
+        && matches!(fs::symlink_metadata(&unfinished), Err(e) if e.kind() == ErrorKind::NotFound);
+    Err(if removed {
+        format!("The backup wasn't finished, and nothing was left behind: {e}")
+    } else {
+        format!(
+            "The backup wasn't finished: {e}. Don't restore from what is left of it, in {}.",
+            unfinished.display()
+        )
+    })
+}
+
+/// Removes an export that stopped partway, as far as that can be done. The
+/// marker goes last, so whatever stays is still refused.
+fn discard_unfinished(dir: &Path) {
+    let gone = |removed: std::io::Result<()>| match removed {
+        Ok(()) => true,
+        Err(e) => e.kind() == ErrorKind::NotFound,
+    };
+    if gone(fs::remove_dir_all(plans_dir(dir))) && gone(fs::remove_file(tax_figures::path(dir))) {
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 /// One-shot-per-launch tidy of the plans directory: relocates any leftover
@@ -2361,14 +2435,65 @@ mod tests {
         let dest = export_plans(&base.0, &dest_parent.0).unwrap();
 
         assert!(dest.starts_with(&dest_parent.0));
-        assert!(dest.join("base-plan.yaml").exists());
-        assert!(dest
+        assert!(plans_dir(&dest).join("base-plan.yaml").exists());
+        assert!(plans_dir(&dest)
             .join(".history")
             .join("base-plan")
             .read_dir()
             .unwrap()
             .next()
             .is_some());
+    }
+
+    /// Part of a backup under the usual name would be restored from as if it
+    /// were all of it (#300).
+    #[cfg(unix)]
+    #[test]
+    fn an_export_that_fails_partway_leaves_nothing_behind() {
+        let base = TempBase::new("export-partway-source");
+        seed(&base.0);
+        // A link to nowhere can't be copied.
+        std::os::unix::fs::symlink("gone", plans_dir(&base.0).join("stuck.yaml")).unwrap();
+        let drive = TempBase::new("export-partway-dest");
+
+        let error = export_plans(&base.0, &drive.0).unwrap_err();
+
+        assert!(error.contains("wasn't finished"), "{error}");
+        assert_eq!(fs::read_dir(&drive.0).unwrap().count(), 0, "{error}");
+    }
+
+    #[test]
+    fn a_finished_export_carries_no_warning() {
+        let base = TempBase::new("export-finished-source");
+        seed(&base.0);
+        let drive = TempBase::new("export-finished-dest");
+
+        let dest = export_plans(&base.0, &drive.0).unwrap();
+
+        assert!(!dest.join(UNFINISHED_MARKER).exists());
+        assert!(!dest.to_string_lossy().contains("unfinished"));
+        assert_eq!(fs::read_dir(&drive.0).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_removed_of_a_failed_export_stays_marked() {
+        use std::os::unix::fs::PermissionsExt;
+        let drive = TempBase::new("export-stuck-dest");
+        let left = drive.0.join("Backup (unfinished)");
+        let held = plans_dir(&left).join(".history");
+        fs::create_dir_all(&held).unwrap();
+        fs::write(held.join("a.yaml"), "a").unwrap();
+        fs::write(left.join(UNFINISHED_MARKER), UNFINISHED_NOTE).unwrap();
+        // Nothing can be taken out of a folder that can't be written to.
+        let was = fs::metadata(&held).unwrap().permissions();
+        fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).unwrap();
+
+        discard_unfinished(&left);
+
+        fs::set_permissions(&held, was).unwrap();
+        assert!(held.join("a.yaml").exists());
+        assert!(left.join(UNFINISHED_MARKER).exists());
     }
 
     // ---- files that can't be read (#242) ----

@@ -213,8 +213,9 @@ export function WelcomeScreen(props: { onOpenSettings: () => void }) {
         <section className="card welcome-card" aria-labelledby="welcome-existing">
           <h2 id="welcome-existing">Already have plans?</h2>
           <p className="welcome-note">
-            If they are in another folder, such as one from another computer or a backup,
-            choose it under Plan storage in Settings.
+            If they are in another folder, such as one from another computer or a backup
+            made with “Export all plans…”, choose that folder under Plan storage in
+            Settings. Your edits are then saved there.
           </p>
           <div className="welcome-actions">
             <button

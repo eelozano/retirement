@@ -751,7 +751,7 @@ pub fn set_storage_dir(
 }
 
 /// Opens a native folder picker and writes a timestamped copy of the whole
-/// plans directory into the chosen folder — the off-machine backup story:
+/// plans directory and the tax figures into the chosen folder — the off-machine backup story:
 /// point it at an external drive or a sync folder, by explicit user action.
 /// Returns the created folder's path, or `None` if the user cancels.
 #[tauri::command]
@@ -767,9 +767,7 @@ pub async fn export_plans(app: tauri::AppHandle) -> Result<Option<PathBuf>, Stri
     let Some(dest_parent) = picked.and_then(|fp| fp.into_path().ok()) else {
         return Ok(None);
     };
-    let base = plans_base_dir(&app)?;
-    let dest = storage::export_plans(&base, &dest_parent)?;
-    tax_figures::copy(&base, &dest)?;
+    let dest = storage::export_plans(&plans_base_dir(&app)?, &dest_parent)?;
     Ok(Some(dest))
 }
 
