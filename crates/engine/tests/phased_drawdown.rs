@@ -279,6 +279,36 @@ fn the_bridge_leaves_her_401k_alone_until_59_and_a_half() {
     assert_eq!(drawn(after, "his-403b"), 0.0, "her 401(k) comes first now");
 }
 
+/// A balance refresh moves the plan's start past her 59½ (July 2034). The
+/// bridge is over, so the standard phase is in force from the first period —
+/// the bridge does not come back because its "plan start" is now the later
+/// date (#224). This is also what choosing "Bridge to 59½" after that date
+/// builds.
+#[test]
+fn a_bridge_already_over_at_plan_start_does_not_come_back() {
+    for start in [YearMonth::new(2034, 8), YearMonth::new(2035, 1)] {
+        let mut plan = bridge_household();
+        plan.sim_config.start = start;
+        assert!(plan.validate().is_empty());
+        let projection = run_deterministic(&plan, &TaxFigures::tax_year_2026());
+
+        for snapshot in &projection.snapshots {
+            assert_eq!(
+                snapshot.drawdown_phase.as_deref(),
+                Some("standard"),
+                "start {start:?}, {}",
+                snapshot.period_start.year
+            );
+        }
+        let first = &projection.snapshots[0];
+        assert!(first.withdrawals.get("her-401k").copied().unwrap_or(0.0) > 0.0);
+        assert_eq!(
+            first.withdrawals.get("his-403b").copied().unwrap_or(0.0),
+            0.0
+        );
+    }
+}
+
 /// Without the election, the same bridge pays the 10% on every 403(b)
 /// dollar he draws before his own 59½.
 #[test]
