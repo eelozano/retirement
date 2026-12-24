@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { runProjection } from "../../lib/api";
+import { resultInputs, sameResults } from "../../lib/planResults";
 import { depletionYear as computeDepletionYear } from "../../lib/projection";
 import {
   SS_TRUST_FUND_DEPLETION_YEAR,
@@ -79,16 +80,6 @@ interface Draft {
 }
 
 const NO_DRAFT: Draft = { scenario: null, projection: null, error: null };
-
-/** Whether two versions of the same scenario differ in anything the draft is
- * built from. A rename comes through as a new plan object like any other
- * edit, but it moves no number — and "the plan changed while this was open"
- * over a typo in the title is a false alarm. */
-function changedBeyondName(before: Plan, after: Plan): boolean {
-  return (
-    JSON.stringify({ ...before, name: "" }) !== JSON.stringify({ ...after, name: "" })
-  );
-}
 
 /** The value once it has stopped changing for `ms`. */
 function useSettled<T>(value: T, ms: number): T {
@@ -211,31 +202,23 @@ export function WhatIfScreen() {
       setOverrides(BASELINE);
       setNameEdited(false);
       setDrift(false);
-    } else if (!isBaseline(overrides) && changedBeyondName(previous, plan)) {
+    } else if (!isBaseline(overrides) && !sameResults(previous, plan)) {
       setDrift(true);
     }
   }, [plan, overrides]);
 
+  // Content keys rather than object identity: a rename hands the screen a new
+  // plan and leaves every figure as it was, and dragging a slider back to
+  // where it was should show the answer it already has, not run it again.
+  const inputs = plan ? resultInputs(plan) : "";
+  // The name and dollar basis on this one may be old; nothing here reads them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `inputs` stands for `plan`.
   const draftPlan = useMemo(
     () => (plan ? applyOverrides(plan, draftOverrides) : null),
-    [plan, draftOverrides],
+    [inputs, draftOverrides],
   );
-
-  // A content key rather than object identity: dragging a slider back to
-  // where it was should show the answer it already has, not run it again.
-  const planRevision = useRef(new WeakMap<Plan, number>());
-  const nextRevision = useRef(0);
-  let revision = 0;
-  if (plan) {
-    let known = planRevision.current.get(plan);
-    if (known === undefined) {
-      known = ++nextRevision.current;
-      planRevision.current.set(plan, known);
-    }
-    revision = known;
-  }
-  const baseKey = `${revision}:base`;
-  const draftKey = `${revision}:${JSON.stringify(draftOverrides)}`;
+  const baseKey = `${inputs}:base`;
+  const draftKey = `${inputs}:${JSON.stringify(draftOverrides)}`;
 
   // Deterministic first and on its own: it is milliseconds of work where the
   // Monte Carlo pair is seconds, and the table's four left-hand columns

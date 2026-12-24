@@ -441,7 +441,7 @@ describe("Monte Carlo decoupling", () => {
     runMonteCarlo.mockReturnValue(run.promise);
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited";
+      draft.assumptions.inflation = 0.04;
     });
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
 
@@ -477,14 +477,14 @@ describe("Monte Carlo decoupling", () => {
     runMonteCarlo.mockReturnValue(run.promise);
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited once";
+      draft.assumptions.inflation = 0.04;
     });
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
 
     // A second edit lands while the first run is still going, so the run in
     // flight now describes a plan the user has already moved past.
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited twice";
+      draft.assumptions.inflation = 0.05;
     });
     run.resolve(mcResult(0.42, 5000));
     await vi.advanceTimersByTimeAsync(0);
@@ -572,7 +572,7 @@ describe("Monte Carlo run control", () => {
     });
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited";
+      draft.assumptions.inflation = 0.04;
     });
     // Stale from the keystroke, before the debounce has fired.
     expect(usePlanStore.getState().monteCarloStale).toBe(true);
@@ -599,7 +599,7 @@ describe("Monte Carlo run control", () => {
     runMonteCarlo.mockResolvedValue(fresh);
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited";
+      draft.assumptions.inflation = 0.04;
     });
     expect(usePlanStore.getState().monteCarloStale).toBe(false);
 
@@ -627,7 +627,7 @@ describe("Monte Carlo run control", () => {
     expect(runId).toEqual(expect.any(Number));
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited";
+      draft.assumptions.inflation = 0.04;
     });
     expect(api.cancelMonteCarlo).toHaveBeenCalledWith(runId);
 
@@ -1010,7 +1010,10 @@ describe("changeStorageDir", () => {
   it("still projects a pending edit when it stays put", async () => {
     const { wrote } = twoFolders();
     await usePlanStore.getState().init();
-    rename("Edited before");
+    usePlanStore.getState().updatePlan((draft) => {
+      draft.name = "Edited before";
+      draft.assumptions.inflation = 0.04;
+    });
 
     await usePlanStore.getState().changeStorageDir("/old");
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);

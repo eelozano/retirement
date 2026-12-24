@@ -220,7 +220,7 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 | 8.2 | From there, choose "Save as scenario" and keep the suggested name | The name is "Base plan — Alex retires −2y, spending −8%". The new scenario shows the same figures as the What-if. Base plan hasn't changed. **Known #248:** if a save fails, a wrong scenario can be left behind | R | Auto |
 | 8.3 | Move every slider to both ends, then "Reset" | Each one stops at its limit and shows a readable value. No figure is blank or "NaN". Reset returns to "Nothing changed yet". **Known #232:** Inflation doesn't move Social Security with it, so +100 bp looks far worse than it should (45.7% instead of 62.7%) | F | Auto |
 | 8.4 | End Alex's 401(k) contribution in January 2042. In What-if, move Alex's retirement two years earlier | It says "This combination isn't a plan the engine will run:" with a reason. **Known #248:** Save stays on today. After the fix it is off | F | Auto |
-| 8.5 | Move a slider, change Inflation on Inputs, and come back | A message says the plan changed and the What-if was rebuilt with the same settings. **Known #250:** today renaming the scenario or switching dollars also shows this | F | Auto |
+| 8.5 | Move a slider and press Run if it is offered. Rename the scenario and switch dollars. Then change Inflation on Inputs and come back | After the rename and the switch: no message, and both success rates stay. After coming back, no message either: What-if is left and opened again, at rest | F | Auto |
 
 ## 9. Scenarios and comparison
 
@@ -256,7 +256,7 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 |---|---|---|---|---|
 | 11.1 | Switch to "Today's $" and pin 2026, 2042 and 2072 | 2026: net worth $861,074 (886,906 ÷ 1.03) and income still $250,000. 2042: income $141,250 (226,665 ÷ 1.03¹⁶). 2072: net worth $2,578,556 (10,344,895 ÷ 1.03⁴⁷) | R | Auto |
 | 11.2 | In each setting, visit every results screen, the comparison, the report and the CSV | Every dollar figure changes with the switch and says which kind it is. Percentages and years don't change, except on Growth (#258). History's tiles are always today's dollars (#271) | F | Auto |
-| 11.3 | Set Base plan to "Today's $", open another scenario, come back, then reopen the app | Each scenario remembers its own setting. **Known #250:** today switching re-runs the success rate, or marks it out of date above 5,000 paths | F | Auto |
+| 11.3 | Set Base plan to "Today's $", open another scenario, come back, then reopen the app | Each scenario remembers its own setting. Switching leaves the success rate on screen as it is, with no new run and no Run button, at 1,000 and at 20,000 paths | F | Auto |
 
 ## 12. Update balances
 
@@ -567,7 +567,7 @@ The open review issues when this plan was written, less those fixed since, and w
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #231, #232, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
+| A test here runs into it | #231, #232, #248, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
 | Test it with its own fix, using the steps in the issue | #233, #234, #235, #236, #252, #275 |
 | Nothing to test by hand: documentation, code structure, speed or automated tests | #195, #221, #222, #230, #237, #256, #257 |
 

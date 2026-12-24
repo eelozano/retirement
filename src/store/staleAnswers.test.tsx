@@ -353,12 +353,14 @@ describe("Comparison, open", () => {
     vi.mocked(api.runMonteCarlos).mockClear();
     await act(async () => {
       store().updatePlan((draft) => {
-        draft.name = "Renamed";
+        const person = draft.people[0];
+        if (person) person.retirement.year = 2040;
       });
     });
     await settle();
 
     const run = vi.mocked(api.runMonteCarlos).mock.calls.flatMap(([plans]) => plans);
+    expect(run.map((p) => p.id)).toContain("base");
     expect(run.map((p) => p.id)).not.toContain("other");
   });
 
