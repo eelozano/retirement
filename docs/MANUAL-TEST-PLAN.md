@@ -310,7 +310,7 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
 | 16.1 | Visit every screen in light and dark appearance. Switch while the app is open | It follows the Mac at once. All text is readable, and every chart color can be told apart | R | Person: it changes the Mac's own setting, and color is a judgment |
-| 16.2 | Resize to 1280 × 800, 1100 × 750, 800 × 600 and full screen. Visit every screen. Collapse the sidebar, then quit and reopen | Nothing overlaps or is cut off out of reach. What-if's sliders move above the results when it is narrow. The sidebar stays collapsed | F | Auto |
+| 16.2 | Resize to 1280 × 800, 1240 × 800, 1100 × 750 and full screen, then drag the window's corner as small as it goes. Visit every screen. Look at What-if with the sidebar open and collapsed. Collapse the sidebar, then quit while the window is small and reopen | The window stops at 1000 × 600. Nothing overlaps or is cut off out of reach. Under about 1253 wide (1101 with the sidebar collapsed) What-if's sliders are all above the results, at full height and with no scroll bar of their own. The app reopens at 1280 × 800, and the sidebar stays collapsed | F | Auto |
 | 16.3 | Give the scenario, a person, an account and a stream 80-character names. Set one balance to $999,999,999 | Names shorten or wrap without pushing buttons off screen. Figures aren't cut off. Check the sidebar, legend, money diagram, comparison and report | F | Auto |
 | 16.4 | Turn on System Settings → Accessibility → "Reduce motion" and use the app | Animations stop, and everything still works | F | Person: it changes the Mac's own setting |
 

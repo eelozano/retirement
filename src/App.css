@@ -2586,6 +2586,15 @@ button.remove:disabled {
   cursor: default;
 }
 
+/* Below the default window width a card head runs out of room, the Plan
+   chart's first: let the title and its note wrap, not the controls (#304). */
+@media (max-width: 1279px) {
+  .card-head .card-action,
+  .card-head .chart-switch {
+    white-space: nowrap;
+  }
+}
+
 /* "Why paths fail" — the diagnostics card under the projection. Three
    findings side by side: the timing chart is the only one with a plot and
    takes the extra width; the other two are sentences with one figure each. */
@@ -2719,24 +2728,32 @@ button.remove:disabled {
   overscroll-behavior: contain;
 }
 
+/* Stacked, the knobs must give up their own scrolling: a flex item that
+   scrolls can be shrunk to nothing, and the whole column was (#304). And the
+   cards stretch, or a wide table sizes its card past the window. */
 @media (max-width: 1100px) {
   .what-if {
     display: flex;
+    align-items: stretch;
   }
 
   .what-if-knobs {
     position: static;
     max-height: none;
+    overflow-y: visible;
   }
 }
 /* Same content width with the labelled rail: see .why-fail-grid above. */
 @media (max-width: 1252px) {
   .app-shell-labelled .what-if {
     display: flex;
+    align-items: stretch;
   }
 
   .app-shell-labelled .what-if-knobs {
     position: static;
+    max-height: none;
+    overflow-y: visible;
   }
 }
 
