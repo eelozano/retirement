@@ -279,6 +279,19 @@ pub struct NewPerson {
     retirement: engine::model::YearMonth,
 }
 
+/// The life expectancy someone described on the welcome form starts with,
+/// which asks for none: the usual planning age, or five years past their age
+/// at the plan start if that is later, so nobody is created already past it.
+/// Never above 120, the highest the People screen takes.
+fn starting_life_expectancy(
+    birth: engine::model::YearMonth,
+    start: engine::model::YearMonth,
+) -> u8 {
+    let usual = engine::presets::default_assumptions().plan_end_age;
+    let age = birth.months_until(start) / 12;
+    (age + 5).clamp(i64::from(usual), 120) as u8
+}
+
 /// Creates a plan for a household the user has just described: their people,
 /// and nothing else — no accounts, no income, no spending.
 ///
@@ -295,7 +308,6 @@ pub fn create_plan(
         return Err("A plan needs at least one person.".to_string());
     }
     let base = plans_base_dir(&app)?;
-    let life_expectancy_age = engine::presets::default_assumptions().plan_end_age;
     let ids = storage::person_ids(&people.iter().map(|p| p.name.as_str()).collect::<Vec<_>>());
     let people = people
         .into_iter()
@@ -305,7 +317,7 @@ pub fn create_plan(
             name: p.name,
             birth: p.birth,
             retirement: p.retirement,
-            life_expectancy_age,
+            life_expectancy_age: starting_life_expectancy(p.birth, new_plan_start()),
         })
         .collect();
 
@@ -901,6 +913,58 @@ pub fn engine_version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The welcome form asks for no life expectancy, so whoever it describes
+    // has to come out with one they have not already reached (#228).
+    #[test]
+    fn a_household_of_any_age_can_create_a_plan() {
+        let start = engine::model::YearMonth::new(2026, 6);
+        let households: [&[i32]; 7] = [
+            &[94],
+            &[95],
+            &[100],
+            &[94, 94],
+            &[95, 95],
+            &[100, 100],
+            &[40, 100],
+        ];
+        for ages in households {
+            let people = ages
+                .iter()
+                .enumerate()
+                .map(|(i, &age)| {
+                    let birth = engine::model::YearMonth::new(start.year - age, start.month);
+                    engine::model::Person {
+                        id: format!("p{i}"),
+                        name: format!("Person {i}"),
+                        birth,
+                        retirement: engine::model::YearMonth::new(birth.year + 65, birth.month),
+                        life_expectancy_age: starting_life_expectancy(birth, start),
+                    }
+                })
+                .collect();
+            let plan = storage::new_plan("Ours", start, people);
+            assert_eq!(require_valid(&plan), Ok(()), "{ages:?}");
+            for (person, &age) in plan.people.iter().zip(ages) {
+                let expected = i32::from(person.life_expectancy_age);
+                assert!(expected > age && expected <= 120, "{ages:?}: {expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_person_is_planned_to_95_or_a_few_years_past_their_age() {
+        let start = engine::model::YearMonth::new(2026, 6);
+        let at = |year| starting_life_expectancy(engine::model::YearMonth::new(year, 6), start);
+        assert_eq!(at(1986), 95);
+        assert_eq!(at(1936), 95);
+        assert_eq!(at(1932), 99);
+        assert_eq!(at(1926), 105);
+        // The highest the People screen takes.
+        assert_eq!(at(1908), 120);
+        // Born after the plan starts.
+        assert_eq!(at(2027), 95);
+    }
 
     // The Monte Carlo slot. `run_id`s come from the frontend, one per run it
     // starts, and a Cancel or a finishing run names the id it means.
