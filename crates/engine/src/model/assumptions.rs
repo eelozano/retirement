@@ -60,7 +60,7 @@ pub struct Assumptions {
     #[serde(default)]
     pub filing_status: FilingStatus,
     /// State income tax as an editable bracket schedule. A state picker in
-    /// the UI prefills this from `Presets::state_tax_profiles`, but the
+    /// the UI prefills this from `Presets::state_tax_presets`, but the
     /// stored brackets — not the state selection — are what `BracketTax`
     /// evaluates, so user edits always stick. `#[serde(default)]` (→ no
     /// state tax) so plans saved before this field existed load unchanged;

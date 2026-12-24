@@ -147,7 +147,7 @@ fn indexed_federal_brackets(brackets: &[TaxBracket], factor: Option<f64>) -> Vec
 /// `base` scaled by the same price factor as the federal figures, with no floor
 /// to a step increment. State schedules (`state_tax_data`) are approximate
 /// presets or a user's own hand-edited figures, not a table with a known
-/// statutory rounding rule — California's real `$11,079` first rung is not
+/// statutory rounding rule — California's real `$11,456` first rung is not
 /// a multiple of any round number. Flooring an arbitrary state figure to an
 /// invented increment would silently clip it at `years == 0`, the same
 /// failure a $50 federal floor would have caused; scaling without a floor

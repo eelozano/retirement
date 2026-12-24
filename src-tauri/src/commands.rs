@@ -944,10 +944,7 @@ pub fn reveal_storage_dir(app: tauri::AppHandle) -> Result<(), String> {
 /// the limits the account editor quotes are the ones projections use.
 #[tauri::command]
 pub fn get_presets(app: tauri::AppHandle) -> Result<Presets, String> {
-    Ok(Presets {
-        tax_figures: figures_in_force(&app)?,
-        ..engine::presets::presets()
-    })
+    Ok(engine::presets::presets_for(figures_in_force(&app)?))
 }
 
 /// The tax figures for the settings window and the in-app editor: those in

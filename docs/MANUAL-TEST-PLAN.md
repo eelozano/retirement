@@ -3,14 +3,14 @@
 - **What is tested:** every screen and feature of Retirement Planner, on a real build of the desktop app. Written against `develop` at `ea31efb`.
 - **How:** someone clicks and types in the app, then checks the screen and the files on disk. Most tests can be done by Claude driving the app. The rest need a person.
 - **Data:** invented households only.
-- **Status:** the full set was first run on 2026-12-23, on `ea31efb`: 86 passed, 12 met known issues, 8 failed (each filed as an issue) and 7 need a person. 3.10 and 3.11 were added later. The steps and expected results come from the code, the docs and hand calculation.
+- **Status:** the full set was first run on 2026-12-23, on `ea31efb`: 86 passed, 12 met known issues, 8 failed (each filed as an issue) and 7 need a person. 3.10, 3.11 and 5.9 were added later. The steps and expected results come from the code, the docs and hand calculation.
 
 | Set | New tests here | Existing tests (T1 to T26) | Total |
 |---|---|---|---|
 | **Short set**, before every release | 24 | 6 | **30** |
-| **Full set**, for larger changes | 115 | 26 | **141** |
+| **Full set**, for larger changes | 116 | 26 | **142** |
 
-Of the 115 new tests, 108 can be automated and 7 need a person. Three of those 7 are in the short set.
+Of the 116 new tests, 109 can be automated and 7 need a person. Three of those 7 are in the short set.
 
 **The short set:** 1.2, 1.4, 2.2, 6.1, 6.3, 7.4, 8.2, 9.3, 10.1, 11.1, 12.1, 13.2, 13.4, 14.2, 14.3, 16.1, 17.1, 17.3, 17.5, 18.1, 18.4, 18.9, 18.10 and 18.13, plus T1, T6, T13, T15, T22 and T26. It covers the paths where a mistake would lose data or show a wrong figure.
 
@@ -143,10 +143,10 @@ Every type has Name, Type, Owner, Allocation, a balance and "Add contribution".
 
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
-| 4.1 | In Base plan, change "Withdraw" to "In my order", then back to "By balance" | A phase appears that can be edited, and the figures change. Going back gives exactly $9,703,109 at the end of 2072 again | F | Auto |
+| 4.1 | In Base plan, change "Withdraw" to "In my order", then back to "By balance" | A phase appears that can be edited, and the figures change. Going back gives exactly $10,261,159 at the end of 2072 again | F | Auto |
 | 4.2 | In "In my order", move accounts with ↑ and ↓. Put Emergency savings first with "Keep at least" $10,000. Pin 2045 | Money comes from the accounts in the order listed. Savings isn't drawn below $10,000, in today's dollars, while other money is left | F | Auto |
 | 4.3 | Look at "Bridge to 59½" in Base plan, then in "Retire two years early" with Alex retiring in April 2034 | In Base plan it is off, and hovering says "Nobody in this plan retires before 59½." In the other it works, and adds a phase that ends at 59½ | F | Auto |
-| 4.4 | Open "Retire at 55, MAGI under $80k". On "Today's $", pin each year from 2035 to 2039 | MAGI is $80,000 from 2035 to 2038, and $116,945 in 2039. A warning names 2039, because the money that keeps MAGI down ran out. There can be another for an earlier year with a salary | F | Auto |
+| 4.4 | Open "Retire at 55, MAGI under $80k". On "Today's $", pin each year from 2035 to 2039 | MAGI is $80,000 from 2035 to 2038, and $99,654 in 2039. A warning names 2039, because the money that keeps MAGI down ran out. There can be another for an earlier year with a salary | F | Auto |
 | 4.5 | Add "All Roth accounts" to a phase, remove it, then remove the whole phase | The list and the figures follow each change. The plan never stops projecting | F | Auto |
 
 ## 5. Inputs: assumptions
@@ -156,13 +156,14 @@ Every type has Name, Type, Owner, Allocation, a balance and "Add contribution".
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
 | 5.1 | Change Inflation from 3% to 4% | The Aggressive hint goes from 3.3% to 2.3% after inflation. Alex's 2027 salary goes from $149,350 to $150,800 | F | Auto |
-| 5.2 | Change State from Colorado to Texas, then back to Colorado | 2026 taxes go from $41,318 to $31,488, then back. **Known #218:** the state presets will be corrected, so choosing Colorado again may then give a different figure from the demo's own | F | Auto |
+| 5.2 | Change State from Colorado to Texas, then back to Colorado. Then try California and Illinois. With each of the three, change Filing status to "Single" and back | 2026 taxes go from $39,901 to $31,488, then back. The deduction is $32,200 for Colorado, $11,800 for California and $5,850 for Illinois, and half that when Single. The note under State gives tax year 2026 for these three, and says Texas hasn't been checked | F | Auto |
 | 5.3 | With Colorado, add a bracket and edit it. Then choose "Other / custom" | Figures update as you type. A bracket out of order is refused with a reason. **Known #255:** today "Other / custom" erases the brackets. After the fix it keeps them as a starting point | F | Auto |
-| 5.4 | Set "Invest leftover cash from" to "Plan start (always)" | Joint brokerage ends 2026 at $153,019 instead of $134,001, because the $17,882 left over is invested. **Known #251:** with no brokerage, the menu's default label can name the wrong destination | F | Auto |
+| 5.4 | Set "Invest leftover cash from" to "Plan start (always)" | Joint brokerage ends 2026 at $154,526 instead of $134,001, because the $19,299 left over is invested. **Known #251:** with no brokerage, the menu's default label can name the wrong destination | F | Auto |
 | 5.5 | Tick "Assume a Social Security cut" | It starts at 81% from January 2034. Alex's 2050 benefit goes from $105,868 to $85,753 | F | Auto |
 | 5.6 | Change "Surviving household's spending" from 75% to 100% | Spending in 2068 rises by one third. Years before Alex's death in 2067 don't change | F | Auto |
 | 5.7 | Edit one strategy's return and volatility, then choose "Reset to defaults" | The button is off until something differs, and off again afterwards. Only this scenario changes | F | Auto |
-| 5.8 | Change "Taxable dividend yield" from 0% to 1.3% | 2026 taxes go from $41,318 to $41,635. Net worth at the end of 2026 stays at $886,906 | F | Auto |
+| 5.8 | Change "Taxable dividend yield" from 0% to 1.3% | 2026 taxes go from $39,901 to $40,219. Net worth at the end of 2026 stays at $886,906 | F | Auto |
+| 5.9 | With Colorado, change the standard deduction to $30,000. Then change Filing status to "Single" and back | The deduction stays at $30,000 throughout. The note under State says the figures are different and how to replace them | F | Auto |
 
 ## 6. Plan screen
 
@@ -173,10 +174,10 @@ Every type has Name, Type, Owner, Allocation, a balance and "Add contribution".
 | 6.1 | Compare the screen with the [demo figures](#base-plan-demo-figures) | Every figure matches | R | Auto |
 | 6.2 | Click a year, hover over others, then use ←, →, Home and End on the chart | The panel says "Pinned year" or "Hovered year" and changes with it. Moving the pointer away brings back the pinned year. The keys move it by one year, or to the first or last | F | Auto |
 | 6.3 | Turn "Monte Carlo" on, then off | Two shaded ranges and a median line appear with legend entries. The panel adds the range of outcomes for the pinned year. Turning it off removes them | R | Auto |
-| 6.4 | Read the green band at the top and open "1 warning" | "Balances as of Jan 2026" with the months since. From six months it links to Update balances. The warning is "Early-withdrawal penalty paid from 2029". **Known #259:** today it says "Plan is working" however low the success rate is. After the fix it says what the plan lasts to at average returns, in a neutral color | F | Auto |
+| 6.4 | Read the green band at the top and open "1 warning" | "Balances as of Jan 2026" with the months since. From six months it links to Update balances. The warning is "Early-withdrawal penalty paid from 2031". **Known #259:** today it says "Plan is working" however low the success rate is. After the fix it says what the plan lasts to at average returns, in a neutral color | F | Auto |
 | 6.5 | Read "Why paths fail" | It explains timing, returns and spending in full sentences. Its number of failed paths matches the success tile. **Known #264:** the chart shades 2043 to 2048 but the text counts 2043 to 2047 | F | Person: whether the explanation makes sense is a judgment |
 | 6.6 | Open "View data as table" and compare three years with the chart and the milestones | They agree. **Known #261:** the milestones label a January retirement, or someone already retired, wrongly. **Known #262:** nothing marks a part year, such as 2042, as one | F | Auto |
-| 6.7 | Open "Retire at 55 on a bridge" | The band says "Plan runs out of money in 2053." The tile says 2053. Later years show a "Shortfall", and no balance is below $0 | F | Auto |
+| 6.7 | Open "Retire at 55 on a bridge" | The band says "Plan runs out of money in 2055." The tile says 2055. Later years show a "Shortfall", and no balance is below $0 | F | Auto |
 | 6.8 | With Monte Carlo on, pin 2072. Then set both life expectancies to 80 | The chart ends earlier and a valid year is shown. **Known #263:** today "$NaN" appears for a while, or the panel is empty. Reset afterwards | F | Auto |
 
 ### Base plan demo figures
@@ -185,16 +186,16 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 
 | Where | Expected |
 |---|---|
-| Probability of success | About 81%, between 79% and 83%. No exact figure is committed for 5,000 paths |
+| Probability of success | About 83%, between 81% and 85%. No exact figure is committed for 5,000 paths |
 | Funds deplete | Never. Balances hold through 2072 |
-| Expenses covered at retirement | 15.9 years, for 2043 |
+| Expenses covered at retirement | 16.0 years, for 2043 |
 | Net worth, end of 2026 | $886,906 |
-| Pinned 2042: net worth | $4,373,612 |
-| Pinned 2042: income, withdrawals | $226,665, $133,862 |
-| Pinned 2042: expenses, taxes | $265,980, $49,604 |
+| Pinned 2042: net worth | $4,419,883 |
+| Pinned 2042: income, withdrawals | $226,665, $131,103 |
+| Pinned 2042: expenses, taxes | $265,980, $46,845 |
 | Pinned 2042: contributions, employer adds | $44,943, $5,697 |
-| Pinned 2042: market growth | $253,853 |
-| Net worth, end of 2072 | $9,703,109 |
+| Pinned 2042: market growth | $256,533 |
+| Net worth, end of 2072 | $10,261,159 |
 
 ## 7. Cash flow, Growth and History
 
@@ -202,10 +203,10 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
-| 7.1 | Open Cash flow and read the three tiles | Withdrawals overtake income in 2043. The largest withdrawal is $302.9K, in 2072. Lifetime taxes are $2.2M, plus $2.2K of penalties. **Known #260:** on a plan funded only by required withdrawals, the first tile can say earnings cover the whole plan | F | Auto |
-| 7.2 | In "Where the money went", look at 2042, 2054 and one year of "Retire at 55 on a bridge" after 2053. Hover over a long label | Money in equals money out each time. 2054 mentions required withdrawals. The late bridge year shows "Unfunded shortfall". Long labels are shortened, and hovering shows the whole name | F | Auto |
-| 7.3 | Open Growth, on "Nominal" and then "Today's $" | Nominal: growth overtakes contributions in 2042, $13.7M of growth, $6.07 per dollar in. **Known #258:** today's dollars show $6.1M, $3.15 and 2044, because inflation is counted as growth. After the fix they show about $3.0M, $1.58 and 2057 | F | Auto |
-| 7.4 | Open History | 100% lasted: 0 of 109 start years ran out, and 46 are still in progress. The worst start year is 1902, ending with $3.4M. **Known #271:** the tiles don't say these are always today's dollars. **Known #276:** the Monte Carlo figure here can round differently from the Plan screen | R | Auto |
+| 7.1 | Open Cash flow and read the three tiles | Withdrawals overtake income in 2043. The largest withdrawal is $314.9K, in 2072. Lifetime taxes are $2.1M, plus $718.70 of penalties. **Known #260:** on a plan funded only by required withdrawals, the first tile can say earnings cover the whole plan | F | Auto |
+| 7.2 | In "Where the money went", look at 2042, 2054 and one year of "Retire at 55 on a bridge" after 2055. Hover over a long label | Money in equals money out each time. 2054 mentions required withdrawals. The late bridge year shows "Unfunded shortfall". Long labels are shortened, and hovering shows the whole name | F | Auto |
+| 7.3 | Open Growth, on "Nominal" and then "Today's $" | Nominal: growth overtakes contributions in 2042, $14.2M of growth, $6.26 per dollar in. **Known #258:** today's dollars show $6.2M, $3.24 and 2044, because inflation is counted as growth. After the fix they show about $3.1M, $1.62 and 2057 | F | Auto |
+| 7.4 | Open History | 100% lasted: 0 of 109 start years ran out, and 46 are still in progress. The worst start year is 1902, ending with $3.6M. **Known #271:** the tiles don't say these are always today's dollars. **Known #276:** the Monte Carlo figure here can round differently from the Plan screen | R | Auto |
 | 7.5 | Choose 1962, then use the ← and → buttons and the named years. Choose "Export CSV" | "Starting in 1962" shows that year's stocks at −2.6%, bonds at 6.2% and inflation at 1.3%. The CSV holds the same rows. **Known #273:** today each change jumps to the top of the page | F | Auto |
 | 7.6 | Choose start year 2000 | It is marked as still in progress, and counts as neither lasted nor ran out | F | Auto |
 
@@ -217,7 +218,7 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 |---|---|---|---|---|
 | 8.1 | Move "Alex retires" two years earlier and "Spending" to 92% | "Nothing changed yet" becomes "This hypothetical", with figures beside the plan's own. The plan file on disk doesn't change. **Known #269:** the first move can blank the success rate until you press Run | F | Auto |
 | 8.2 | From there, choose "Save as scenario" and keep the suggested name | The name is "Base plan — Alex retires −2y, spending −8%". The new scenario shows the same figures as the What-if. Base plan hasn't changed. **Known #248:** if a save fails, a wrong scenario can be left behind | R | Auto |
-| 8.3 | Move every slider to both ends, then "Reset" | Each one stops at its limit and shows a readable value. No figure is blank or "NaN". Reset returns to "Nothing changed yet". **Known #232:** Inflation doesn't move Social Security with it, so +100 bp looks far worse than it should (43.1% instead of 59.8%) | F | Auto |
+| 8.3 | Move every slider to both ends, then "Reset" | Each one stops at its limit and shows a readable value. No figure is blank or "NaN". Reset returns to "Nothing changed yet". **Known #232:** Inflation doesn't move Social Security with it, so +100 bp looks far worse than it should (45.5% instead of 62.4%) | F | Auto |
 | 8.4 | End Alex's 401(k) contribution in January 2042. In What-if, move Alex's retirement two years earlier | It says "This combination isn't a plan the engine will run:" with a reason. **Known #248:** Save stays on today. After the fix it is off | F | Auto |
 | 8.5 | Move a slider, change Inflation on Inputs, and come back | A message says the plan changed and the What-if was rebuilt with the same settings. **Known #250:** today renaming the scenario or switching dollars also shows this | F | Auto |
 
@@ -229,7 +230,7 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 |---|---|---|---|---|
 | 9.1 | Duplicate Base plan, change Alex's retirement by one year in the copy, rename it and switch back | The copy is named "Base plan copy" to begin with. Its list says "1 change" and gives both values. Base plan is untouched | F | Auto |
 | 9.2 | Open the change list for each demo scenario | Each names what makes it different, such as "House sale" of $350,000. **Known #267:** the scenario used for comparison depends on the alphabet. **Known #268:** 6.92% against 6.94% reads "6.9%, was 6.9%" | F | Auto |
-| 9.3 | On Base plan, compare "Leaner retirement spending", "Claim Social Security at 62" and "Retire two years early" | Net worth at the end is $9,703,109, $14,940,052, $8,569,704 and $4,791,256, rounded for display. Each difference from Base plan has the right sign. None runs out | R | Auto |
+| 9.3 | On Base plan, compare "Leaner retirement spending", "Claim Social Security at 62" and "Retire two years early" | Net worth at the end is $10,261,159, $15,480,724, $9,142,272 and $5,400,589, rounded for display. Each difference from Base plan has the right sign. None runs out | R | Auto |
 | 9.4 | Select five scenarios, then try a sixth. Turn the percentile range on and off | A sixth can't be added. Lines and names have matching colors. **Known #265:** scenarios ending in different years are compared at different years, without saying so | F | Auto |
 | 9.5 | Quit, add a second household's file and reopen (see [setup commands](#setup-commands)). Open Scenarios | Scenarios are grouped by household, and only the demo has the "Example" badge. **Known #266:** the comparison mixes both households. After the fix it offers only this one's | F | Auto |
 
@@ -253,7 +254,7 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
-| 11.1 | Switch to "Today's $" and pin 2026, 2042 and 2072 | 2026: net worth $861,074 (886,906 ÷ 1.03) and income still $250,000. 2042: income $141,250 (226,665 ÷ 1.03¹⁶). 2072: net worth $2,418,585 (9,703,109 ÷ 1.03⁴⁷) | R | Auto |
+| 11.1 | Switch to "Today's $" and pin 2026, 2042 and 2072 | 2026: net worth $861,074 (886,906 ÷ 1.03) and income still $250,000. 2042: income $141,250 (226,665 ÷ 1.03¹⁶). 2072: net worth $2,557,684 (10,261,159 ÷ 1.03⁴⁷) | R | Auto |
 | 11.2 | In each setting, visit every results screen, the comparison, the report and the CSV | Every dollar figure changes with the switch and says which kind it is. Percentages and years don't change, except on Growth (#258). History's tiles are always today's dollars (#271) | F | Auto |
 | 11.3 | Set Base plan to "Today's $", open another scenario, come back, then reopen the app | Each scenario remembers its own setting. **Known #250:** today switching re-runs the success rate, or marks it out of date above 5,000 paths | F | Auto |
 
@@ -278,7 +279,7 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 | 13.1 | Open Settings and choose "Reveal in Finder" | Finder opens at the test data folder. Settings shows the same path | F | Auto: needs access to Finder |
 | 13.2 | Edit something, then "Export all plans…" to a new folder. Cancel once first | Cancelling writes nothing. The backup is named "Retirement Planner Backup" with the time. It holds `plans`, with the plans and snapshots, and `tax-figures.yaml` beside it | R | Auto |
 | 13.3 | From Empty, choose that backup folder directly in Settings. Then, from Empty again, choose an older backup made from it (see [setup commands](#setup-commands)) | The backup opens with the same scenarios and figures, and Settings says edits are now saved there. The older one is refused with steps to restore it, and nothing in it changes. Following the steps opens the same scenarios and figures | F | Auto |
-| 13.4 | "Edit figures…": raise the joint standard deduction from $32,200 to $42,200 and save. Then "Reset to built-in 2026" and save | 2026 taxes fall by $2,200, to $39,118 (10,000 × 22%), and then return to $41,318. The previous file is kept as `tax-figures.yaml.bak`. **Known #247:** an open comparison or What-if keeps its old answers | R | Auto |
+| 13.4 | "Edit figures…": raise the joint standard deduction from $32,200 to $42,200 and save. Then "Reset to built-in 2026" and save | 2026 taxes fall by $2,200, to $37,701 (10,000 × 22%), and then return to $39,901. Colorado's own deduction stays at $32,200, because the plan keeps its copy. The previous file is kept as `tax-figures.yaml.bak`. **Known #247:** an open comparison or What-if keeps its old answers | R | Auto |
 | 13.5 | Put two brackets out of order and save. Then quit, add a stray line to `tax-figures.yaml` by hand and reopen | The save is refused with "Not saved:" and a reason. The damaged file is named in Settings, the built-in figures are used, and the file isn't changed. **Known #280:** dragging to select text and releasing outside closes the editor and loses the edits | F | Auto |
 
 ## 14. Report, PDF and CSV
@@ -340,7 +341,7 @@ Base plan's net worth at the end of the year, from the committed `.csv` files.
 ### Upgrade from v1.5
 
 1. Build v1.5 from its tag, in a separate folder, under the test copy's name and app id. Don't use the installed app.
-2. From Fresh demo, open it in v1.5. Duplicate Base plan as "No employer money". In the copy, untick "Employer contributions" on Alex's 401(k) and Jordan's 403(b).
+2. From Empty, use `fixtures/demo/released/v1.4.yaml` as the only plan file, and open it in v1.5. It is the demo that v1.5 shipped with. Duplicate Base plan as "No employer money". In the copy, untick "Employer contributions" on Alex's 401(k) and Jordan's 403(b).
 3. Export the nominal CSV for Base plan and for the copy, then quit.
 4. Open the same folder in the new version. Export both again and compare.
 
@@ -369,8 +370,8 @@ Every expected result here was worked out by hand, with the working shown. None 
 
 | # | Set up | Expected | Set | By |
 |---|---|---|---|---|
-| 18.1 | Fresh demo. Pin 2026 | Taxes $41,318. Left over (shown as "Current spending") $17,882. MAGI $223,400. Net worth $886,906. [Working](#181-the-demos-first-year) | R | Auto |
-| 18.2 | Fresh demo. Export the nominal CSV | 2029 contributions: Jordan's Roth IRA $8,000, Alex's Roth IRA $9,200. 2050 Social Security: Alex $105,868. 2054 required withdrawals: $92,215. [Working](#182-the-demos-later-years) | F | Auto |
+| 18.1 | Fresh demo. Pin 2026 | Taxes $39,901. Left over (shown as "Current spending") $19,299. MAGI $223,400. Net worth $886,906. [Working](#181-the-demos-first-year) | R | Auto |
+| 18.2 | Fresh demo. Export the nominal CSV | 2029 contributions: Jordan's Roth IRA $8,000, Alex's Roth IRA $9,200. 2050 Social Security: Alex $105,868. 2054 required withdrawals: $94,640. [Working](#182-the-demos-later-years) | F | Auto |
 | 18.3 | Add a salary of $166,100 to Casey, until retirement | Taxes $28,598 in year Y. [Working](#183-federal-tax-on-a-salary) | F | Auto |
 | 18.4 | A retired couple with Social Security and a pension ([setup](#184-a-retired-couple)) | Income $80,000 and taxes $985 in year Y | R | Auto |
 | 18.5 | From 18.4, set Casey's life expectancy to 70 | 2030: income $60,000, taxes $135. 2031: income $60,000, taxes $2,836. [Working](#185-the-first-death) | F | Auto |
@@ -391,6 +392,7 @@ Every expected result here was worked out by hand, with the working shown. None 
 | Tax brackets, standard deduction, capital gains, 2026 | IRS Rev. Proc. 2025-32 |
 | Retirement plan and IRA limits, 2026 | IRS Notice 2025-67 |
 | HSA limits, 2026 | IRS Rev. Proc. 2025-19 |
+| Colorado's rate and what it taxes | C.R.S. 39-22-104(1.7)(c) |
 | Taxable Social Security | IRS Publication 915, Worksheet 1 |
 | Required withdrawals | IRS Publication 590-B, Table III |
 | Early-withdrawal penalty, Roth contributions first | IRS Publication 590-B |
@@ -409,10 +411,10 @@ The app raises 2026 figures by the plan's inflation in later years. Hand-check h
 | Joint standard deduction | −32,200 |
 | Taxable income | 191,200 |
 | Federal: 11,600 + 22% × (191,200 − 100,800) | 31,488.00 |
-| Colorado, as the plan has it: 4.4% × 223,400 | 9,829.60 |
-| **Taxes** | **41,317.60** |
+| Colorado: 4.4% × (223,400 − 32,200) | 8,412.80 |
+| **Taxes** | **39,900.80** |
 | Contributions: 14,500 + 8,400 + 4,400 + 7,500 Roth + 6,000 brokerage | 40,800 |
-| **Left over:** 250,000 − 150,000 spending − 41,317.60 − 40,800 | **17,882.40** |
+| **Left over:** 250,000 − 150,000 spending − 39,900.80 − 40,800 | **19,299.20** |
 
 Net worth is each account's balance plus the year's deposits, times its growth. The employer adds 5,800 for Alex (4% of pay) and 2,100 for Jordan (2%).
 
@@ -430,7 +432,7 @@ Net worth is each account's balance plus the year's deposits, times its growth. 
 
 - **Roth IRA limit, 2029.** $7,500 × 1.03³ = $8,195, rounded down to the $500 step: $8,000. Jordan turns 48, so that's all. Alex turns 50 and gets the catch-up: $1,100 × 1.03³ = $1,202, rounded down to $1,200. The total is $9,200.
 - **Social Security, 2050.** $42,000 × 1.24 for claiming at 70 = $52,080. Times 1.03²⁴ = $105,868.
-- **Required withdrawal, 2054.** Alex turns 75 that year. Take the 401(k)'s balance at the end of 2053 from the same CSV, $2,268,485.29, and divide by 24.6: $92,214.85. The balance itself comes from the app. This checks only the division.
+- **Required withdrawal, 2054.** Alex turns 75 that year. Take the 401(k)'s balance at the end of 2053 from the same CSV, $2,328,139.43, and divide by 24.6: $94,639.81. The balance itself comes from the app. This checks only the division.
 
 ### 18.3 Federal tax on a salary
 
@@ -553,11 +555,11 @@ The open review issues when this plan was written, less those fixed since, and w
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #218, #231, #232, #247, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
+| A test here runs into it | #231, #232, #247, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
 | Test it with its own fix, using the steps in the issue | #233, #234, #235, #236, #252, #275 |
 | Nothing to test by hand: documentation, code structure, speed or automated tests | #195, #221, #222, #230, #237, #256, #257 |
 
-Fixes for these will move demo figures on purpose: #218 and #258. Update the expected figures here in the same pull request.
+The fix for #258 will move demo figures on purpose. Update the expected figures here in the same pull request.
 
 ## Not covered
 
@@ -568,7 +570,7 @@ Fixes for these will move demo figures on purpose: #218 and #258. Update the exp
 | A disk that hangs, a drive pulled out mid-save, a full disk | Hard to do safely. The automated tests imitate the first two |
 | Opening a new version's files in an older version | The app doesn't promise it |
 | Windows, Linux, Intel Macs and older versions of macOS | Releases are for Apple Silicon Macs only, and there is one test Mac |
-| Every state's tax figures | Only Colorado and Texas are used here. Most are approximate, and #218 will mark which were checked |
+| Every state's tax figures | California, Colorado and Illinois are checked by automated tests against their publications. The rest are approximate, and the app says so |
 | What the app says it doesn't model, such as payroll tax and health insurance subsidies | Nothing to test. The README lists them |
 | Whether the default returns and volatility are good assumptions | A judgment, not a test |
 | Exact Monte Carlo success rates | Only checked against a range, or for a plan with no randomness. The engine's own tests cover the method |

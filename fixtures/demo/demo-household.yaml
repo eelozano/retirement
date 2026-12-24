@@ -321,7 +321,7 @@ scenarios:
       brackets:
       - up_to: null
         rate: 0.044
-      standard_deduction: 0.0
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -540,7 +540,7 @@ scenarios:
       brackets:
       - up_to: null
         rate: 0.044
-      standard_deduction: 0.0
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -759,7 +759,7 @@ scenarios:
       brackets:
       - up_to: null
         rate: 0.044
-      standard_deduction: 0.0
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -978,7 +978,7 @@ scenarios:
       brackets:
       - up_to: null
         rate: 0.044
-      standard_deduction: 0.0
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -1202,7 +1202,7 @@ scenarios:
       brackets:
       - up_to: null
         rate: 0.044
-      standard_deduction: 0.0
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -1421,7 +1421,7 @@ scenarios:
       brackets:
       - up_to: null
         rate: 0.044
-      standard_deduction: 0.0
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75
@@ -1656,7 +1656,7 @@ scenarios:
       brackets:
       - up_to: null
         rate: 0.044
-      standard_deduction: 0.0
+      standard_deduction: 32200.0
     plan_end_age: 95
     sweep_surplus_from: !AtRetirement alex
     survivor_expense_factor: 0.75

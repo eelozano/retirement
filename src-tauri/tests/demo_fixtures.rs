@@ -34,10 +34,10 @@ use engine::model::{
     Contribution, ContributionRule, DrawdownPhase, DrawdownPolicy, EmployerMatch, FilingStatus,
     GrowthRule, Household, HouseholdFile, MatchDestination, MatchTier, OneTimeContribution, Person,
     PhaseRule, PhaseStart, Plan, PlanType, SimConfig, SocialSecurityBenefit, StackEntry,
-    StackSource, StateCode, StepUp, StreamBoundary, StreamDirection, StreamKind, YearMonth,
-    SCHEMA_VERSION,
+    StackSource, StateCode, StepUp, StreamBoundary, StreamDirection, StreamKind, TaxFigures,
+    YearMonth, SCHEMA_VERSION,
 };
-use engine::presets::{default_assumptions, presets, Presets};
+use engine::presets::{default_assumptions, presets_for, Presets};
 use engine::BacktestResult;
 use serde::Serialize;
 use serde_json::Value;
@@ -86,11 +86,13 @@ fn tiered_match(tiers: &[(f64, f64)], destination: MatchDestination) -> Employer
 fn demo_base() -> Plan {
     let mut assumptions = default_assumptions();
     assumptions.filing_status = FilingStatus::MarriedFilingJointly;
-    assumptions.state_tax = presets()
-        .state_tax_profiles
+    assumptions.state_tax = presets_for(TaxFigures::tax_year_2026())
+        .state_tax_presets
         .get(&StateCode::Colorado)
-        .cloned()
-        .expect("Colorado has a bundled state tax profile");
+        .expect("Colorado has a bundled state tax preset")
+        .profile
+        .get(assumptions.filing_status)
+        .clone();
     // The survivor keeps the house and the utilities but not two of
     // everything.
     assumptions.survivor_expense_factor = 0.75;
@@ -647,8 +649,7 @@ fn committed_demo_fixture_loads_composes_validates_and_simulates() {
                 .join("; ")
         );
 
-        let projection =
-            engine::run_deterministic(&plan, &engine::model::TaxFigures::tax_year_2026());
+        let projection = engine::run_deterministic(&plan, &TaxFigures::tax_year_2026());
         assert!(
             !projection.snapshots.is_empty(),
             "scenario {:?} simulated to an empty projection",
@@ -720,7 +721,7 @@ fn golden_path() -> PathBuf {
 fn golden_projections() -> String {
     let yaml = fs::read_to_string(fixture_path()).expect("demo fixture present");
     let file: HouseholdFile = serde_yaml_ng::from_str(&yaml).expect("demo fixture parses");
-    let figures = engine::model::TaxFigures::tax_year_2026();
+    let figures = TaxFigures::tax_year_2026();
 
     let accounts: Vec<String> = file.accounts.iter().map(|a| a.id.clone()).collect();
     let mut out = format!(
@@ -835,7 +836,7 @@ fn close(actual: f64, expected: f64) -> bool {
 fn every_demo_scenario_replays_against_history() {
     let yaml = fs::read_to_string(fixture_path()).expect("demo fixture present");
     let file: HouseholdFile = serde_yaml_ng::from_str(&yaml).expect("demo fixture parses");
-    let figures = engine::model::TaxFigures::tax_year_2026();
+    let figures = TaxFigures::tax_year_2026();
     for scenario in &file.scenarios {
         let plan = compose(&file.household(), scenario).expect("composes");
         let result = engine::run_backtest(&plan, &figures);
@@ -905,7 +906,7 @@ fn worst_start_year(result: &BacktestResult) -> Option<i32> {
 }
 
 fn screen_fixture(plan: Plan, monte_carlo: bool) -> ScreenFixture {
-    let figures = engine::model::TaxFigures::tax_year_2026();
+    let figures = TaxFigures::tax_year_2026();
     let projection = engine::run_deterministic(&plan, &figures);
     // Few paths: the result's size is the plan's periods, not the path count.
     let monte_carlo = monte_carlo.then(|| {
@@ -923,9 +924,8 @@ fn screen_fixture(plan: Plan, monte_carlo: bool) -> ScreenFixture {
     let cohort = engine::run_backtest_cohort(&plan, &figures, year)
         .expect("the worst start year is inside the bundled history");
     let presets = Presets {
-        tax_figures: figures,
-        state_tax_profiles: Default::default(),
-        ..presets()
+        state_tax_presets: Default::default(),
+        ..presets_for(figures)
     };
     ScreenFixture {
         plan,
