@@ -26,11 +26,13 @@ serde_yaml_ng = "0.10"
 time = "0.3"
 
 # PDF export drives WKWebView's native print pipeline directly (see pdf.rs) —
-# there is no cross-platform Tauri/wry API for it. Versions pinned to match
+# there is no cross-platform Tauri/wry API for it. Holding back Cmd+Q needs
+# AppKit too (see quit.rs). Versions pinned to match
 # what wry itself already resolves to, so this adds no new versions to the
 # dependency graph, only additional features on crates already present.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["time"] }
 objc2 = "0.6.4"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
@@ -46,8 +48,10 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "NSApplication",
     "NSPrintInfo",
     "NSPrintOperation",
+    "NSResponder",
     "NSView",
     "NSWindow",
 ] }

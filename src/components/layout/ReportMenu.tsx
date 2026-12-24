@@ -16,6 +16,7 @@ export function ReportMenu(props: {
 }) {
   const plan = usePlanStore((s) => s.plan);
   const projection = usePlanStore((s) => s.projection);
+  const cannotProject = usePlanStore((s) => s.projectionError !== null);
   const realDollars = usePlanStore((s) => s.realDollars);
 
   const [exporting, setExporting] = useState(false);
@@ -50,6 +51,11 @@ export function ReportMenu(props: {
         Get this projection's numbers out of the app — as a spreadsheet, or as a printable
         document with the assumptions and charts behind them.
       </p>
+      {cannotProject && (
+        <p className="storage-badge">
+          This scenario can't be projected, so there is nothing to export.
+        </p>
+      )}
       <div className="storage-actions">
         <button
           type="button"

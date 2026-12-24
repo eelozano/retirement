@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { AccountReading, BenefitReading, RateChange } from "../../lib/api";
 import { currency, yearMonth } from "../../lib/format";
 import { monthsAgoLabel, monthsSince } from "../../lib/staleness";
@@ -8,13 +8,16 @@ import type { Plan } from "../../types/generated/Plan";
 import type { YearMonth } from "../../types/generated/YearMonth";
 import { AmountInput, InfoTooltip } from "../inputs/fields";
 import {
+  fixedReason,
   grownRate,
   listRates,
   monthsBetween,
   oneTimeSkippedBy,
   type RateEntry,
   refreshMonths,
+  siblingsToUpdate,
 } from "./refreshRates";
+import { useScenarioPlans } from "./ScenarioChanges";
 
 // The "I sat down and updated everything" screen (#111).
 //
@@ -35,7 +38,8 @@ import {
 //   stated in the dollars of the month the plan starts, so moving the start
 //   re-states them without changing a digit. Every one is listed with what it
 //   would take to hold its purchasing power, and the default is to keep it as
-//   typed.
+//   typed. A figure the move doesn't re-state — flat, or a pension not yet
+//   paying — is listed too, to keep or retype, and is never offered growth.
 // - **One-time contributions** the new start moves past stop being counted:
 //   the money has either arrived, and is in a balance, or the event slipped.
 //   They are named, so which of the two it was is the household's call.
@@ -114,11 +118,17 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
 
-  // Scenarios of *this* household. The sibling rule has nothing to offer
-  // when a household has only the one branch, so the checkbox is not shown.
-  const siblingCount = scenarios.filter(
-    (s) => s.household_id === household.id && s.id !== plan.id,
-  ).length;
+  // The household's other scenarios, loaded because the sibling offer depends
+  // on what each of them holds. One still loading is not counted, and so not
+  // written either.
+  const branches = useMemo(
+    () => scenarios.filter((s) => s.household_id === household.id),
+    [scenarios, household.id],
+  );
+  const planFor = useScenarioPlans(branches, plan);
+  const siblings = branches
+    .filter((s) => s.id !== plan.id)
+    .flatMap((s) => planFor(s.id) ?? []);
 
   const elapsed = monthsBetween(household.as_of, asOf);
   // One-time contributions this move carries the start past, which the
@@ -131,6 +141,15 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
 
   const answerFor = (rate: RateEntry): RateAnswer =>
     answers[rate.key] ?? { mode: "keep", typed: rate.amount, siblings: false };
+
+  // A growth answer lapses while the month picked leaves the figure fixed.
+  const modeFor = (rate: RateEntry): RateMode => {
+    const { mode } = answerFor(rate);
+    return mode === "grow" && fixedReason(rate, asOf) ? "keep" : mode;
+  };
+  const siblingsFor = (rate: RateEntry) =>
+    siblingsToUpdate(rate, siblings, asOf, modeFor(rate) === "grow");
+  const fixedCount = rates.filter((r) => fixedReason(r, asOf)).length;
 
   const setAnswer = (key: string, patch: Partial<RateAnswer>) =>
     setAnswers((prev) => ({
@@ -154,15 +173,14 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
     // the backend grows nothing on its own.
     const rateChanges: RateChange[] = rates.flatMap((rate) => {
       const answer = answerFor(rate);
-      if (answer.mode === "keep") return [];
+      const mode = modeFor(rate);
+      if (mode === "keep") return [];
       return [
         {
           target: rate.target,
           amount:
-            answer.mode === "grow"
-              ? grownRate(rate.amount, inflation, elapsed)
-              : answer.typed,
-          apply_to_siblings: answer.siblings,
+            mode === "grow" ? grownRate(rate.amount, inflation, elapsed) : answer.typed,
+          sibling_ids: answer.siblings ? siblingsFor(rate).ids : [],
         },
       ];
     });
@@ -371,21 +389,33 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
                   the plan already starts — nothing needs re-stating unless a figure has
                   actually changed.
                 </>
+              ) : fixedCount === rates.length ? (
+                <>
+                  Moving the start to {yearMonth(asOf)} changes none of these: each pays
+                  the same dollars whenever the plan starts. Type a new figure only if the
+                  amount itself has changed.
+                </>
               ) : (
                 <>
-                  These figures are stated in the dollars of the month the plan starts.
-                  Moving that start to {yearMonth(asOf)} re-states each of them without
-                  changing a digit: kept as typed, they buy about{" "}
-                  {(erosion * 100).toFixed(1)}% less than they did in{" "}
-                  {yearMonth(household.as_of)}. Keep a figure if that is what you meant,
-                  grow it to hold what it buys, or type what it actually is now.
+                  These figures are stated in the dollars of the month the plan starts
+                  {fixedCount > 0 &&
+                    ", except those marked fixed dollars, which pay the same whenever it starts"}
+                  . Moving that start to {yearMonth(asOf)} re-states{" "}
+                  {fixedCount > 0 ? "the rest" : "each of them"} without changing a digit:
+                  kept as typed, they buy about {(erosion * 100).toFixed(1)}% less than
+                  they did in {yearMonth(household.as_of)}. Keep a figure if that is what
+                  you meant, grow it to hold what it buys, or type what it actually is
+                  now.
                 </>
               )}
             </p>
             <ul className="refresh-rates">
               {rates.map((rate) => {
                 const answer = answerFor(rate);
+                const mode = modeFor(rate);
+                const fixed = fixedReason(rate, asOf);
                 const grown = grownRate(rate.amount, inflation, elapsed);
+                const matching = mode === "keep" ? null : siblingsFor(rate);
                 const name = `rate-${rate.key}`;
                 return (
                   <li key={rate.key}>
@@ -393,32 +423,41 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
                       <strong>{rate.label}</strong>
                       <span className="field-hint">{rate.detail}</span>
                     </div>
+                    {fixed && (
+                      <p className="field-hint">
+                        {fixed === "unpaid-pension" && rate.firstPayment
+                          ? `Set at its first payment, ${yearMonth(rate.firstPayment)}`
+                          : "Fixed dollars"}
+                      </p>
+                    )}
                     <fieldset className="refresh-rate-choice">
                       <legend className="visually-hidden">{rate.label}</legend>
                       <label>
                         <input
                           type="radio"
                           name={name}
-                          checked={answer.mode === "keep"}
+                          checked={mode === "keep"}
                           onChange={() => setAnswer(rate.key, { mode: "keep" })}
                         />
                         <span>Keep {currency(rate.amount)}</span>
                       </label>
+                      {!fixed && (
+                        <label>
+                          <input
+                            type="radio"
+                            name={name}
+                            checked={mode === "grow"}
+                            disabled={grown === rate.amount}
+                            onChange={() => setAnswer(rate.key, { mode: "grow" })}
+                          />
+                          <span>Grow to {currency(grown)}</span>
+                        </label>
+                      )}
                       <label>
                         <input
                           type="radio"
                           name={name}
-                          checked={answer.mode === "grow"}
-                          disabled={grown === rate.amount}
-                          onChange={() => setAnswer(rate.key, { mode: "grow" })}
-                        />
-                        <span>Grow to {currency(grown)}</span>
-                      </label>
-                      <label>
-                        <input
-                          type="radio"
-                          name={name}
-                          checked={answer.mode === "new"}
+                          checked={mode === "new"}
                           onChange={() => setAnswer(rate.key, { mode: "new" })}
                         />
                         <span>It is now</span>
@@ -429,7 +468,7 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
                         onChange={(v) => setAnswer(rate.key, { mode: "new", typed: v })}
                       />
                     </fieldset>
-                    {siblingCount > 0 && answer.mode !== "keep" && (
+                    {matching && matching.ids.length > 0 && (
                       <label className="refresh-rate-siblings">
                         <input
                           type="checkbox"
@@ -439,10 +478,17 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
                           }
                         />
                         <span>
-                          Apply to the {siblingCount} other scenario
-                          {siblingCount === 1 ? "" : "s"} whose figure is the same
+                          Apply to the {matching.ids.length} other scenario
+                          {matching.ids.length === 1 ? "" : "s"} whose figure is the same
                         </span>
                       </label>
+                    )}
+                    {matching && matching.heldFixed > 0 && (
+                      <p className="field-hint">
+                        {matching.heldFixed === 1
+                          ? "1 other scenario holds this figure as fixed dollars, so growing it leaves that one alone."
+                          : `${matching.heldFixed} other scenarios hold this figure as fixed dollars, so growing it leaves those alone.`}
+                      </p>
                     )}
                   </li>
                 );

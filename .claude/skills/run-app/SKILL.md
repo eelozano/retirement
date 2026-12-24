@@ -286,5 +286,5 @@ What each image shows (Base plan unless it says otherwise):
 
 `update-balances.png` and the Plan screen's staleness notice both say how old
 the demo's January balances are ("8 months ago"), which changes with the
-month the image is taken. Monte Carlo runs above 5,000 paths are on demand
-and slow in a dev build — wait for the columns to fill before capturing.
+month the image is taken. Monte Carlo runs above 5,000 paths are on demand,
+so wait for the columns to fill before capturing.

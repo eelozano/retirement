@@ -1,4 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../../fixtures/demo/screens/demo-base.json";
@@ -19,6 +20,7 @@ vi.mock("../../lib/api");
 
 import * as api from "../../lib/api";
 import { usePlanStore } from "../../store/planStore";
+import { InputsScreen, type InputsSection } from "../inputs/InputsScreen";
 import { CashFlowScreen } from "./CashFlowScreen";
 import { ComparisonView } from "./ComparisonView";
 import { Dashboard } from "./Dashboard";
@@ -49,7 +51,7 @@ interface ScreenFixture {
   monte_carlo: MonteCarloResult | null;
   backtest: BacktestResult;
   cohort: CohortDetail;
-  strategy_stock_share: Presets["strategy_stock_share"];
+  presets: Presets;
 }
 
 const demo = demoBaseJson as unknown as ScreenFixture;
@@ -98,6 +100,30 @@ const states: State[] = [
   },
 ];
 
+/** What each destination shows for a plan that loads but can't project (#246).
+ * Reached through the rail, because it is the shell that decides which of them
+ * need a projection; without one those render nothing of their own. */
+const noFigures = () => screen.getByRole("region", { name: "No figures" });
+const withoutProjection: { destination: string; landmark: () => HTMLElement }[] = [
+  { destination: "Plan", landmark: noFigures },
+  { destination: "Cash flow", landmark: noFigures },
+  { destination: "Growth", landmark: noFigures },
+  { destination: "History", landmark: noFigures },
+  { destination: "What-if", landmark: noFigures },
+  {
+    destination: "Inputs",
+    landmark: () => screen.getByRole("tablist", { name: "Inputs sections" }),
+  },
+  {
+    destination: "Update balances",
+    landmark: () => screen.getByText("Reading the household…"),
+  },
+  {
+    destination: "Scenarios",
+    landmark: () => screen.getByRole("region", { name: "Scenarios" }),
+  },
+];
+
 function install(state: State) {
   const { fixture } = state;
   const result = fixture.monte_carlo;
@@ -131,7 +157,7 @@ function open(state: State) {
     initialized: true,
     plan: fixture.plan,
     projection: fixture.projection,
-    presets: { strategy_stock_share: fixture.strategy_stock_share } as Presets,
+    presets: fixture.presets,
     scenarios: state.scenarios,
     monteCarlo: state.monteCarlo === "finished" ? fixture.monte_carlo : null,
     monteCarloRun:
@@ -163,7 +189,26 @@ interface Screen {
 
 const region = (name: string) => () => screen.getByRole("region", { name });
 
+/** One entry per Inputs section: the pane holds all five, and only the chosen
+ * one is in the accessibility tree, under its own heading. */
+const inputsSections = (
+  [
+    ["people", "People"],
+    ["accounts", "Accounts"],
+    ["spending", "Spending"],
+    ["withdrawals", "Withdrawals"],
+    ["assumptions", "Assumptions"],
+  ] satisfies [InputsSection, string][]
+).map(
+  ([section, heading]): Screen => ({
+    name: `Inputs ${heading}`,
+    element: () => <InputsScreen section={section} onSectionChange={noop} />,
+    landmark: () => () => screen.getByRole("heading", { level: 3, name: heading }),
+  }),
+);
+
 const screens: Screen[] = [
+  ...inputsSections,
   {
     name: "Plan",
     element: () => (
@@ -245,6 +290,48 @@ describe.each(states)("with $name", (state) => {
     render(<Dashboard />);
     await settle();
     expect(screen.getByRole("textbox", { name: "Scenario name" })).toBeInTheDocument();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+});
+
+describe("with a plan that can't project", () => {
+  const REASON = "Contributions run past retirement.";
+  const state = states[0] as State;
+
+  beforeEach(() => {
+    install(state);
+    vi.mocked(api.runProjection).mockRejectedValue(REASON);
+    vi.mocked(api.runProjections).mockImplementation(async (plans) =>
+      plans.map(() => ({ Err: REASON })),
+    );
+    open(state);
+    usePlanStore.setState({
+      projection: null,
+      projectionError: REASON,
+      monteCarlo: null,
+    });
+  });
+
+  it.each(withoutProjection)("renders $destination", async (s) => {
+    render(<Dashboard />);
+    await userEvent.click(screen.getByRole("button", { name: s.destination }));
+    await settle();
+    expect(s.landmark()).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")[0]).toHaveTextContent(REASON);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it.each(inputsSections)("renders $name", async (s) => {
+    render(s.element());
+    await settle();
+    expect(s.landmark(state)()).toBeInTheDocument();
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it("renders the report", async () => {
+    render(<ReportView open onClose={noop} />);
+    await settle();
+    expect(screen.getByText("Nothing to report yet.")).toBeInTheDocument();
     expect(consoleError).not.toHaveBeenCalled();
   });
 });

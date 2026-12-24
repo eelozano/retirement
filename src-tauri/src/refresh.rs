@@ -16,7 +16,9 @@
 //!   without changing a digit: an untouched $150,000 that meant January
 //!   dollars now means December dollars. So the screen shows every one of
 //!   them and the user re-affirms or retypes; [`RateChange`] is what comes
-//!   back. Nothing here grows a figure on its own.
+//!   back. Nothing here grows a figure on its own. (A flat amount and a
+//!   pension not yet paying are not re-stated by the move; the screen lists
+//!   them but offers no growth.)
 //! - **Intent** — a percent of salary, a federal maximum, a step-up, a
 //!   claiming age, an allocation — is untouched. It is not denominated in
 //!   dollars of any month, so the start moving cannot make it wrong.
@@ -40,7 +42,7 @@
 //! keep the two in step.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use engine::model::{
     AccountId, ContributionId, ContributionRule, HouseholdFile, Observation, Plan, PlanId,
@@ -48,21 +50,7 @@ use engine::model::{
 };
 use serde::Deserialize;
 
-use crate::storage;
-
-/// Where the household is copied to, whole, immediately before a refresh
-/// rewrites it: `plans/.refreshes/<household id>/<the as-of it is leaving>.yaml`.
-///
-/// Deliberately **not** pruned, unlike `.history`. Each copy is the
-/// projection the household was living with the last time they looked,
-/// which is the baseline a plan-versus-actual view would need, and it exists
-/// at exactly the moments that matter. A household refreshed
-/// quarterly for thirty years leaves 120 files of a few kilobytes each.
-fn refreshes_dir(base: &Path, household_id: &str) -> PathBuf {
-    storage::plans_dir(base)
-        .join(".refreshes")
-        .join(household_id)
-}
+use crate::storage::{self, refreshes_dir};
 
 /// What the Refresh screen sends back: the month, the balances read off
 /// statements, the statement's Social Security figures, and the rates the
@@ -117,11 +105,14 @@ pub struct BenefitReading {
 pub struct RateChange {
     pub target: RateTarget,
     pub amount: f64,
-    /// Write the same figure into every sibling scenario whose figure for
-    /// this same target is still what the active scenario's was before this
-    /// change. Offered per rate, because a household that deliberately gave
-    /// one scenario a different salary meant it.
-    pub apply_to_siblings: bool,
+    /// The sibling scenarios to write the same figure into, offered per
+    /// rate. Each is written only if its figure for this same target is
+    /// still what the active scenario's was before this change, because a
+    /// household that deliberately gave one scenario a different salary
+    /// meant it. Named by the screen rather than "all that match", since a
+    /// figure grown for inflation must not reach a matching sibling that
+    /// holds it as fixed dollars (#279).
+    pub sibling_ids: Vec<PlanId>,
 }
 
 /// Which start-dollar figure a [`RateChange`] is about. The kinds the screen
@@ -243,7 +234,7 @@ pub fn refresh_household(
     request: &RefreshRequest,
     now: YearMonth,
 ) -> Result<Plan, String> {
-    let mut file = storage::household_of(base, &request.scenario_id)?;
+    let (path, mut file) = storage::household_of(base, &request.scenario_id)?;
     let previous_as_of = file.as_of;
 
     if request.as_of < previous_as_of {
@@ -336,25 +327,29 @@ pub fn refresh_household(
     // `.history` snapshot is the caller's — taken before this function so it
     // captures the same pre-refresh state under the same once-per-session
     // gate every other edit obeys.
-    keep_pre_refresh_copy(base, &file.id, previous_as_of)?;
-    storage::save_household_file(base, &file)?;
+    keep_pre_refresh_copy(base, &path, &file.id, previous_as_of)?;
+    storage::save_household_file(&path, &file)?;
     Ok(plan)
 }
 
+/// Copies the household, whole, immediately before a refresh rewrites it, to
 /// `plans/.refreshes/<id>/<old as-of>.yaml`. Named for the as-of it is
 /// leaving rather than for the wall clock, because that is what identifies
 /// the projection inside it. Two refreshes in the same month — allowed, and
 /// what a correction the following week looks like — disambiguate with a
 /// timestamp rather than overwrite: no copy is ever lost.
+///
+/// Deliberately **not** pruned, unlike `.history`. Each copy is the
+/// projection the household was living with the last time they looked,
+/// which is the baseline a plan-versus-actual view would need, and it exists
+/// at exactly the moments that matter. A household refreshed
+/// quarterly for thirty years leaves 120 files of a few kilobytes each.
 fn keep_pre_refresh_copy(
     base: &Path,
+    source: &Path,
     household_id: &str,
     previous_as_of: YearMonth,
 ) -> Result<(), String> {
-    let source = storage::household_path(base, household_id);
-    if !source.exists() {
-        return Ok(());
-    }
     let dir = refreshes_dir(base, household_id);
     fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     let mut dest = dir.join(format!("{previous_as_of}.yaml"));
@@ -364,7 +359,7 @@ fn keep_pre_refresh_copy(
             storage::iso_stamp_now()
         ));
     }
-    fs::copy(&source, &dest).map_err(|e| format!("copying {}: {e}", source.display()))?;
+    fs::copy(source, &dest).map_err(|e| format!("copying {}: {e}", source.display()))?;
     Ok(())
 }
 
@@ -389,8 +384,8 @@ fn pin_plan_start(scenario: &mut Scenario, previous_as_of: YearMonth) {
     }
 }
 
-/// Writes each re-affirmed figure into the active scenario, and — where the
-/// user asked — into every sibling that still agreed with it.
+/// Writes each re-affirmed figure into the active scenario, and into each
+/// sibling the request names that still agreed with it.
 ///
 /// "Still agreed" is exact equality on the stored figure. Both sides are
 /// numbers a person typed and the app has only ever copied, never computed,
@@ -417,11 +412,10 @@ fn apply_rates(
         })?;
 
         for scenario in &mut file.scenarios {
-            // The active scenario always; a sibling only where the user
-            // asked and the sibling's figure still matches the one being
-            // replaced.
+            // The active scenario always; a sibling only where the request
+            // names it and its figure still matches the one being replaced.
             let wanted = scenario.id == scenario_id
-                || (change.apply_to_siblings
+                || (change.sibling_ids.contains(&scenario.id)
                     && rate_of(scenario, &change.target) == Some(previous));
             if wanted {
                 set_rate(scenario, &change.target, change.amount);
@@ -460,6 +454,7 @@ mod tests {
     use engine::model::{compose, Contribution, GrowthRule, OneTimeContribution, Plan, StepUp};
 
     use super::*;
+    use std::path::PathBuf;
 
     struct TempBase(PathBuf);
 
@@ -513,11 +508,11 @@ mod tests {
         }
     }
 
-    fn stream_rate(id: &str, amount: f64, apply_to_siblings: bool) -> RateChange {
+    fn stream_rate(id: &str, amount: f64, sibling_ids: &[&str]) -> RateChange {
         RateChange {
             target: RateTarget::Stream { id: id.to_string() },
             amount,
-            apply_to_siblings,
+            sibling_ids: sibling_ids.iter().map(|s| s.to_string()).collect(),
         }
     }
 
@@ -735,6 +730,59 @@ mod tests {
         assert_eq!(ledger[1].balance, 156_000.0);
     }
 
+    /// A save is not a reading: whichever scenario it comes from, it leaves
+    /// every balance it didn't change dated as it was (#226).
+    #[test]
+    fn a_save_after_a_refresh_keeps_every_other_accounts_date() {
+        let base = TempBase::new("save-after");
+        store(&base.0, household_plan());
+        storage::duplicate_plan(&base.0, "base-plan", "Retire early").unwrap();
+
+        let mut request = sitting("base-plan", YearMonth::new(2026, 9));
+        request.accounts = vec![reading("taxable-brokerage", 165_000.0, Some(110_000.0))];
+        refresh_household(&base.0, &request, LATER).unwrap();
+        let refreshed = storage::load_household(&base.0, "base-plan").unwrap();
+
+        for id in ["base-plan", "retire-early"] {
+            let mut plan = storage::load_plan(&base.0, id).unwrap();
+            plan.name = format!("{} renamed", plan.name);
+            storage::save_plan(&base.0, &plan).unwrap();
+
+            let saved = storage::load_household(&base.0, id).unwrap();
+            assert_eq!(saved.accounts, refreshed.accounts, "saved from {id}");
+        }
+    }
+
+    /// What re-dating cost: a second sitting that month took January's reading
+    /// for one of its own and replaced it (#226).
+    #[test]
+    fn a_second_refresh_that_month_keeps_the_reading_a_save_left_alone() {
+        let base = TempBase::new("save-between");
+        store(&base.0, household_plan());
+        let september = YearMonth::new(2026, 9);
+
+        let mut request = sitting("base-plan", september);
+        request.accounts = vec![reading("taxable-brokerage", 165_000.0, Some(110_000.0))];
+        refresh_household(&base.0, &request, LATER).unwrap();
+
+        let mut plan = storage::load_plan(&base.0, "base-plan").unwrap();
+        plan.name = "Renamed".to_string();
+        storage::save_plan(&base.0, &plan).unwrap();
+
+        let mut request = sitting("base-plan", september);
+        request.accounts = vec![reading("alex-401k", 425_000.0, None)];
+        refresh_household(&base.0, &request, LATER).unwrap();
+
+        let ledger: Vec<_> = observations(&base.0, "base-plan", "alex-401k")
+            .iter()
+            .map(|o| (o.as_of, o.balance))
+            .collect();
+        assert_eq!(
+            ledger,
+            vec![(YearMonth::new(2026, 1), 400_000.0), (september, 425_000.0)]
+        );
+    }
+
     #[test]
     fn the_statement_figure_for_a_benefit_is_replaced_in_place() {
         let base = TempBase::new("benefit");
@@ -798,6 +846,28 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_writes_a_renamed_file_and_keeps_a_copy_of_it() {
+        let base = TempBase::new("renamed-file");
+        store(&base.0, escalating_plan());
+        let original = storage::household_path(&base.0, "base-plan");
+        let renamed = storage::plans_dir(&base.0).join("Our plan.yaml");
+        fs::rename(&original, &renamed).unwrap();
+        let before = fs::read_to_string(&renamed).unwrap();
+
+        refresh_household(
+            &base.0,
+            &sitting("base-plan", YearMonth::new(2026, 12)),
+            YearMonth::new(2026, 12),
+        )
+        .unwrap();
+
+        assert!(!original.exists(), "no second copy");
+        assert_ne!(fs::read_to_string(&renamed).unwrap(), before);
+        let kept = refreshes_dir(&base.0, "base-plan").join("2026-01.yaml");
+        assert_eq!(fs::read_to_string(kept).unwrap(), before);
+    }
+
+    #[test]
     fn an_untouched_rate_is_kept_exactly_as_typed() {
         let base = TempBase::new("keep");
         store(&base.0, household_plan());
@@ -834,9 +904,10 @@ mod tests {
 
         let mut request = sitting("base-plan", YearMonth::new(2026, 12));
         request.rates = vec![
-            stream_rate("alex-salary", 152_800.0, true),
+            // "differs" is named too: naming it is not enough on its own.
+            stream_rate("alex-salary", 152_800.0, &["agrees", "differs"]),
             // Changed, but not offered to the siblings.
-            stream_rate("household-spending", 99_000.0, false),
+            stream_rate("household-spending", 99_000.0, &[]),
         ];
         refresh_household(&base.0, &request, LATER).unwrap();
 
@@ -860,6 +931,32 @@ mod tests {
         assert_eq!(spending("agrees"), 96_000.0, "not offered, not written");
     }
 
+    /// A grown salary must not reach a branch that holds the same figure flat,
+    /// so the screen leaves that one out and it has to stay out (#279).
+    #[test]
+    fn a_sibling_the_request_does_not_name_is_left_alone() {
+        let base = TempBase::new("unnamed-sibling");
+        store(&base.0, household_plan());
+        storage::duplicate_plan(&base.0, "base-plan", "Named").unwrap();
+        let mut flat = storage::duplicate_plan(&base.0, "base-plan", "Flat").unwrap();
+        flat.streams
+            .iter_mut()
+            .find(|s| s.id == "alex-salary")
+            .unwrap()
+            .growth = GrowthRule::None;
+        storage::save_plan(&base.0, &flat).unwrap();
+
+        let mut request = sitting("base-plan", YearMonth::new(2026, 12));
+        request.rates = vec![stream_rate("alex-salary", 143_205.0, &["named"])];
+        refresh_household(&base.0, &request, LATER).unwrap();
+
+        let salary =
+            |id: &str| stream_amount(&storage::load_plan(&base.0, id).unwrap(), "alex-salary");
+        assert_eq!(salary("base-plan"), 143_205.0);
+        assert_eq!(salary("named"), 143_205.0);
+        assert_eq!(salary("flat"), 140_000.0);
+    }
+
     #[test]
     fn a_flat_contribution_is_a_rate_the_sitting_can_re_affirm() {
         let base = TempBase::new("contribution-rate");
@@ -873,7 +970,7 @@ mod tests {
                 id: "taxable-brokerage-contribution".to_string(),
             },
             amount: 44_000.0,
-            apply_to_siblings: true,
+            sibling_ids: vec!["agrees".to_string()],
         }];
         refresh_household(&base.0, &request, LATER).unwrap();
 
@@ -920,7 +1017,7 @@ mod tests {
                 id: "house-sale".to_string(),
             },
             amount: 380_000.0,
-            apply_to_siblings: true,
+            sibling_ids: vec!["agrees".to_string()],
         }];
         refresh_household(&base.0, &request, LATER).unwrap();
 

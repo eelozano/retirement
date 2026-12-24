@@ -155,6 +155,45 @@ export function listPlans(): Promise<PlanSummary[]> {
   return invoke<PlanSummary[]>("list_plans");
 }
 
+/** A household file in the plans folder that the app is not using, because
+ * `used` holds the same household — `storage::IgnoredFile`. */
+export interface IgnoredFile {
+  file: string;
+  used: string;
+  household_id: string;
+  /** It differs from the one in use and was written later. */
+  newer: boolean;
+}
+
+export function listIgnoredFiles(): Promise<IgnoredFile[]> {
+  return invoke<IgnoredFile[]>("list_ignored_files");
+}
+
+/** A household file in the plans folder that can't be opened —
+ * `storage::UnreadableFile`. */
+export interface UnreadableFile {
+  file: string;
+  /** Only `damaged` says anything against what is in the file. */
+  problem: "damaged" | "newer_version" | "no_access";
+  reason: string;
+  /** The file in use that holds the same household, if there is one. */
+  used: string | null;
+  /** What it was called before it was renamed, if that is known and free. */
+  old_name: string | null;
+  /** The timestamp of the newest snapshot that could replace it. */
+  snapshot: string | null;
+}
+
+export function listUnreadableFiles(): Promise<UnreadableFile[]> {
+  return invoke<UnreadableFile[]>("list_unreadable_files");
+}
+
+/** Only `planStore.restoreUnreadableFile` should call this, because what is
+ * on screen has to be read again after. */
+export function restoreUnreadableFile(file: string, timestamp: string): Promise<void> {
+  return invoke<void>("restore_unreadable_file", { file, timestamp });
+}
+
 /** The household behind a scenario: its people, accounts, and the dated
  * balance observations every scenario of that household projects from.
  *
@@ -215,7 +254,9 @@ export type RateTarget =
 export interface RateChange {
   target: RateTarget;
   amount: number;
-  apply_to_siblings: boolean;
+  /** The sibling scenarios to write it into as well. The backend writes one
+   * only if its figure still matches the one being replaced. */
+  sibling_ids: string[];
 }
 
 /** What the Refresh screen sends back (#111). A command-only input shape
@@ -252,6 +293,8 @@ export function engineVersion(): Promise<string> {
 // here like any other command wrapper's shape.
 export interface StorageInfo {
   effective_dir: string;
+  /** The folder should be there and isn't. False on a first launch. */
+  missing: boolean;
   is_default: boolean;
   default_dir: string;
 }
@@ -264,8 +307,22 @@ export function chooseStorageDir(): Promise<string | null> {
   return invoke<string | null>("choose_storage_dir");
 }
 
-export function setStorageDir(path: string): Promise<void> {
-  return invoke<void>("set_storage_dir", { path });
+/** What a change of folder did — `migrate::StorageChange`. `unchanged`: it is
+ * the folder already in use. `opened_existing`: it had plans, and nothing was
+ * copied; `opened_without_tax_figures` is the same with the built-in figures
+ * in force. `copied`: it had none, and received a copy of the current ones.
+ * `nothing_to_copy`: it had none, and neither did the folder left. */
+export type StorageChange =
+  | "unchanged"
+  | "opened_existing"
+  | "opened_without_tax_figures"
+  | "copied"
+  | "nothing_to_copy";
+
+/** Only `planStore.changeStorageDir` should call this: a pending edit has to
+ * be saved before the folder changes, and everything reloaded after. */
+export function setStorageDir(path: string): Promise<StorageChange> {
+  return invoke<StorageChange>("set_storage_dir", { path });
 }
 
 export function revealStorageDir(): Promise<void> {
@@ -327,4 +384,19 @@ export function exportTextFile(
  * picker. */
 export function exportReportPdf(suggestedName: string): Promise<string | null> {
   return invoke<string | null>("export_report_pdf", { suggestedName });
+}
+
+/** Calls `onQuit` whenever something asks the app to quit. Until this is
+ * called the app quits without asking; after it, the app waits for
+ * `answerQuit`, for up to five seconds (`src-tauri/src/quit.rs`). */
+export function watchQuit(onQuit: () => void): Promise<void> {
+  const channel = new Channel<null>();
+  channel.onmessage = onQuit;
+  return invoke<void>("watch_quit", { onQuit: channel });
+}
+
+/** Quits, or says the app is staying open for now, which stops the limit.
+ * True after an earlier false still quits. */
+export function answerQuit(quit: boolean): Promise<void> {
+  return invoke<void>("answer_quit", { quit });
 }

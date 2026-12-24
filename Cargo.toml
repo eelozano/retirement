@@ -13,3 +13,14 @@ ts-rs = { version = "10", features = ["serde-compat"] }
 rand = "0.8"
 rand_distr = "0.4"
 rayon = "1"
+
+# A development build compiles the engine optimized, so `pnpm demo` and
+# `pnpm tauri dev` run Monte Carlo at close to release speed (#283).
+# Everything else stays unoptimized, and release builds are unchanged. The
+# cost is that stepping through the engine in a debugger is harder.
+[profile.dev.package.engine]
+opt-level = 3
+
+# Tests stay unoptimized: they run no faster optimized, and build much slower.
+[profile.test.package.engine]
+opt-level = 0

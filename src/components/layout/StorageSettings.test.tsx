@@ -29,6 +29,7 @@ const PATH = "/Users/me/Documents/Retirement Planner/tax-figures.yaml";
 beforeEach(() => {
   vi.mocked(api.getStorageInfo).mockResolvedValue({
     effective_dir: "/Users/me/Documents/Retirement Planner",
+    missing: false,
     is_default: true,
     default_dir: "/Users/me/Documents/Retirement Planner",
   });
@@ -43,7 +44,14 @@ describe("StorageSettings tax figures", () => {
       built_in: FIGURES,
       error: null,
     });
-    render(<StorageSettings open onClose={() => {}} />);
+    render(
+      <StorageSettings
+        open
+        onClose={() => {}}
+        locationNotice={null}
+        onLocationNotice={() => {}}
+      />,
+    );
 
     expect(await screen.findByText(PATH)).toBeInTheDocument();
     expect(
@@ -59,7 +67,14 @@ describe("StorageSettings tax figures", () => {
       built_in: FIGURES,
       error: "tax-figures.yaml: contribution_limits.ira must be zero or more, not -5",
     });
-    render(<StorageSettings open onClose={() => {}} />);
+    render(
+      <StorageSettings
+        open
+        onClose={() => {}}
+        locationNotice={null}
+        onLocationNotice={() => {}}
+      />,
+    );
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("built-in 2026 figures are in force");
@@ -74,7 +89,14 @@ describe("StorageSettings tax figures", () => {
       built_in: FIGURES,
       error: null,
     });
-    render(<StorageSettings open onClose={() => {}} />);
+    render(
+      <StorageSettings
+        open
+        onClose={() => {}}
+        locationNotice={null}
+        onLocationNotice={() => {}}
+      />,
+    );
 
     await user.click(await screen.findByRole("button", { name: "Edit figures…" }));
     expect(await screen.findByLabelText("Tax year")).toHaveValue(2026);

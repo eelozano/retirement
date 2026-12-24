@@ -3,7 +3,7 @@ import type { GrowthRule } from "../../types/generated/GrowthRule";
 import type { Plan } from "../../types/generated/Plan";
 import type { YearMonth } from "../../types/generated/YearMonth";
 import { oneTimeMonth, oneTimeName } from "../inputs/accountContribution";
-import { boundaryPhrase } from "../inputs/streamBoundary";
+import { boundaryPhrase, boundaryResolvedDate } from "../inputs/streamBoundary";
 
 // Which figures in a scenario are **rates**, and what an untouched one means
 // once the projection's start has moved (#111).
@@ -16,11 +16,16 @@ import { boundaryPhrase } from "../inputs/streamBoundary";
 // user keeps, grows, or retypes it. Keep is the default: raises are discrete,
 // and typing the new figure is the honest act.
 //
+// Some listed figures are not re-stated by the move at all: a flat amount, and
+// a pension not yet paying. The engine pays the same dollars for those wherever
+// the plan starts, so they are kept or retyped and never grown (#279) — see
+// `fixedReason`.
+//
 // What is *not* listed is intent, which is not denominated in dollars of any
 // month and so cannot go stale: a percent of salary, a federal maximum, a
 // step-up, a claiming age, an allocation.
 
-/** One start-dollar figure the Refresh screen lists. */
+/** One dollar figure the Refresh screen lists. */
 export interface RateEntry {
   /** Stable across renders and unique within a plan — React key and the id
    * the screen's per-row state is held under. */
@@ -33,6 +38,10 @@ export interface RateEntry {
   /** The figure as stored, in the *old* start's dollars. */
   amount: number;
   growth: GrowthRule;
+  /** The month of a pension's first payment, which its amount is quoted at.
+   * `null` for everything else, and for a pension that starts with the plan,
+   * whose amount is in start dollars like any other stream's. */
+  firstPayment: YearMonth | null;
 }
 
 /** Person's name, or the household, for a row's `detail` line. */
@@ -62,6 +71,12 @@ export function listRates(plan: Plan): RateEntry[] {
     )}`,
     amount: stream.annual_amount,
     growth: stream.growth,
+    firstPayment:
+      stream.kind === "Pension"
+        ? typeof stream.start === "object" && "Date" in stream.start
+          ? stream.start.Date
+          : (boundaryResolvedDate(stream.start, plan) ?? null)
+        : null,
   }));
 
   for (const account of plan.accounts) {
@@ -83,6 +98,7 @@ export function listRates(plan: Plan): RateEntry[] {
           : `${ownerName(plan, account.owner)} · ${window}`,
         amount: entry.rule.FlatAmount.amount,
         growth: entry.rule.FlatAmount.growth,
+        firstPayment: null,
       });
     }
     // A sale price or an inheritance is exactly the kind of figure a sitting
@@ -96,10 +112,60 @@ export function listRates(plan: Plan): RateEntry[] {
         detail: `One-time · into ${account.name} · ${boundaryPhrase(entry.date, plan)}`,
         amount: entry.amount,
         growth: entry.growth,
+        firstPayment: null,
       });
     }
   }
   return rates;
+}
+
+/**
+ * Why the engine pays the same dollars for this figure when the plan starts in
+ * `start` as it did before, or `null` when moving the start re-states it. A
+ * fixed figure has lost no purchasing power to the move, and growing it would
+ * only raise it.
+ *
+ * - `flat`: it doesn't grow ("Nothing (flat)", a pension with no COLA, a rate
+ *   of zero), so the stored number is the number paid.
+ * - `unpaid-pension`: its amount is the first payment and its COLA counts from
+ *   there, not from the plan's start (`sim::growth_anchor`). Once in payment
+ *   it is in start dollars like any other stream.
+ */
+export function fixedReason(
+  rate: RateEntry,
+  start: YearMonth,
+): "flat" | "unpaid-pension" | null {
+  const { growth, firstPayment } = rate;
+  if (growth === "None" || (typeof growth === "object" && growth.Fixed === 0)) {
+    return "flat";
+  }
+  if (firstPayment && monthIndex(firstPayment) >= monthIndex(start)) {
+    return "unpaid-pension";
+  }
+  return null;
+}
+
+/**
+ * The other scenarios a changed figure can be copied into: those holding the
+ * same amount for the same entry — the backend checks that again — and, when
+ * the new amount is the old one grown for inflation, only those whose own
+ * entry the move re-states. `heldFixed` counts the ones left out for that.
+ */
+export function siblingsToUpdate(
+  rate: RateEntry,
+  siblings: Plan[],
+  start: YearMonth,
+  growing: boolean,
+): { ids: string[]; heldFixed: number } {
+  const ids: string[] = [];
+  let heldFixed = 0;
+  for (const sibling of siblings) {
+    const theirs = listRates(sibling).find((r) => r.key === rate.key);
+    if (!theirs || theirs.amount !== rate.amount) continue;
+    if (growing && fixedReason(theirs, start)) heldFixed++;
+    else ids.push(sibling.id);
+  }
+  return { ids, heldFixed };
 }
 
 /**
@@ -114,11 +180,11 @@ export function oneTimeSkippedBy(
   from: YearMonth,
   to: YearMonth,
 ): { key: string; name: string; account: string; month: YearMonth }[] {
-  const index = (m: YearMonth) => m.year * 12 + (m.month - 1);
   return plan.accounts.flatMap((account) =>
     account.one_time_contributions.flatMap((entry) => {
       const month = oneTimeMonth(entry, plan);
-      if (!month || index(month) < index(from) || index(month) >= index(to)) return [];
+      if (!month || monthIndex(month) < monthIndex(from)) return [];
+      if (monthIndex(month) >= monthIndex(to)) return [];
       return [
         {
           key: `${account.id}:${entry.id}`,
@@ -131,9 +197,11 @@ export function oneTimeSkippedBy(
   );
 }
 
+const monthIndex = (m: YearMonth) => m.year * 12 + (m.month - 1);
+
 /** Whole months from `from` to `to`, clamped at zero. */
 export function monthsBetween(from: YearMonth, to: YearMonth): number {
-  return Math.max(0, (to.year - from.year) * 12 + (to.month - from.month));
+  return Math.max(0, monthIndex(to) - monthIndex(from));
 }
 
 /**
@@ -165,7 +233,7 @@ export function refreshMonths(asOf: YearMonth, now: Date): YearMonth[] {
   const current: YearMonth = { year: now.getFullYear(), month: now.getMonth() + 1 };
   const months: YearMonth[] = [];
   for (let i = 0; i <= monthsBetween(asOf, current); i++) {
-    const index = asOf.year * 12 + (asOf.month - 1) + i;
+    const index = monthIndex(asOf) + i;
     months.push({ year: Math.floor(index / 12), month: (index % 12) + 1 });
   }
   return months.reverse();

@@ -4,13 +4,21 @@
 //! the user has pointed the plans directory. This is what makes the plans
 //! directory itself relocatable without a bootstrapping chicken-and-egg
 //! problem: the app always knows where to look for this file first.
+//!
+//! A damaged settings file must not be mistaken for a missing one (#243).
+//! Missing is a new install, and gets the defaults. Damaged means the user
+//! chose things we can no longer see, the plans folder above all, so the
+//! backup stands in; and with neither readable nothing is assumed and
+//! nothing is written.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 const SETTINGS_FILE: &str = "settings.json";
+const BACKUP_FILE: &str = "settings.json.bak";
 
 /// Environment variable that relocates *all* app state — settings and plans
 /// alike — under one throwaway root. Set it and the app never reads or
@@ -56,11 +64,48 @@ fn settings_path(config_dir: &Path) -> PathBuf {
     config_dir.join(SETTINGS_FILE)
 }
 
-fn read(config_dir: &Path) -> SettingsFile {
-    fs::read_to_string(settings_path(config_dir))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn backup_path(config_dir: &Path) -> PathBuf {
+    config_dir.join(BACKUP_FILE)
+}
+
+/// One settings file, or `None` when there is none.
+fn read_file(path: &Path) -> Result<Option<SettingsFile>, String> {
+    match fs::read_to_string(path) {
+        Ok(json) => serde_json::from_str(&json)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The settings in force: the defaults on a new install, and the backup's
+/// when settings.json is there but can't be read.
+fn read(config_dir: &Path) -> Result<SettingsFile, String> {
+    let path = settings_path(config_dir);
+    match read_file(&path) {
+        Ok(found) => Ok(found.unwrap_or_default()),
+        Err(error) => match read_file(&backup_path(config_dir)) {
+            Ok(Some(backup)) => Ok(backup),
+            _ => Err(format!(
+                "The settings file can't be read, and there is no backup that can, so \
+                 the app doesn't know which folder your plans are in. Nothing was \
+                 changed. Repair {path}, or delete it to start from the default folder, \
+                 then reopen the app. ({error})",
+                path = path.display()
+            )),
+        },
+    }
+}
+
+/// Writes `contents` to a temporary file and renames it over `path`, so a
+/// crash leaves the old file or the new one, never part of one.
+fn replace(path: &Path, contents: &str) -> Result<(), String> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, contents).map_err(|e| format!("writing {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("replacing {}: {e}", path.display()))
 }
 
 fn write(config_dir: &Path, settings: &SettingsFile) -> Result<(), String> {
@@ -68,8 +113,16 @@ fn write(config_dir: &Path, settings: &SettingsFile) -> Result<(), String> {
         .map_err(|e| format!("creating {}: {e}", config_dir.display()))?;
     let json =
         serde_json::to_string_pretty(settings).map_err(|e| format!("serializing settings: {e}"))?;
-    fs::write(settings_path(config_dir), json)
-        .map_err(|e| format!("writing {}: {e}", settings_path(config_dir).display()))
+    replace(&settings_path(config_dir), &json)?;
+    // A second copy of these settings, not of the ones before them: an older
+    // one could name a folder the plans have since moved from. The settings
+    // are saved by now, so failing here is not an error, but a backup left
+    // out of date is removed.
+    let backup = backup_path(config_dir);
+    if replace(&backup, &json).is_err() {
+        let _ = fs::remove_file(&backup);
+    }
+    Ok(())
 }
 
 /// The default plans directory: `<Documents>/Retirement Planner`, or on
@@ -88,15 +141,48 @@ pub fn default_plans_dir(
 }
 
 /// The plans directory actually in effect: the user's explicit choice if
-/// one has been set, else `default`.
-pub fn effective_plans_dir(config_dir: &Path, default: &Path) -> PathBuf {
-    read(config_dir)
+/// one has been set, else `default`. An error when the settings can't be
+/// read, so no command goes on to work in a folder the user may have left.
+///
+/// The folder itself may be missing. Anything that reads or writes plans
+/// wants `existing_plans_dir`.
+pub fn effective_plans_dir(config_dir: &Path, default: &Path) -> Result<PathBuf, String> {
+    Ok(read(config_dir)?
         .plans_dir
-        .unwrap_or_else(|| default.to_path_buf())
+        .unwrap_or_else(|| default.to_path_buf()))
+}
+
+/// `effective_plans_dir`, refused when that folder should be there and isn't
+/// (#242). Recreating it would hide that the plans are on a drive that isn't
+/// connected, or in a folder that was renamed.
+pub fn existing_plans_dir(config_dir: &Path, default: &Path) -> Result<PathBuf, String> {
+    let dir = effective_plans_dir(config_dir, default)?;
+    if plans_dir_missing(config_dir, &dir)? {
+        return Err(format!(
+            "The folder your plans are kept in is missing: {}. It may be on a drive that \
+             isn't connected, or have been moved or renamed. Nothing was created or changed.",
+            dir.display()
+        ));
+    }
+    Ok(dir)
+}
+
+/// Whether `dir`, the plans directory in effect, has gone missing. On a first
+/// launch it isn't there yet, which is not the same thing.
+pub fn plans_dir_missing(config_dir: &Path, dir: &Path) -> Result<bool, String> {
+    let gone = matches!(fs::metadata(dir), Err(e) if e.kind() == io::ErrorKind::NotFound);
+    Ok(gone && used_before(config_dir)?)
+}
+
+/// Whether the app has had plans on this machine: the user chose a folder
+/// for them, or has opened one.
+pub fn used_before(config_dir: &Path) -> Result<bool, String> {
+    let settings = read(config_dir)?;
+    Ok(settings.plans_dir.is_some() || settings.active_plan_id.is_some())
 }
 
 pub fn set_plans_dir(config_dir: &Path, dir: &Path) -> Result<(), String> {
-    let mut settings = read(config_dir);
+    let mut settings = read(config_dir)?;
     settings.plans_dir = Some(dir.to_path_buf());
     write(config_dir, &settings)
 }
@@ -104,11 +190,11 @@ pub fn set_plans_dir(config_dir: &Path, dir: &Path) -> Result<(), String> {
 /// The scenario to show on launch, if one has been chosen; `None` defers to
 /// `load_plan`'s default (the first stored plan, or none at all).
 pub fn active_plan_id(config_dir: &Path) -> Option<String> {
-    read(config_dir).active_plan_id
+    read(config_dir).ok().and_then(|s| s.active_plan_id)
 }
 
 pub fn set_active_plan_id(config_dir: &Path, id: &str) -> Result<(), String> {
-    let mut settings = read(config_dir);
+    let mut settings = read(config_dir)?;
     settings.active_plan_id = Some(id.to_string());
     write(config_dir, &settings)
 }
@@ -146,13 +232,14 @@ pub const MIN_MONTE_CARLO_PATHS: u32 = 100;
 /// the default lives here rather than being duplicated in the frontend.
 pub fn monte_carlo_paths(config_dir: &Path) -> u32 {
     read(config_dir)
-        .monte_carlo_paths
+        .ok()
+        .and_then(|s| s.monte_carlo_paths)
         .map(clamp_monte_carlo_paths)
         .unwrap_or(DEFAULT_MONTE_CARLO_PATHS)
 }
 
 pub fn set_monte_carlo_paths(config_dir: &Path, paths: u32) -> Result<(), String> {
-    let mut settings = read(config_dir);
+    let mut settings = read(config_dir)?;
     settings.monte_carlo_paths = Some(clamp_monte_carlo_paths(paths));
     write(config_dir, &settings)
 }
@@ -234,7 +321,7 @@ mod tests {
     fn effective_dir_falls_back_to_default_when_unset() {
         let config = TempDir::new("unset");
         let default = PathBuf::from("/default/plans");
-        assert_eq!(effective_plans_dir(&config.0, &default), default);
+        assert_eq!(effective_plans_dir(&config.0, &default).unwrap(), default);
     }
 
     #[test]
@@ -244,7 +331,106 @@ mod tests {
         let chosen = PathBuf::from("/custom/plans");
 
         set_plans_dir(&config.0, &chosen).unwrap();
-        assert_eq!(effective_plans_dir(&config.0, &default), chosen);
+        assert_eq!(effective_plans_dir(&config.0, &default).unwrap(), chosen);
+    }
+
+    /// Keeps the first half of the file, as a write cut off partway would.
+    fn truncate(path: &Path) {
+        let json = fs::read_to_string(path).unwrap();
+        fs::write(path, &json[..json.len() / 2]).unwrap();
+    }
+
+    fn in_use(config: &TempDir) -> Result<PathBuf, String> {
+        effective_plans_dir(&config.0, Path::new("/default/plans"))
+    }
+
+    #[test]
+    fn a_truncated_settings_file_keeps_the_chosen_folder() {
+        let config = TempDir::new("truncated");
+        // Moved twice, and damaged straight after the second move: the
+        // backup has to name the folder the plans are in now, not the one
+        // they were in before.
+        set_plans_dir(&config.0, Path::new("/first/plans")).unwrap();
+        set_plans_dir(&config.0, Path::new("/custom/plans")).unwrap();
+        truncate(&settings_path(&config.0));
+
+        assert_eq!(in_use(&config).unwrap(), PathBuf::from("/custom/plans"));
+    }
+
+    #[test]
+    fn a_save_after_falling_back_keeps_what_the_backup_held() {
+        let config = TempDir::new("fallback-save");
+        set_plans_dir(&config.0, Path::new("/custom/plans")).unwrap();
+        set_active_plan_id(&config.0, "sell-the-home").unwrap();
+        // A crash can also leave the file empty.
+        fs::write(settings_path(&config.0), "").unwrap();
+
+        set_monte_carlo_paths(&config.0, 10_000).unwrap();
+
+        // Repaired from the backup, which was not overwritten by the damage.
+        for path in [settings_path(&config.0), backup_path(&config.0)] {
+            let saved = read_file(&path).unwrap().unwrap();
+            assert_eq!(saved.plans_dir, Some(PathBuf::from("/custom/plans")));
+            assert_eq!(saved.active_plan_id.as_deref(), Some("sell-the-home"));
+            assert_eq!(saved.monte_carlo_paths, Some(10_000));
+        }
+    }
+
+    /// With and without a backup: an install from before there was one has
+    /// none until it next saves.
+    #[test]
+    fn settings_that_cannot_be_read_are_reported_and_left_alone() {
+        for backup in [None, Some("{\"plans_dir\": ")] {
+            let config = TempDir::new("unreadable");
+            fs::write(settings_path(&config.0), "{\"plans_dir\": \"/cus").unwrap();
+            if let Some(json) = backup {
+                fs::write(backup_path(&config.0), json).unwrap();
+            }
+
+            let error = in_use(&config).unwrap_err();
+            assert!(error.contains("can't be read"), "{error}");
+            assert!(error.contains("settings.json"), "{error}");
+
+            assert!(set_plans_dir(&config.0, Path::new("/other")).is_err());
+            assert!(set_active_plan_id(&config.0, "sell-the-home").is_err());
+            assert!(set_monte_carlo_paths(&config.0, 10_000).is_err());
+            assert_eq!(
+                fs::read_to_string(settings_path(&config.0)).unwrap(),
+                "{\"plans_dir\": \"/cus"
+            );
+            assert_eq!(
+                fs::read_to_string(backup_path(&config.0)).ok().as_deref(),
+                backup
+            );
+        }
+    }
+
+    /// No settings file is a new install, whatever else is in the folder.
+    #[test]
+    fn a_missing_settings_file_is_a_new_install() {
+        let config = TempDir::new("missing");
+        let never_made = config.0.join("config");
+        let default = PathBuf::from("/default/plans");
+        assert_eq!(effective_plans_dir(&never_made, &default).unwrap(), default);
+
+        // Deleting settings.json to start over is not undone by the backup.
+        set_plans_dir(&config.0, Path::new("/custom/plans")).unwrap();
+        fs::remove_file(settings_path(&config.0)).unwrap();
+        assert_eq!(in_use(&config).unwrap(), default);
+    }
+
+    #[test]
+    fn a_save_leaves_the_file_and_its_backup_and_nothing_else() {
+        let config = TempDir::new("files");
+        set_active_plan_id(&config.0, "sell-the-home").unwrap();
+        set_active_plan_id(&config.0, "base-plan").unwrap();
+
+        let mut names: Vec<String> = fs::read_dir(&config.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, [SETTINGS_FILE, BACKUP_FILE]);
     }
 
     #[test]
@@ -300,7 +486,7 @@ mod tests {
         set_monte_carlo_paths(&config.0, 10_000).unwrap();
 
         assert_eq!(
-            effective_plans_dir(&config.0, &PathBuf::from("/default")),
+            effective_plans_dir(&config.0, &PathBuf::from("/default")).unwrap(),
             chosen
         );
         assert_eq!(active_plan_id(&config.0), Some("sell-the-home".to_string()));
@@ -321,8 +507,34 @@ mod tests {
         set_plans_dir(&config.0, &chosen).unwrap();
         set_active_plan_id(&config.0, "sell-the-home").unwrap();
         assert_eq!(
-            effective_plans_dir(&config.0, &PathBuf::from("/default")),
+            effective_plans_dir(&config.0, &PathBuf::from("/default")).unwrap(),
             chosen
         );
+    }
+
+    /// #242: a first launch, a chosen folder that has gone, and a default
+    /// one that has, told apart.
+    #[test]
+    fn a_folder_is_missing_only_once_the_app_has_been_used() {
+        let config = TempDir::new("missing-folder");
+        let default = config.0.join("Documents").join("Retirement Planner");
+        let ask = || existing_plans_dir(&config.0, &default);
+
+        assert_eq!(ask().unwrap(), default, "a first launch");
+        assert!(!used_before(&config.0).unwrap());
+
+        set_active_plan_id(&config.0, "base-plan").unwrap();
+        assert!(ask().unwrap_err().contains("Retirement Planner"));
+
+        let chosen = config.0.join("Drive").join("Plans");
+        set_plans_dir(&config.0, &chosen).unwrap();
+        let error = ask().unwrap_err();
+        assert!(error.contains(&chosen.display().to_string()), "{error}");
+        assert!(plans_dir_missing(&config.0, &chosen).unwrap());
+        assert!(!config.0.join("Drive").exists(), "asking creates nothing");
+
+        fs::create_dir_all(&chosen).unwrap();
+        assert_eq!(ask().unwrap(), chosen);
+        assert!(!plans_dir_missing(&config.0, &chosen).unwrap());
     }
 }

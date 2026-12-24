@@ -28,6 +28,7 @@ vi.mock("../lib/api", () => ({
   getMonteCarloLimits: vi.fn(),
   restoreSnapshot: vi.fn(),
   refreshHousehold: vi.fn(),
+  setStorageDir: vi.fn(),
 }));
 
 import * as api from "../lib/api";
@@ -136,6 +137,8 @@ beforeEach(() => {
     monteCarloPaths: null,
     projecting: false,
     error: null,
+    saveState: "saved",
+    unsavedPrompt: null,
     realDollars: false,
   });
 });
@@ -847,5 +850,188 @@ describe("deleteScenario", () => {
     await usePlanStore.getState().deleteScenario("a");
 
     expect(usePlanStore.getState().plan?.id).toBe("b");
+  });
+});
+
+// #239. The backend resolves the storage folder afresh on every call, so what
+// matters here is which side of the switch each call lands on.
+describe("changeStorageDir", () => {
+  /** Two folders holding a plan with the same id, and a backend that reads
+   * and writes whichever is in use. `wrote` lists every save, by folder. */
+  function twoFolders() {
+    const folders: Record<string, Plan | null> = {
+      "/old": makePlan({ name: "Old folder" }),
+      "/new": makePlan({ name: "New folder" }),
+      "/empty": null,
+    };
+    let inUse = "/old";
+    const wrote: string[] = [];
+
+    vi.mocked(api.listPlans).mockImplementation(async () => {
+      const plan = folders[inUse];
+      return plan ? [planSummary(plan.id, plan.name)] : [];
+    });
+    vi.mocked(api.loadPlan).mockImplementation(async () => folders[inUse] ?? null);
+    vi.mocked(api.savePlan).mockImplementation(async (plan) => {
+      wrote.push(`${inUse}: ${plan.name}`);
+      folders[inUse] = plan;
+    });
+    vi.mocked(api.setStorageDir).mockImplementation(async (path) => {
+      if (path === inUse) return "unchanged";
+      inUse = path;
+      return "opened_existing";
+    });
+    vi.mocked(api.runProjection).mockResolvedValue(projection);
+    vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
+    vi.mocked(api.getPresets).mockResolvedValue(
+      null as unknown as Awaited<ReturnType<typeof api.getPresets>>,
+    );
+    vi.mocked(api.getMonteCarloPaths).mockResolvedValue(1000);
+    vi.mocked(api.getMonteCarloLimits).mockResolvedValue({
+      min_paths: 100,
+      max_paths: 100000,
+      auto_run_max_paths: 10000,
+    });
+    runMonteCarlo.mockResolvedValue(mcResult(0.9, 1000));
+    return { wrote, inUse: () => inUse };
+  }
+
+  const rename = (name: string) =>
+    usePlanStore.getState().updatePlan((draft) => {
+      draft.name = name;
+    });
+
+  it("shows the new folder's plans, and saves later edits only there", async () => {
+    const { wrote } = twoFolders();
+    await usePlanStore.getState().init();
+
+    expect(await usePlanStore.getState().changeStorageDir("/new")).toBe(
+      "opened_existing",
+    );
+
+    const state = usePlanStore.getState();
+    expect(state.plan?.name).toBe("New folder");
+    expect(state.scenarios.map((s) => s.name)).toEqual(["New folder"]);
+    expect(state.initialized).toBe(true);
+    expect(wrote).toEqual([]);
+
+    rename("Edited after");
+    await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
+    expect(wrote).toEqual(["/new: Edited after"]);
+  });
+
+  it("saves a pending edit to the old folder, and never to the new one", async () => {
+    const { wrote } = twoFolders();
+    await usePlanStore.getState().init();
+    rename("Edited before");
+
+    await usePlanStore.getState().changeStorageDir("/new");
+    await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
+
+    expect(wrote).toEqual(["/old: Edited before"]);
+    expect(usePlanStore.getState().plan?.name).toBe("New folder");
+  });
+
+  it("waits for a save already on its way before switching", async () => {
+    twoFolders();
+    await usePlanStore.getState().init();
+    const saving = deferred<void>();
+    vi.mocked(api.savePlan).mockReturnValueOnce(saving.promise);
+    rename("Edited before");
+    await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
+
+    const change = usePlanStore.getState().changeStorageDir("/new");
+    await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
+    expect(api.setStorageDir).not.toHaveBeenCalled();
+
+    saving.resolve();
+    await change;
+    expect(api.setStorageDir).toHaveBeenCalledWith("/new");
+    expect(api.savePlan).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an edit made while the folder is changing if it stays put", async () => {
+    const { wrote } = twoFolders();
+    await usePlanStore.getState().init();
+    const switching = deferred<api.StorageChange>();
+    vi.mocked(api.setStorageDir).mockReturnValueOnce(switching.promise);
+
+    const change = usePlanStore.getState().changeStorageDir("/old");
+    await vi.advanceTimersByTimeAsync(0);
+    rename("Typed meanwhile");
+    switching.resolve("unchanged");
+    await change;
+    await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
+
+    expect(usePlanStore.getState().plan?.name).toBe("Typed meanwhile");
+    expect(wrote).toEqual(["/old: Typed meanwhile"]);
+  });
+
+  it("never writes an edit made while the folder is changing into the new one", async () => {
+    const { wrote } = twoFolders();
+    await usePlanStore.getState().init();
+    const switching = deferred<api.StorageChange>();
+    vi.mocked(api.setStorageDir).mockReturnValueOnce(switching.promise);
+
+    const change = usePlanStore.getState().changeStorageDir("/new");
+    await vi.advanceTimersByTimeAsync(0);
+    rename("Typed during the copy");
+    await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
+    switching.resolve("copied");
+    await change;
+    await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
+    expect(wrote).toEqual([]);
+    // The old folder can no longer be written to, so the user is told.
+    expect(usePlanStore.getState().error).toMatch(/couldn't be kept/);
+
+    // Only while it is changing.
+    rename("Typed after");
+    await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
+    expect(wrote).toHaveLength(1);
+  });
+
+  it("keeps everything open when the folder is refused or is the same one", async () => {
+    const { wrote } = twoFolders();
+    await usePlanStore.getState().init();
+    const { plan } = usePlanStore.getState();
+
+    expect(await usePlanStore.getState().changeStorageDir("/old")).toBe("unchanged");
+    vi.mocked(api.setStorageDir).mockRejectedValueOnce("can't be read");
+    await expect(usePlanStore.getState().changeStorageDir("/new")).rejects.toBe(
+      "can't be read",
+    );
+
+    expect(usePlanStore.getState().plan).toBe(plan);
+    expect(api.loadPlan).toHaveBeenCalledTimes(1);
+    expect(wrote).toEqual([]);
+  });
+
+  it("still projects a pending edit when it stays put", async () => {
+    const { wrote } = twoFolders();
+    await usePlanStore.getState().init();
+    rename("Edited before");
+
+    await usePlanStore.getState().changeStorageDir("/old");
+    await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
+
+    expect(api.runProjection).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: "Edited before" }),
+    );
+    expect(usePlanStore.getState().projecting).toBe(false);
+    expect(new Set(wrote)).toEqual(new Set(["/old: Edited before"]));
+  });
+
+  it("has no plan open after a move to a folder without any", async () => {
+    const { wrote } = twoFolders();
+    await usePlanStore.getState().init();
+
+    await usePlanStore.getState().changeStorageDir("/empty");
+
+    const state = usePlanStore.getState();
+    expect(state.plan).toBeNull();
+    expect(state.projection).toBeNull();
+    expect(state.scenarios).toEqual([]);
+    expect(state.initialized).toBe(true);
+    expect(wrote).toEqual([]);
   });
 });

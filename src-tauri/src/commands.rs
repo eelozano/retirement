@@ -1,9 +1,9 @@
 //! Tauri IPC surface — a thin adapter over the engine and storage layers.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use engine::model::{Household, Plan, TaxFigures};
@@ -19,21 +19,46 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::{migrate, refresh, settings, storage, tax_figures};
 
-/// Plan ids already snapshotted into history this session, so the
+/// Household ids already snapshotted into history this session, so the
 /// once-per-session pre-edit snapshot (see `save_plan`) fires on the first
 /// save of a launch, not on every debounced autosave after that.
 #[derive(Default)]
 pub struct SnapshotState(Mutex<HashSet<String>>);
 
 impl SnapshotState {
-    /// Whether this is the first call for `id` since launch — and records it,
-    /// so every later call says `false`. The one gate `save_plan` and
-    /// `refresh_household` share, so a refresh followed by an edit is one
-    /// "how the plan looked when I sat down" entry, not two.
-    fn first_this_session(&self, id: &str) -> bool {
-        self.0.lock().unwrap().insert(id.to_string())
+    /// Snapshots the household holding scenario `id`, the first time since
+    /// launch that any of its scenarios is about to change. A snapshot is the
+    /// whole household, so one per scenario would fill its bounded history
+    /// with near-copies (#244).
+    ///
+    /// The one gate `save_plan` and `refresh_household` share, so a refresh
+    /// followed by an edit is one "how the plan looked when I sat down"
+    /// entry, not two. A delete and a restore take their own, every time.
+    fn snapshot_before_change(&self, base: &Path, id: &str) -> Result<(), String> {
+        let Ok((_, household)) = storage::household_of(base, id) else {
+            return Ok(());
+        };
+        if self.0.lock().unwrap().insert(household.id) {
+            storage::snapshot_plan(base, id)?;
+        }
+        Ok(())
+    }
+
+    /// Forgets every id, as at launch. The gate is keyed by id alone, and
+    /// another storage folder can hold a household with the same one, whose
+    /// first edit needs its own snapshot.
+    fn start_over(&self) {
+        self.0.lock().unwrap().clear();
     }
 }
+
+/// Held while a household file is read, changed and written back, by the three
+/// commands that do so off the main thread and can overlap (#249): `save_plan`,
+/// `delete_plan` and `restore_unreadable_file`. The others run on the main
+/// thread without it, and rely on the frontend sending them only once the last
+/// save and any delete or restore have ended (`leavePlan` in `planStore.ts`).
+#[derive(Default)]
+pub struct HouseholdWrites(Mutex<()>);
 
 /// The Monte Carlo run currently in flight, if any: its id and the handle
 /// that stops it. One slot, not a map — the app has one window and one
@@ -104,9 +129,17 @@ fn default_plans_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// Resolved effective plans base dir — the user's chosen location if one is
 /// set in settings.json, else the computed default. Replaces the old,
 /// hardcoded `app_data_dir`-only `data_dir`.
+///
+/// An error when that folder has gone missing (#242), which keeps every
+/// command that goes through here from recreating it.
 fn plans_base_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let default = default_plans_dir(app)?;
-    Ok(settings::effective_plans_dir(&config_dir(app)?, &default))
+    settings::existing_plans_dir(&config_dir(app)?, &default_plans_dir(app)?)
+}
+
+/// `plans_base_dir` whether or not the folder is there, for the two commands
+/// Settings needs to say where it was and to choose another.
+fn configured_base_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    settings::effective_plans_dir(&config_dir(app)?, &default_plans_dir(app)?)
 }
 
 /// The yearly tax figures every projection runs under, read fresh from the
@@ -198,16 +231,19 @@ pub async fn run_backtest_cohort(
 /// it is read before the migration rather than after.
 ///
 /// `None` means a fresh install (or a user who deleted every scenario), and
-/// the frontend shows the welcome screen. It deliberately does **not** mean
+/// the frontend shows the welcome screen, once `list_unreadable_files` has
+/// told it there is nothing it missed. It deliberately does **not** mean
 /// "invent a household": bootstrapping the example plan here was #103.
 #[tauri::command]
 pub fn load_plan(app: tauri::AppHandle) -> Result<Option<Plan>, String> {
     let base = plans_base_dir(&app)?;
-    let active = settings::active_plan_id(&config_dir(&app)?);
+    let config = config_dir(&app)?;
+    let active = settings::active_plan_id(&config);
     migrate::open_at_startup(
         &base,
         || Ok(legacy_data_dir(&app)?.join("plans")),
         active.as_deref(),
+        settings::used_before(&config)?,
     )
 }
 
@@ -290,22 +326,25 @@ pub fn create_sample_plan(app: tauri::AppHandle) -> Result<Plan, String> {
     storage::create_sample_plan(&plans_base_dir(&app)?, new_plan_start())
 }
 
-/// Saves a plan, snapshotting its pre-edit state into history first — but
-/// only on the first save of a given plan id since app launch. The store
+/// Saves a plan, snapshotting its household's pre-edit state into history
+/// first — but only on the first save for that household since app launch. The store
 /// autosaves on a debounce after every edit, so gating on session-once
 /// keeps each history entry meaning "how the plan looked when I sat down"
 /// rather than one entry per keystroke.
-#[tauri::command]
+///
+/// Off the main thread, where a disk that stops answering would freeze the
+/// app and even Cmd+Q with it (#249). The frontend sends one save at a time.
+#[tauri::command(async)]
 pub fn save_plan(
     app: tauri::AppHandle,
     state: tauri::State<SnapshotState>,
+    writes: tauri::State<HouseholdWrites>,
     plan: Plan,
 ) -> Result<(), String> {
     require_valid(&plan)?;
     let base = plans_base_dir(&app)?;
-    if state.first_this_session(&plan.id) {
-        storage::snapshot_plan(&base, &plan.id)?;
-    }
+    let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
+    state.snapshot_before_change(&base, &plan.id)?;
     storage::save_plan(&base, &plan)
 }
 
@@ -340,6 +379,37 @@ pub fn list_plans(app: tauri::AppHandle) -> Result<Vec<PlanSummary>, String> {
             sample: s.sample,
         })
         .collect())
+}
+
+/// Household files in the plans directory that the app is not using because
+/// another holds the same household, for the frontend to name (#241).
+#[tauri::command]
+pub fn list_ignored_files(app: tauri::AppHandle) -> Result<Vec<storage::IgnoredFile>, String> {
+    storage::ignored_files(&plans_base_dir(&app)?)
+}
+
+/// Household files in the plans directory that can't be opened, with the
+/// newest snapshot of each, for the frontend to name (#242).
+#[tauri::command]
+pub fn list_unreadable_files(
+    app: tauri::AppHandle,
+) -> Result<Vec<storage::UnreadableFile>, String> {
+    storage::unreadable_files(&plans_base_dir(&app)?)
+}
+
+/// Puts a snapshot in place of a file `list_unreadable_files` named. The
+/// damaged file goes to `.trash`. The caller reloads what it shows.
+///
+/// Off the main thread because it may have to wait for a save.
+#[tauri::command(async)]
+pub fn restore_unreadable_file(
+    app: tauri::AppHandle,
+    writes: tauri::State<HouseholdWrites>,
+    file: String,
+    timestamp: String,
+) -> Result<(), String> {
+    let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
+    storage::restore_unreadable(&plans_base_dir(&app)?, &file, &timestamp)
 }
 
 /// The household behind a scenario: its facts, and the month its balances
@@ -380,9 +450,17 @@ pub fn duplicate_plan(app: tauri::AppHandle, id: String, new_name: String) -> Re
 /// example household on first run could not get rid of it without first
 /// duplicating it. Deletion is still not destruction: deleting a household's
 /// last scenario moves its whole file to `.trash`, and deleting any other
-/// leaves the household's facts where they are.
-#[tauri::command]
-pub fn delete_plan(app: tauri::AppHandle, id: String) -> Result<(), String> {
+/// leaves the household's facts where they are. Both snapshot the household
+/// first, outside `SnapshotState`'s once-per-session gate.
+///
+/// Off the main thread because it may have to wait for a save.
+#[tauri::command(async)]
+pub fn delete_plan(
+    app: tauri::AppHandle,
+    writes: tauri::State<HouseholdWrites>,
+    id: String,
+) -> Result<(), String> {
+    let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
     storage::delete_plan(&plans_base_dir(&app)?, &id)
 }
 
@@ -428,9 +506,7 @@ pub fn refresh_household(
     request: refresh::RefreshRequest,
 ) -> Result<Plan, String> {
     let base = plans_base_dir(&app)?;
-    if state.first_this_session(&request.scenario_id) {
-        storage::snapshot_plan(&base, &request.scenario_id)?;
-    }
+    state.snapshot_before_change(&base, &request.scenario_id)?;
     refresh::refresh_household(&base, &request, new_plan_start())
 }
 
@@ -624,6 +700,8 @@ pub fn set_monte_carlo_paths(app: tauri::AppHandle, paths: u32) -> Result<(), St
 #[derive(Serialize)]
 pub struct StorageInfo {
     effective_dir: PathBuf,
+    /// The folder should be there and isn't; see `settings::plans_dir_missing`.
+    missing: bool,
     is_default: bool,
     default_dir: PathBuf,
 }
@@ -631,8 +709,9 @@ pub struct StorageInfo {
 #[tauri::command]
 pub fn get_storage_info(app: tauri::AppHandle) -> Result<StorageInfo, String> {
     let default_dir = default_plans_dir(&app)?;
-    let effective_dir = plans_base_dir(&app)?;
+    let effective_dir = configured_base_dir(&app)?;
     Ok(StorageInfo {
+        missing: settings::plans_dir_missing(&config_dir(&app)?, &effective_dir)?,
         is_default: effective_dir == default_dir,
         effective_dir,
         default_dir,
@@ -653,15 +732,22 @@ pub async fn choose_storage_dir(app: tauri::AppHandle) -> Result<Option<PathBuf>
     Ok(picked.and_then(|fp| fp.into_path().ok()))
 }
 
-/// Points plan storage at a new folder, copying any existing plans forward
-/// (never deleting the old copy — same copy-forward-only principle as the
-/// legacy migration in `load_plan`).
+/// Points plan storage at a new folder: see `migrate::change_storage_dir`,
+/// which decides whether the plans are copied there. The caller must save any
+/// pending edit first and reload everything after, because every command
+/// resolves the folder afresh.
 #[tauri::command]
-pub fn set_storage_dir(app: tauri::AppHandle, path: PathBuf) -> Result<(), String> {
-    let old_base = plans_base_dir(&app)?;
-    migrate::copy_yaml_dir(&old_base, &path)?;
-    tax_figures::copy(&old_base, &path)?;
-    settings::set_plans_dir(&config_dir(&app)?, &path)
+pub fn set_storage_dir(
+    app: tauri::AppHandle,
+    state: tauri::State<SnapshotState>,
+    path: PathBuf,
+) -> Result<migrate::StorageChange, String> {
+    let change =
+        migrate::change_storage_dir(&config_dir(&app)?, &configured_base_dir(&app)?, &path)?;
+    if change != migrate::StorageChange::Unchanged {
+        state.start_over();
+    }
+    Ok(change)
 }
 
 /// Opens a native folder picker and writes a timestamped copy of the whole
@@ -889,19 +975,101 @@ mod tests {
 
     // The once-per-session snapshot gate.
 
-    #[test]
-    fn the_first_save_of_a_plan_is_the_only_one_that_snapshots() {
-        let state = SnapshotState::default();
-        assert!(state.first_this_session("base-plan"));
-        assert!(!state.first_this_session("base-plan"));
-        assert!(!state.first_this_session("base-plan"));
+    struct TempBase(PathBuf);
+
+    impl TempBase {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "retirement-commands-test-{tag}-{}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            TempBase(dir)
+        }
+    }
+
+    impl Drop for TempBase {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn household(base: &Path) -> Plan {
+        storage::create_plan(base, engine::presets::seed_plan()).unwrap()
+    }
+
+    /// What `save_plan` does once the plan is valid.
+    fn edit(state: &SnapshotState, base: &Path, id: &str) {
+        let mut plan = storage::load_plan(base, id).unwrap();
+        plan.assumptions.inflation += 0.001;
+        state.snapshot_before_change(base, id).unwrap();
+        storage::save_plan(base, &plan).unwrap();
+    }
+
+    fn snapshots(base: &Path, id: &str) -> usize {
+        storage::list_snapshots(base, id).unwrap().len()
     }
 
     #[test]
-    fn each_plan_has_its_own_first_save() {
+    fn editing_every_scenario_of_a_household_takes_one_snapshot() {
+        let base = TempBase::new("one-per-household");
         let state = SnapshotState::default();
-        assert!(state.first_this_session("base-plan"));
-        assert!(state.first_this_session("retire-early"));
-        assert!(!state.first_this_session("retire-early"));
+        let mut ids = vec![household(&base.0).id];
+        for n in 2..=7 {
+            let name = format!("Scenario {n}");
+            ids.push(
+                storage::duplicate_plan(&base.0, "base-plan", &name)
+                    .unwrap()
+                    .id,
+            );
+        }
+
+        for id in &ids {
+            edit(&state, &base.0, id);
+            edit(&state, &base.0, id);
+        }
+
+        assert_eq!(snapshots(&base.0, "base-plan"), 1);
+    }
+
+    #[test]
+    fn each_household_has_its_own_first_change() {
+        let base = TempBase::new("two-households");
+        let state = SnapshotState::default();
+        let first = household(&base.0);
+        let second = household(&base.0);
+
+        edit(&state, &base.0, &first.id);
+        edit(&state, &base.0, &second.id);
+
+        assert_eq!(snapshots(&base.0, &first.id), 1);
+        assert_eq!(snapshots(&base.0, &second.id), 1);
+    }
+
+    #[test]
+    fn a_delete_takes_its_snapshot_after_the_session_has_one() {
+        let base = TempBase::new("delete-after-edit");
+        let state = SnapshotState::default();
+        household(&base.0);
+        let other = storage::duplicate_plan(&base.0, "base-plan", "Retire early").unwrap();
+        edit(&state, &base.0, "base-plan");
+
+        storage::delete_plan(&base.0, &other.id).unwrap();
+
+        assert_eq!(snapshots(&base.0, "base-plan"), 2);
+    }
+
+    #[test]
+    fn a_change_of_folder_makes_the_next_save_a_first_one_again() {
+        let base = TempBase::new("start-over");
+        let state = SnapshotState::default();
+        household(&base.0);
+        edit(&state, &base.0, "base-plan");
+
+        state.start_over();
+        edit(&state, &base.0, "base-plan");
+
+        assert_eq!(snapshots(&base.0, "base-plan"), 2);
     }
 }

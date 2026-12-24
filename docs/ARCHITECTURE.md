@@ -137,9 +137,11 @@ retirement/
 ├── package.json               # pnpm scripts: demo, check, app:build, …
 ├── crates/engine/
 │   ├── src/
-│   │   ├── lib.rs             # run_deterministic, run_monte_carlo(_with), tax_model()
+│   │   ├── lib.rs             # run_deterministic, run_monte_carlo(_with),
+│   │   │                      # run_backtest(_cohort), tax_model()
 │   │   ├── model/             # plan, person, account, stream, assumptions,
-│   │   │                      # strategy (StrategyRates), social_security,
+│   │   │                      # strategy (StrategyRates), drawdown (policy),
+│   │   │                      # social_security,
 │   │   │                      # tax_profile, tax_figures, household
 │   │   │                      # (facts/policy split, compose/decompose),
 │   │   │                      # validation, year_month, price_level (the
@@ -148,10 +150,12 @@ retirement/
 │   │   │                      # by migration)
 │   │   ├── sim/               # mod.rs (simulate: setup + the loop), period
 │   │   │                      # (the per-period steps), contributions,
+│   │   │                      # early_access (the early-withdrawal penalty),
 │   │   │                      # required_distributions, survivor,
 │   │   │                      # monte_carlo, historical (backtest),
 │   │   │                      # projection (snapshot types)
-│   │   ├── strategies/        # returns.rs, tax.rs, drawdown.rs (traits + impls)
+│   │   ├── strategies/        # returns.rs, tax.rs, drawdown.rs (traits + impls),
+│   │   │                      # phased.rs (PhasedDrawdown)
 │   │   ├── presets.rs         # index_to, rmd_age, Uniform Lifetime table,
 │   │   │                      # default assumptions, strategy stock shares,
 │   │   │                      # seed_plan, new_plan
@@ -161,13 +165,16 @@ retirement/
 │                              # per-feature tests
 ├── src-tauri/
 │   ├── src/
+│   │   ├── main.rs            # the binary: calls retirement_lib::run()
 │   │   ├── lib.rs             # command registration
 │   │   ├── commands.rs        # every #[tauri::command]
 │   │   ├── storage.rs         # household YAML I/O, compose/decompose at the edge
 │   │   ├── refresh.rs         # the balance-refresh sitting (#111)
+│   │   ├── quit.rs            # saves before quitting, by every route
 │   │   ├── tax_figures.rs     # tax-figures.yaml: load, save, copy
 │   │   ├── settings.rs        # settings.json; RETIREMENT_DATA_DIR
 │   │   ├── migrate.rs         # copy-forward migrations
+│   │   ├── released_files.rs  # test only: what released files project to
 │   │   └── pdf.rs             # macOS: headless paginated PDF of the report
 │   ├── tests/demo_fixtures.rs # generates and checks fixtures/demo/
 │   └── tauri.conf.json
@@ -175,6 +182,7 @@ retirement/
 │   ├── components/
 │   │   ├── layout/            # the shell (Dashboard, Rail, StatusBand), one
 │   │   │                      # screen per rail destination, WelcomeScreen,
+│   │   │                      # LoadFailedScreen, NoProjection,
 │   │   │                      # the Settings dialog and TaxFiguresEditor,
 │   │   │                      # ReportView
 │   │   ├── inputs/            # InputsScreen and its People / Accounts /
@@ -187,8 +195,9 @@ retirement/
 │   │                          # warnings, whatIf, returns, yearBoundary, …
 │   └── types/generated/       # ts-rs output — never hand-edited
 ├── fixtures/demo/             # the committed, invented demo household, its
-│                              # golden projections, and screens/: what the engine
-│                              # returns for it, as JSON the screen tests render
+│                              # golden projections, screens/: what the engine
+│                              # returns for it, as JSON the screen tests render,
+│                              # and released/: the file as each release shipped it
 ├── scripts/
 │   ├── warm-actool.sh         # release bundling workaround; see CLAUDE.md
 │   └── build-historical-data.mjs # ie_data.xls → crates/engine/data/
@@ -243,6 +252,13 @@ figure read off a statement — a balance, a birth month, how an account is
 invested today — is a household fact; a choice or an assumption is scenario
 policy. A balance is therefore written once however many scenarios exist,
 and two scenarios can differ only on the decisions being compared.
+
+Every save goes through `decompose`, and a save is not a reading: an account
+whose balance and cost basis both equal its newest observation keeps that
+observation, date included. A change to either is a correction to it — the
+observation is amended, not added to, and dated the household's `as_of`
+(#226). The comparison is with what is stored, so an edit and its undo saved
+one after the other leave the later date.
 
 ### The `Plan`
 
@@ -401,6 +417,9 @@ pub struct Assumptions {
     // Which accounts fund a shortfall, and in what order. Proportional is
     // the default and what every plan saved before it loads as.
     pub drawdown: DrawdownPolicy,
+    pub dividend_yield: f64,         // taxable accounts' yield, taxed as it arrives (#148)
+    // An assumed cut to Social Security; see "Social Security".
+    pub social_security_reduction: Option<SocialSecurityReduction>,
 }
 
 pub enum DrawdownPolicy { Proportional, Phased(Vec<DrawdownPhase>) }
@@ -543,7 +562,8 @@ pub trait DrawdownStrategy {
 }
 
 // Impls in the crate:
-//   ReturnModel       FixedReturns, StochasticReturns (seeded, per path)
+//   ReturnModel       FixedReturns, StochasticReturns (seeded, per path),
+//                     HistoricalReturns (one start year's record, per cohort)
 //   TaxModel          BracketTax (federal + state), SurvivorTax (two
 //                     BracketTax switching at a period index); FlatTax
 //                     survives only as a test fixture
@@ -1166,6 +1186,7 @@ pub struct PeriodSnapshot {
     pub surplus: f64,
     pub withdrawals: BTreeMap<AccountId, f64>,
     pub growth: f64,                          // market growth and savings interest (#61)
+    pub magi: f64,                            // ACA MAGI for the period (#186; see "Pre-Medicare healthcare is exogenous")
     pub net_worth: f64,
     pub deflator: f64,                        // price level at period start: divide flows by it
     pub deflator_end: f64,                    // at period end: divide balances and net worth by it
@@ -1214,7 +1235,7 @@ A backtest replays the plan against every start year in the bundled record (#178
 
 **What it returns.** `run_backtest` returns a `BacktestResult`: one `CohortSummary` per start year (status, the periods covered, the depletion period, net worth in plan-start dollars per period), the counts, the rate, and what each tier's mix compounded at after inflation over the whole record (`historical_real_return`, the figure the History screen holds against the plan's typed return). A cohort's figures are deflated by its own history, so two cohorts are both in today's dollars but not by the same road. `run_backtest_cohort` re-runs one start year for its ledger and returns a `CohortDetail`: the projection, cut to the covered periods, and a `MarketYear` per period (the historical year's stock, bond and CPI figures, and each strategy's blended return). Re-running is cheaper than shipping every cohort's projection over IPC.
 
-**Speed.** A replay of every start year on the demo plans takes 10–20 ms in a release build (a dev build runs the engine unoptimized, roughly 8× slower), so there is no progress channel or cancel.
+**Speed.** A replay of every start year on the demo plans takes 10–20 ms in a release build, and about the same in a development build: the workspace `Cargo.toml` compiles the engine optimized in development builds (`[profile.dev.package.engine]`, #283), so only the other crates run unoptimized. That speed is why there is no progress channel or cancel.
 
 **It reads far kinder than Monte Carlo, and that is mostly the inputs.** On the seed plan, every complete window succeeds while Monte Carlo reports 54%; the demo's "retire at 55 on a bridge" scenario is 69% historically against 27%. Over the record, history compounds at 6.4% *real* for the 80/20 mix, while the shipped Aggressive default is 6.35% *nominal*, 3.25% real after 3% inflation: about three points a year less, by design, because the defaults are a forecast and not a replay. Volatility drag widens the gap further, since Monte Carlo's median path compounds below its typed mean, and so does mean reversion, which history has and i.i.d. draws do not. Neither number is wrong. They answer "has this plan survived the past?" and "does it survive the future I typed?", and a screen showing both has to say which is which.
 
@@ -1229,22 +1250,27 @@ A backtest replays the plan against every start year in the bundled record (#178
 │                                    Settings → Plan storage moves it
 ├── tax-figures.yaml (+ .bak)        the yearly tax figures every household uses
 └── plans/
-    ├── <household id>.yaml (+ .bak) one household: facts and every scenario
-    ├── .history/<household id>/     a pre-edit snapshot per session, last 20 kept
+    ├── <household id>.yaml (+ .bak) one household: facts and every scenario (see "Storage and composition" for a renamed or copied file)
+    ├── .history/<household id>/     a snapshot before the first edit of a session (one per household) and before every delete and restore, last 20 kept
     ├── .refreshes/<household id>/   the household as it stood before each refresh,
     │                                named for the month it left; never pruned
-    ├── .trash/                      a household whose last scenario was deleted
+    ├── .trash/                      a household whose last scenario was deleted, a damaged file a snapshot replaced,
+    │                                and a .bak whose household file is gone
     ├── .v1/                         version-1 plan files, moved aside by #109
     └── migration-<date>.txt         what the v1 → v2 migration kept and dropped
 ```
 
-`settings.json` lives in the OS app-config directory: the plans-folder override, the active scenario id, and the Monte Carlo path count. `RETIREMENT_DATA_DIR` (`settings.rs`) relocates *all* of this under one root — settings under `<root>/config`, data at the root — and has to cover settings too, since `settings.json` is where a chosen plans location is recorded: redirecting only the plans folder would let the real settings point a demo run straight back at real data. `pnpm demo` sets it to a throwaway copy of `fixtures/demo/`.
+`settings.json` lives in the OS app-config directory: the plans-folder override, the active scenario id, and the Monte Carlo path count. It is written to a temporary file and renamed into place, with a second copy of the same settings in `settings.json.bak` (the same ones, not the previous version, which could name a folder the plans have since left). No file at all is a new install; a file that can't be read falls back to the copy, and if that can't be read either, every command that needs the plans folder fails with a message saying so, which the app opens on (`LoadFailedScreen`, section 6), and nothing is written (#243). A plans folder that should be there and isn't fails every command the same way (`settings::existing_plans_dir`), so nothing recreates it, the tax-figures file included; it should be there once the user has chosen a folder or opened a plan, which is what tells it from a first launch (#242). `RETIREMENT_DATA_DIR` (`settings.rs`) relocates *all* of this under one root — settings under `<root>/config`, data at the root — and has to cover settings too, since `settings.json` is where a chosen plans location is recorded: redirecting only the plans folder would let the real settings point a demo run straight back at real data. `pnpm demo` sets it to a throwaway copy of `fixtures/demo/`.
 
-Moving the storage folder copies the household files forward, and the tax-figures file too unless the destination already has one of its own, which may be the user's and is left alone. Legacy pre-#13 JSON plans in the old app-data folder are copied forward on first launch (copy, never delete), and version-1 plan files become version-2 households (#109), with the originals moved to `.v1/`.
+"Change location…" (`migrate::change_storage_dir`) never writes to a file that already exists (#239). The folder already in use, compared by resolved path, is a no-op. One that already has plans is opened as it is and nothing is copied, tax figures included, so the ones in that folder apply, or the built-in ones if it has none; if none of its plans can be read, it is refused, unless the folder in use opens no plan either, so there is nothing to stay with (#242). Only a folder without plans receives a copy of the household files, of each household's `.history` and `.refreshes` folders (matched by id, #244), and of the tax-figures file unless it has its own. A folder emptied of plans may still keep history under an arriving id; that belongs to another household, so it is renamed to `<id>.before-<timestamp>` rather than merged. `.trash` stays behind. The plan files are copied after everything else, so a copy cut short by the app being killed leaves a folder that still has no plans and is copied to afresh when chosen again. The setting is written last, and a copy that fails partway is undone, so the app stays with the old folder. Around the switch, `planStore.changeStorageDir` first settles any unsaved edit in the old folder, as every action that leaves the plan does (section 6); afterwards it empties the store and runs `init` again, because every command resolves the folder afresh. Legacy pre-#13 JSON plans in the old app-data folder are copied forward on first launch only, never into a folder the app has used (copy, never delete), and version-1 plan files become version-2 households (#109), with the originals moved to `.v1/`.
 
 ### Storage and composition (`storage.rs`)
 
-Every plan command still takes and returns a `Plan`; `storage` composes one out of its household on the way out and decomposes it back on the way in. Files are keyed by the household's stable `id`, written atomically with a `.bak`, and `schema_version` is checked on load. Saving also fills siblings in: a scenario with no policy for an entity the save has gets a copy of the saved scenario's, and one for an entity the save no longer has is pruned — so an account opened in one scenario exists in all of them, at the policy it was opened with, and `compose` never has to invent a retirement date. Duplicating a scenario copies its *policy*; the balances are shared, not duplicated. A snapshot is the whole household file, so restoring one brings back the balances and every scenario together, and snapshots the current state first so the restore is itself undoable.
+Every plan command still takes and returns a `Plan`; `storage` composes one out of its household on the way out and decomposes it back on the way in. Files are keyed by the household's stable `id`, written atomically with a `.bak`, and `schema_version` is checked on load. A new id is never one that names a folder in `.history` or `.refreshes`, even with its household deleted or unreadable: the new household would list the old one's snapshots, and restoring one would replace it (#244).
+
+Only one file per household is in use, because a file can be duplicated outside the app (#241): the one named `<id>.yaml`, which is the only name the app gives. If none is, the one written last is used, and among copies of the same moment the shortest name, so a household whose file was renamed still opens. Changes are written back to the file the household was read from, never to a second one, and so are its snapshots, pre-refresh copies and move to `.trash`. The other files are never written to; `list_ignored_files` returns them and the shell names them on screen, saying so when one was written later than the file in use and differs from it. A copy of the storage folder keeps each file's modification time, so the same file is in use at the other end. Saving also fills siblings in: a scenario with no policy for an entity the save has gets a copy of the saved scenario's, and one for an entity the save no longer has is pruned — so an account opened in one scenario exists in all of them, at the policy it was opened with, and `compose` never has to invent a retirement date. Duplicating a scenario copies its *policy*; the balances are shared, not duplicated. A snapshot is the whole household file, so restoring one brings back the balances and every scenario together, and snapshots the current state first so the restore is itself undoable.
+
+A file that can't be opened — damaged, empty, saved by a newer version, or with no scenario that composes — stays where it is and never stops the others from opening (#242). `list_unreadable_files` names each with its `problem` and the reason. Only `damaged`, a file that was read and makes no sense, can be restored; `newer_version` and `no_access` say nothing against the contents, which may be newer than any snapshot, so the screen says what to do instead and `restore_unreadable_file` refuses them too. Snapshots are found by file name, so a renamed file's are not found until it has its old name back, and one whose own `id:` line names another household is refused. When another file in use holds the same household, the screen says so and no restore is offered: the restored file would be used instead and the edits made to the other would drop out of sight. A restore copies the damaged file to `.trash`, moves its `.bak` there, which may be newer than the snapshot, and then replaces the file in one rename, so there is a plan file at every moment. When the file is the open plan's own, `planStore.restoreUnreadableFile` goes through `leavePlan` and reads the plan again; otherwise the next edit would save the old figures over the restored ones. The ids a damaged file mentions are never given out again.
 
 A fresh install bootstraps nothing: `load_plan` returns `None` and the frontend shows the welcome screen, which either creates a plan from the household the user describes (`create_plan`) or writes the invented example (`create_sample_plan`, from `presets::seed_plan`, carrying `Plan::sample` so it stays labelled as an example) (#103).
 
@@ -1257,24 +1283,25 @@ A fresh install bootstraps nothing: `load_plan` returns `None` and the frontend 
 3. Replace each benefit's statement figure.
 4. **Pin** every `PlanStart` contribution entry to `Date(old as_of)` before the start moves, so a `StepUp` that had escalated to 12% does not re-resolve to the new start and fall back to 10%.
 5. Move `as_of`, which every scenario composes its `sim_config.start` from.
-6. Write the re-affirmed rates — a stream's amount, a flat contribution's, a one-time contribution's — into the active scenario and, where asked, into every sibling whose figure for the same target still matched.
+6. Write the re-affirmed rates — a stream's amount, a flat contribution's, a one-time contribution's — into the active scenario and into each sibling the request names whose figure for the same target still matched.
 7. Validate the composed plan, copy the outgoing household whole into `plans/.refreshes/<household id>/<the month it is leaving>.yaml`, and save.
 
-The pre-refresh copies are deliberately unpruned, unlike `.history`: each is the projection the household was living with the last time they looked, recorded at the only moments that matter, and together they are the baseline a plan-versus-actual view would read. Nothing here grows a figure on its own: the screen shows the inflation-grown number beside each rate and sends whichever one the user chose, so "keep" is the default and the honest act is typing the real one.
+The pre-refresh copies are deliberately unpruned, unlike `.history`: each is the projection the household was living with the last time they looked, recorded at the only moments that matter, and together they are the baseline a plan-versus-actual view would read. Nothing here grows a figure on its own: the screen shows the inflation-grown number beside each rate the move re-states and sends whichever one the user chose, so "keep" is the default and the honest act is typing the real one. A flat amount, and a pension not yet paying (its amount is its first payment), pays the same wherever the start is: the screen offers no growth for it, and does not name a sibling holding it that way when a grown figure is copied across (#279).
 
 ### Commands (`commands.rs`)
 
-Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A command resolves paths, opens dialogs and calls one function; a rule that would otherwise need an `AppHandle` or `tauri::State` to run lives in a function over plain values, so a test can reach it (#194). Four are in that position: `load_plan`'s launch sequence is `migrate::open_at_startup(base, legacy_plans, active)`; a new household's person ids come from `storage::person_ids`; the once-per-session pre-edit snapshot gate, shared by `save_plan` and `refresh_household`, is `SnapshotState::first_this_session`; and the single Monte Carlo run slot is `MonteCarloState::{claim, release, cancel_if_current}`, whose run ids are what keep a stale Cancel from stopping the run that replaced its target. Tests build none of Tauri's runtime, because `plans_base_dir` reads `RETIREMENT_DATA_DIR`, a process-wide variable that parallel tests would race on. Grouped by what they serve:
+Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A command resolves paths, opens dialogs and calls one function; a rule that would otherwise need an `AppHandle` or `tauri::State` to run lives in a function over plain values, so a test can reach it (#194). Five are in that position: what `set_storage_dir` may copy is decided by `migrate::change_storage_dir(config_dir, old_base, new_base)`; `load_plan`'s launch sequence is `migrate::open_at_startup(base, legacy_plans, active)`; a new household's person ids come from `storage::person_ids`; the once-per-session pre-edit snapshot gate, one per household and shared by `save_plan` and `refresh_household`, is `SnapshotState::snapshot_before_change`; and the single Monte Carlo run slot is `MonteCarloState::{claim, release, cancel_if_current}`, whose run ids are what keep a stale Cancel from stopping the run that replaced its target. Tests build none of Tauri's runtime, because `plans_base_dir` reads `RETIREMENT_DATA_DIR`, a process-wide variable that parallel tests would race on. Grouped by what they serve:
 
 - **Projection.** `run_projection(plan) -> Result<Projection, String>` is stateless: the frontend sends the whole plan (a few KB), the adapter validates it first and reads `tax-figures.yaml` on every call. `run_projections(plans) -> Vec<Result<Projection, String>>` does the same for several scenarios in one round-trip, one result each, so one invalid scenario does not blank the rest.
 - **Monte Carlo.** `run_monte_carlos(plans, config, run_id, on_progress) -> Result<Option<Vec<Result<MonteCarloResult, String>>>, String>` is async and runs on a blocking thread so the window stays live; it clamps `n_paths`, `None` means cancelled, and one invalid plan gets its own `Err`. `cancel_monte_carlo(run_id)`, `get_monte_carlo_limits()` (the clamp range and the auto-run threshold), and `get_monte_carlo_paths()` / `set_monte_carlo_paths(paths)`.
-- **Plans and scenarios.** `load_plan() -> Option<Plan>` loads the active scenario, falling back to the first stored one, after running the one-shot migrations (legacy JSON only when the plans folder does not exist yet, then version 1 → 2 keyed on the active id as it was *before* migrating, then cleanup); `load_plan_named(id)`, `save_plan(plan)`, `list_plans() -> Vec<PlanSummary>` (with `household_id`, `household_name` and `sample`, so the switcher groups by household without loading anything), `create_plan(name, people)`, `create_sample_plan()`, `duplicate_plan(id, new_name)`, `delete_plan(id)` (the household file moves to `.trash` when its last scenario goes, never unlinked) and `set_active_plan(id)`.
-- **Household.** `get_household(id)` — the facts behind a scenario, including each balance's as-of date, which the `Plan` does not carry (#110) — and `refresh_household(request)`.
+- **Plans and scenarios.** `load_plan() -> Option<Plan>` loads the active scenario, falling back to the first stored one, after running the one-shot migrations (legacy JSON only when the plans folder does not exist yet and the app was never used before, then version 1 → 2 keyed on the active id as it was *before* migrating, then cleanup); `load_plan_named(id)`, `save_plan(plan)`, `list_plans() -> Vec<PlanSummary>` (with `household_id`, `household_name` and `sample`, so the switcher groups by household without loading anything), `list_ignored_files()` (household files not in use; see "Storage and composition"), `list_unreadable_files()` and `restore_unreadable_file(file, timestamp)` (files that can't be opened, same section), `create_plan(name, people)`, `create_sample_plan()`, `duplicate_plan(id, new_name)`, `delete_plan(id)` (the household is snapshotted first, every time, outside the once-per-session gate; the household file moves to `.trash` when its last scenario goes, never unlinked) and `set_active_plan(id)`.
+- **Household.** `get_household(id)` — the facts behind a scenario, including each balance's as-of date, which the `Plan` does not carry (#110) — and `refresh_household(request)`. The store reads the household when a scenario opens and again after each save.
 - **Snapshots.** `list_snapshots(id)` / `restore_snapshot(id, timestamp)`, for the household holding scenario `id`.
 - **Tax figures.** `get_tax_figures()` returns the path, the figures in force, the built-in set and any load error; `save_tax_figures(figures)` validates and writes.
 - **Historical backtest.** `run_backtest(plan) -> BacktestResult` replays every start year; `run_backtest_cohort(plan, start_year) -> CohortDetail` re-runs one for its ledger. Both validate the plan, read the tax figures in force, and run on a blocking thread, like Monte Carlo, but with no progress channel: a whole replay is a few percent of a default Monte Carlo run.
 - **Presets and version.** `get_presets()` returns the default assumptions, the tax figures in force, the state tax profiles and each strategy's stock share, so defaults live in one place (Rust) and the frontend never hardcodes a statutory figure. `engine_version()` is surfaced in the UI.
-- **Storage.** `get_storage_info()`, `choose_storage_dir()` (a native folder picker), `set_storage_dir(path)` (copying plans and tax figures forward) and `reveal_storage_dir()`.
+- **Quitting.** `watch_quit(on_quit)` hands over the channel that asks the frontend to quit, and `answer_quit(quit)` is its answer (`quit.rs`; section 6).
+- **Storage.** `get_storage_info()`, `choose_storage_dir()` (a native folder picker), `set_storage_dir(path)` (opening the plans there, or copying the current ones if there are none; it returns which; with `get_storage_info`, one of the two commands that work while the folder is missing) and `reveal_storage_dir()`.
 - **Export.** `export_plans()` writes a timestamped copy of the plans folder, tax figures included, to a folder the user picks. `export_text_file(suggested_name, contents)` is the CSV export's write side; the formatting lives on the frontend, which knows the display basis. `export_report_pdf(suggested_name)` (macOS only, `pdf.rs`) drives WKWebView's print pipeline headlessly — `@media print` in `App.css` decides what is isolated and how it paginates — because there is no cross-platform print-to-file API.
 
 ---
@@ -1282,9 +1309,14 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 ## 6. Frontend (`src/`)
 
 - **One store.** `store/planStore.ts` (Zustand) holds the active scenario's plan and projection, the scenario list for the switcher, Monte Carlo state and UI state. Inputs and results are separate, so a stale projection is detectable. Edits debounce (300 ms) into a re-projection and an autosave, and the previous projection stays on screen while the next computes. Only the active scenario is held in memory; switching, duplicating and deleting round-trip through the backend.
+- **Figures belong to the open scenario, or there are none (#246).** Opening another scenario clears `projection` in the same update that changes `plan`; editing or replacing the same one keeps the previous projection until the next lands, and clears it if the next is refused. `projectionError` holds the reason a plan that loaded can't project; `error` is everything else, such as a refused save. The shell shows whichever way it went. `Dashboard`'s `NEEDS_PROJECTION` says which destinations are made of figures (Plan, Cash flow, Growth, History, What-if), and `NoProjection` stands in for those; Inputs, Update balances, Scenarios and Settings always work, with the reason in a banner above them. A screen that keeps results of its own (`lib/backtest.ts`, the What-if draft) remembers which scenario they are about.
+- **Three ways to have nothing open, or nothing to show.** No plans at all is the welcome screen, with a way to Settings for plans kept elsewhere; plans that couldn't be read set `loadFailure`, which is `LoadFailedScreen`, with the reason, Try again and Settings; a plan that can't project is the shell, as above. `loadFailure` covers a missing folder (`missingFolder`) and a folder where no file can be read (`files`, listed with their snapshots) (#242). When some files can be read the shell opens as usual and `UnreadableFilesNotice` names the rest.
+- **No edit is dropped without asking (#245).** `saveState` says whether the open plan's edits are on disk: `saved`, `waiting` (the debounce), `saving` or `failed`. Anything but `saved` is unsaved, and `waiting` and `saving` mean a save is on its way. Whatever leaves or replaces the open plan — switching, duplicating, saving a What-if, updating balances, restoring a snapshot, creating a plan, changing folder, deleting the open scenario — goes through `leavePlan`, one action at a time; one that waited its turn is refused if it was about the scenario open when it was asked for and another has opened since. It saves the edits first and, if that is refused, sets `unsavedPrompt`, which `UnsavedEditsDialog` shows: stay, or discard them. With nothing unsaved it goes straight on. Deleting a scenario that isn't open leaves the open plan and its edits alone. Until the next plan opens, no timer saves, because a late save would undo a refresh or a restore; an edit made in that window is saved to the scenario it was made in (switching, branching), made again on the new version (refresh, restore), or, when neither is possible, reported. A projection and its save are judged apart, so a refused save doesn't hold back a projection that worked.
+- **Quitting saves first (#249).** Every way out of the app waits for the frontend, which owns the unsaved edits: `src-tauri/src/quit.rs` asks through the channel `watch_quit` registered, the store's `quit` action goes through `leavePlan`, and `answer_quit` says to go ahead. There are two ways out on macOS and each is held back separately: closing the window is Tauri's `CloseRequested`, while Cmd+Q, the Dock, logging out and shutting down are AppKit's `terminate:`, which Tauri can't hold back, so `quit.rs` adds `applicationShouldTerminate:` to `tao`'s app delegate. It answers "later", so a logout waits for the save and then carries on. Edits that can't be saved bring up the same question as any other action, replacing one already open, and that calls a logout off. Nothing can keep the app from quitting: before the frontend has loaded nothing is asked, and one that doesn't answer has five seconds, counted on a thread of its own.
+- **A save that is stuck is reported.** `save_plan`, `delete_plan` and `restore_unreadable_file` run off the main thread, so a disk that stops answering can't freeze the window or Cmd+Q; `HouseholdWrites` keeps them from interleaving, and the store sends saves one at a time, in order. After three seconds the shell says so, and a quit asks what to do. Other actions keep waiting for it, and for a scenario being deleted or a damaged file being restored beside the open plan, because one that landed after a refresh or a restore would undo it.
 - **Monte Carlo runs beside the deterministic projection**, never awaited with it, on the path count and auto-run threshold the backend reports. The chart's Monte Carlo band toggle is session-only.
 - **One road to the run slot.** The backend runs one Monte Carlo at a time, and starting a run cancels the one before it. `lib/monteCarloRunner.ts` is the only caller of those commands: it hands out run ids from one counter, passes on progress only from the run that is current, and reports how each run ended — finished with one outcome per plan, cancelled, or replaced. It knows nothing of the store. The store owns the Plan screen's Monte Carlo fields and one runner, and decides what a finished run means, such as dropping a result whose plan was edited meanwhile. `store/useMonteCarloBatch.ts` serves the Scenarios and What-if screens: a screen passes key and plan pairs and gets back answers, progress, whether Run is needed, and Run and Cancel, while path count, seed and limits come from the store. It runs only what has no answer yet, applies the auto-run threshold to paths times plans, remembers 12 answers (a failure counts as one, so it is not retried) and never drops one currently asked for. The Plan screen's run always goes first: a batch waits for it, gives way if one starts, and retries when the slot frees.
-- **Pure view-models.** Chart components draw from `*Data.ts` builders in `components/charts/` — plain functions from a `Projection` to chart rows, tested with vitest — so the charting library is not load-bearing. What composes them is covered by one smoke suite (`components/layout/screens.smoke.test.tsx`): every screen is rendered in three states — the demo household with Monte Carlo finished, a household `create_plan` just made (people and nothing else), and a run in flight — and must not throw and must show its landmark. The data is `fixtures/demo/screens/*.json`, written by `demo_fixtures.rs` from the engine's own output and checked there, so it cannot drift from the shape the engine returns the way a hand-built projection does. It pins shape, not numbers; `golden-projections.csv` pins those.
+- **Pure view-models.** Chart components draw from `*Data.ts` builders in `components/charts/` — plain functions from a `Projection` to chart rows, tested with vitest — so the charting library is not load-bearing. What composes them is covered by one smoke suite (`components/layout/screens.smoke.test.tsx`): every screen, Inputs once for each of its sections, is rendered in four states — the demo household with Monte Carlo finished, a household `create_plan` just made (people and nothing else), a run in flight, and a plan that can't project, which goes through the shell because that is what decides what stands in for the figures — and must not throw and must show its landmark. The data is `fixtures/demo/screens/*.json`, written by `demo_fixtures.rs` from the engine's own output and checked there, so it cannot drift from the shape the engine returns the way a hand-built projection does. It pins the shape and every number in it, so regenerating it writes any new numbers too and its diff has to be read before committing; `golden-projections.csv` pins the demo's projections separately.
 - **The rail is labelled, and collapses to icons.** `Rail.tsx` holds the destinations in two named groups (`NAV_GROUPS`, Plan and Setup) with Report and Settings below them; collapsing is the same component with the labels dropped, not a second one. Which destination is current is `Dashboard`'s `destination` state — there is no router. Whether the rail is collapsed is a per-user display preference kept in the webview's `localStorage` (`lib/railPreference.ts`), not in `settings.json`: it is read synchronously, so the first paint is already the right width, where a value fetched over IPC would arrive after the rail had rendered at the default. It holds no financial data, so it sits outside the `RETIREMENT_DATA_DIR` root on purpose.
 - **Real dollars are a division.** The today's-dollars toggle divides each flow by its snapshot's `deflator` and each balance or net worth by its `deflator_end` client-side (`lib/deflate.ts`); no engine round-trip.
 - **Warnings are text.** `src/lib/warnings.ts` renders each `SimWarning` from the numbers it carries.
@@ -1303,7 +1335,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 
 - **A new trait impl.** The historical-sequence `ReturnModel` this predicted landed as `HistoricalReturns` with no trait change. It is built per start year instead of reading the start year from `path_id`, because each cohort needs its own price level too, and a blended per-strategy series carries that year's real cross-asset correlation for free. The ordered `DrawdownStrategy` this predicted — `PhasedDrawdown` — did land as another impl behind the trait, which gained one defaulted method (`phase`) so a snapshot can name the phase in force. A second kind of phase, the MAGI target (#187), landed inside that impl with no trait change: one more field on `WithdrawalResult` carries its overrun out to `settle`.
 - **A new step.** A behavior that moves money because the calendar says so — as RMDs do — is a function over `PeriodState` in `sim/period.rs`, placed in the pipeline where its money has to be. One that feeds the period's income runs before `settle`, so it is inside the single tax pass.
-- **A new field.** Schema changes go through the `*Wire` deserializers (`AccountWire`, `AssumptionsWire`, `PersonWire`) with `#[serde(default)]`, so a file written before the field loads as exactly what it meant and projects identically. That pattern is well established, and none of the extensions below needs a breaking schema change. Each new fact or choice has two possible homes since #109: a figure read off a statement — a loan balance, a property value — goes on the household with a dated observation, and a choice or an assumption — an appreciation rate, a sale year — goes on the scenario. An observation on the scenario side, or a scenario variable on the household, is the mistake to look for in review.
+- **A new field.** Schema changes go through the `*Wire` deserializers (`AccountWire`, `AssumptionsWire`, `PersonWire`) with `#[serde(default)]`, so a file written before the field loads as exactly what it meant and projects identically. That pattern is well established, and none of the extensions below needs a breaking schema change. `src-tauri/src/released_files.rs` opens the demo file of each release since v0.6, as that release committed it, and pins what it projects to (#282); it catches only a default those files happen to exercise, so a new one still needs a test of its own. Each new fact or choice has two possible homes since #109: a figure read off a statement — a loan balance, a property value — goes on the household with a dated observation, and a choice or an assumption — an appreciation rate, a sale year — goes on the scenario. An observation on the scenario side, or a scenario variable on the household, is the mistake to look for in review.
 - **Tests for tax law.** The golden-file and property tests pin engine *mechanics*; they say nothing about whether a threshold is right. Anything that models a rule of tax law lands with hand-computed micro-cases in the style of `strategies/tax.rs`'s test module, where the arithmetic is checkable by reading.
 
 ### Where the current design pushes back

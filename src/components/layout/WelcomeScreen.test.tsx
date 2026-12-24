@@ -29,7 +29,7 @@ async function nameFirstPerson(name: string) {
 
 describe("WelcomeScreen", () => {
   it("offers both paths, and takes neither on its own", () => {
-    render(<WelcomeScreen />);
+    render(<WelcomeScreen onOpenSettings={() => {}} />);
 
     expect(screen.getByRole("button", { name: "Create plan" })).toBeInTheDocument();
     expect(
@@ -40,13 +40,13 @@ describe("WelcomeScreen", () => {
   });
 
   it("says the example is invented, where the user decides whether to load it", () => {
-    render(<WelcomeScreen />);
+    render(<WelcomeScreen onOpenSettings={() => {}} />);
     const sample = screen.getByRole("region", { name: "Or look around first" });
     expect(sample).toHaveTextContent(/invented/i);
   });
 
   it("will not create a plan for a nameless person", async () => {
-    render(<WelcomeScreen />);
+    render(<WelcomeScreen onOpenSettings={() => {}} />);
 
     // A name is the one thing the form cannot guess, so it starts empty and
     // Create stays disabled until it is filled in.
@@ -58,7 +58,7 @@ describe("WelcomeScreen", () => {
   });
 
   it("refuses a retirement date that precedes the birth date", async () => {
-    render(<WelcomeScreen />);
+    render(<WelcomeScreen onOpenSettings={() => {}} />);
     const user = await nameFirstPerson("Sam");
 
     const retiresYear = screen.getByLabelText("Retires year");
@@ -73,7 +73,7 @@ describe("WelcomeScreen", () => {
   });
 
   it("creates a plan from the household as entered", async () => {
-    render(<WelcomeScreen />);
+    render(<WelcomeScreen onOpenSettings={() => {}} />);
     const user = await nameFirstPerson("Sam");
 
     const birthYear = screen.getByLabelText("Born year");
@@ -92,7 +92,7 @@ describe("WelcomeScreen", () => {
   });
 
   it("collects a second person only when asked, and never more", async () => {
-    render(<WelcomeScreen />);
+    render(<WelcomeScreen onOpenSettings={() => {}} />);
     const user = await nameFirstPerson("Sam");
 
     await user.click(screen.getByRole("button", { name: "Add a partner" }));
@@ -112,7 +112,7 @@ describe("WelcomeScreen", () => {
   });
 
   it("loads the example household on request", async () => {
-    render(<WelcomeScreen />);
+    render(<WelcomeScreen onOpenSettings={() => {}} />);
     const user = userEvent.setup();
 
     await user.click(screen.getByRole("button", { name: "Load the example household" }));
@@ -123,7 +123,7 @@ describe("WelcomeScreen", () => {
 
   it("shows a failure from the backend rather than swallowing it", () => {
     usePlanStore.setState({ error: "creating plan: permission denied" });
-    render(<WelcomeScreen />);
+    render(<WelcomeScreen onOpenSettings={() => {}} />);
     expect(screen.getByRole("alert")).toHaveTextContent(
       "creating plan: permission denied",
     );

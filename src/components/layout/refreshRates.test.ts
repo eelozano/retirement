@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { Plan } from "../../types/generated/Plan";
 import {
+  fixedReason,
   grownRate,
   listRates,
   monthsBetween,
   oneTimeSkippedBy,
   refreshMonths,
+  siblingsToUpdate,
 } from "./refreshRates";
 
 const plan = {
@@ -157,6 +159,94 @@ describe("oneTimeSkippedBy", () => {
   it("leaves alone one already before the balances on file, and one the new start still reaches", () => {
     expect(oneTimeSkippedBy(saleIn(2026, 8), onFile, newStart)).toEqual([]);
     expect(oneTimeSkippedBy(saleIn(2026, 12), onFile, newStart)).toEqual([]);
+  });
+});
+
+describe("fixedReason", () => {
+  const dec = { year: 2026, month: 12 };
+
+  /** The first rate of the fixture plan with its salary made a pension, or
+   * whatever else `patch` says. */
+  const stream = (patch: object) => {
+    const edited = structuredClone(plan);
+    Object.assign(edited.streams[0], patch);
+    return listRates(edited)[0];
+  };
+
+  it("calls anything that does not grow flat", () => {
+    expect(fixedReason(stream({ growth: "None" }), dec)).toBe("flat");
+    expect(fixedReason(stream({ growth: { Fixed: 0 } }), dec)).toBe("flat");
+  });
+
+  it("leaves a growing stream to be re-stated, whenever it starts", () => {
+    expect(fixedReason(stream({ growth: "Inflation" }), dec)).toBeNull();
+    expect(fixedReason(stream({ growth: { Fixed: 0.03 } }), dec)).toBeNull();
+    // Stated in the plan's start dollars even before it begins.
+    const later = { start: { Date: { year: 2040, month: 1 } }, growth: "Inflation" };
+    expect(fixedReason(stream(later), dec)).toBeNull();
+  });
+
+  // `sim::growth_anchor`: a pension's COLA counts from its first payment.
+  it("holds a pension at its quoted amount until it is paying", () => {
+    const pension = (start: unknown) =>
+      stream({ kind: "Pension", growth: { Fixed: 0.02 }, start });
+    const from = (year: number, month: number) => pension({ Date: { year, month } });
+
+    expect(fixedReason(from(2030, 1), dec)).toBe("unpaid-pension");
+    expect(fixedReason(from(2026, 12), dec)).toBe("unpaid-pension");
+    expect(fixedReason(from(2026, 11), dec)).toBeNull();
+    expect(fixedReason(pension("PlanStart"), dec)).toBeNull();
+  });
+
+  it("finds a first payment tied to an age or a retirement", () => {
+    const edited = structuredClone(plan);
+    Object.assign(edited.people[0], {
+      birth: { year: 1966, month: 6 },
+      retirement: { year: 2026, month: 3 },
+    });
+    Object.assign(edited.streams[0], { kind: "Pension", growth: "Inflation" });
+    const first = (start: unknown) => {
+      Object.assign(edited.streams[0], { start });
+      return fixedReason(listRates(edited)[0], dec);
+    };
+
+    expect(first({ AtAge: ["alex", 65] })).toBe("unpaid-pension");
+    expect(first({ AtRetirement: "alex" })).toBeNull();
+  });
+
+  it("reads a one-time amount and a flat contribution by their growth", () => {
+    const [, , transfer, sale] = listRates(plan);
+    expect(fixedReason(transfer, dec)).toBe("flat");
+    expect(fixedReason(sale, dec)).toBeNull();
+    expect(fixedReason({ ...sale, growth: "None" }, dec)).toBe("flat");
+  });
+});
+
+describe("siblingsToUpdate", () => {
+  const dec = { year: 2026, month: 12 };
+
+  /** A copy of the fixture plan as another scenario. */
+  const sibling = (id: string, edit: (p: Plan) => void = () => {}) => {
+    const copy = structuredClone(plan);
+    copy.id = id;
+    edit(copy);
+    return copy;
+  };
+
+  it("matches contributions and one-time amounts the way the backend does", () => {
+    const [, , transfer, sale] = listRates(plan);
+    const siblings = [
+      sibling("same"),
+      sibling("other-figures", (p) => {
+        p.accounts[0].contributions[0].rule = {
+          FlatAmount: { amount: 1, growth: "None" },
+        };
+        p.accounts[0].one_time_contributions = [];
+      }),
+    ];
+
+    expect(siblingsToUpdate(transfer, siblings, dec, false).ids).toEqual(["same"]);
+    expect(siblingsToUpdate(sale, siblings, dec, true).ids).toEqual(["same"]);
   });
 });
 

@@ -202,6 +202,19 @@ describe("comparisonSummary", () => {
     expect(variantRow.lifetimeTaxes).toBe(13);
   });
 
+  it("measures nothing against a base that isn't there", () => {
+    const only = projection([
+      snapshot({ period_start: { year: 2025, month: 1 }, net_worth: 300 }),
+    ]);
+    const [row] = comparisonSummary(
+      [{ id: "variant", name: "Variant", projection: only, monteCarlo: null }],
+      "base",
+      false,
+    );
+    expect(row?.finalNetWorth).toBe(300);
+    expect(row?.deltaVsBase).toBeNull();
+  });
+
   it("reports depletion year when funds run out, null otherwise", () => {
     const solvent = projection([
       snapshot({ period_start: { year: 2025, month: 1 }, net_worth: 100 }),

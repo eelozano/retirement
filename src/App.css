@@ -1048,11 +1048,53 @@ button.remove:disabled {
   font-size: 13px;
 }
 
+.banner.notice {
+  border: 1px solid var(--status-warn);
+}
+
+.banner.notice p {
+  margin: 2px 0;
+}
+
+/* Plan files that can't be read, in the notice and on the failed-load screen. */
+.unreadable-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--t-sm);
+  line-height: 1.5;
+}
+
+.unreadable-files li {
+  margin: var(--sp-2) 0 var(--sp-3);
+}
+
+.unreadable-files p {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.unreadable-files button {
+  margin-top: var(--sp-2);
+}
+
+.unreadable-files + p {
+  margin: 0;
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 .banner.critical {
   border: 1px solid var(--status-critical);
   color: var(--status-critical);
   /* Validation errors can be multiple messages, one per line. */
   white-space: pre-line;
+}
+
+/* The page's side margins would indent it inside a dialog. */
+.banner.unsaved-reason {
+  margin: 0 0 12px;
 }
 
 .empty-state {
@@ -1061,6 +1103,29 @@ button.remove:disabled {
   text-align: center;
   padding: 24px 0;
   margin: 0;
+}
+
+/* A projection takes milliseconds, so the wait is only worth saying when it
+   isn't: shown at once, it would flash on every switch of scenario. */
+.empty-state-late {
+  animation: empty-state-late 0s 300ms both;
+}
+
+@keyframes empty-state-late {
+  from {
+    visibility: hidden;
+  }
+}
+
+.no-projection {
+  max-width: 560px;
+}
+
+.no-projection p {
+  margin: 0 0 var(--sp-4);
+  font-size: var(--t-body);
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 /* Tooltip: values lead, names follow, line keys not boxes. */
@@ -1580,6 +1645,23 @@ button.remove:disabled {
 .modal-close:hover {
   color: var(--text-primary);
   border-color: var(--muted);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.modal-destructive {
+  font-size: 13px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--status-critical);
+  background: none;
+  color: var(--status-critical);
+  cursor: pointer;
 }
 
 /* Command palette (Cmd/Ctrl-K) — a search box over a short result list,
@@ -2866,8 +2948,13 @@ button.remove:disabled {
   color: var(--status-warn);
 }
 
+.welcome-inner > .banner {
+  margin: 0;
+}
+
 .welcome-actions {
   display: flex;
+  gap: var(--sp-2);
   justify-content: flex-end;
   margin-top: var(--sp-4);
 }
@@ -3032,6 +3119,11 @@ button.remove:disabled {
   border-radius: var(--r-1);
   /* Pulled back against "It is now", which it completes. */
   margin-left: calc(var(--sp-4) * -1 + var(--sp-2));
+}
+
+/* The notes under a row's name and its choice. */
+.refresh-rates p {
+  margin: var(--sp-1) 0 0;
 }
 
 .refresh-rate-siblings {

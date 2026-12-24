@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  answerQuit,
   createPlan as createPlanApi,
   createSamplePlan as createSamplePlanApi,
   deletePlan,
@@ -8,7 +9,9 @@ import {
   getMonteCarloLimits,
   getMonteCarloPaths,
   getPresets,
+  getStorageInfo,
   listPlans,
+  listUnreadableFiles,
   loadPlan,
   loadPlanNamed,
   type MonteCarloLimits,
@@ -18,9 +21,13 @@ import {
   type RefreshRequest,
   refreshHousehold as refreshHouseholdApi,
   restoreSnapshot as restoreSnapshotApi,
+  restoreUnreadableFile as restoreUnreadableFileApi,
   runProjection,
+  type StorageChange,
   savePlan,
   setActivePlan,
+  setStorageDir as setStorageDirApi,
+  type UnreadableFile,
 } from "../lib/api";
 import {
   createMonteCarloRunner,
@@ -44,6 +51,10 @@ import type { Projection } from "../types/generated/Projection";
 // projections are both tiny.
 
 const DEBOUNCE_MS = 300;
+
+/** A save takes milliseconds. One that takes this long is stuck, and the user
+ * is told; it must stay under the backend's limit in `quit.rs`. */
+const SLOW_SAVE_MS = 3000;
 
 // Monte Carlo runs off to the side rather than in front of the deterministic
 // projection, and — above a path count the backend decides — on demand
@@ -79,6 +90,36 @@ function freshSeed(current: number): number {
   return seed;
 }
 
+/** Whether the open plan's edits are on disk. Anything but `saved` means they
+ * are not; `waiting` and `saving` mean a save is on its way.
+ *
+ * - `waiting`: edited, and the save follows once typing pauses.
+ * - `saving`: being written now.
+ * - `failed`: the last save was refused. Nothing retries it until the next
+ *   edit, or until something is about to leave the plan. */
+export type SaveState = "saved" | "waiting" | "saving" | "failed";
+
+/** The question put to the user when the plan is about to be left and its
+ * edits can't be saved. */
+export interface UnsavedPrompt {
+  planName: string;
+  /** Why the save failed. */
+  reason: string;
+  /** What the user asked for, to follow "To …". */
+  action: string;
+  answer: (choice: "stay" | "discard") => void;
+}
+
+/** What the app knows when the plans could not be loaded at all: that they
+ * may well exist, and what stopped it reading them. */
+export interface LoadFailure {
+  reason: string;
+  /** The plan files that can't be read, when that is what went wrong. */
+  files: UnreadableFile[];
+  /** The plans folder, when it should be there and isn't. */
+  missingFolder: string | null;
+}
+
 interface PlanStore {
   scenarios: PlanSummary[];
   /** The open plan, or null when the user has none.
@@ -86,7 +127,8 @@ interface PlanStore {
    * Null is a real destination, not a loading state — `initialized`
    * separates the two. A fresh install has no plan and shows the welcome
    * screen; the app does not invent a household so the charts have
-   * something to draw (#103). */
+   * something to draw (#103). `loadFailure` separates it from plans that
+   * couldn't be read (#246). */
   plan: Plan | null;
   /** The active scenario's household: its facts, and the as-of dates the
    * `Plan` itself does not carry (#110). Fetched off to the side of
@@ -98,10 +140,19 @@ interface PlanStore {
    * `plan` only means "not read yet", and the shell shows Loading rather
    * than the welcome screen. */
   initialized: boolean;
+  /** Set when `init` could not read the plans, so a null `plan` says nothing
+   * about whether the user has any. Null while it is still trying. */
+  loadFailure: LoadFailure | null;
   /** State-tax bracket prefills and other Rust-side defaults, fetched once
    * at startup so the frontend never duplicates them. */
   presets: Presets | null;
+  /** The open plan's own projection. Never another scenario's: opening one
+   * clears it (#246). While the same scenario is edited or replaced it stays
+   * until its successor lands, and is null when that one was refused. */
   projection: Projection | null;
+  /** Why the open plan can't project, or null when it can. Kept while the
+   * next attempt runs, so the reason doesn't blink as the user fixes it. */
+  projectionError: string | null;
   /** Percentile fan + success rate for the active plan. Null only before the
    * first run, or if a Monte Carlo run failed while the projection succeeded. */
   monteCarlo: MonteCarloResult | null;
@@ -123,11 +174,33 @@ interface PlanStore {
   monteCarloStale: boolean;
   /** The run in flight, or null. Progress ticks update it in place. */
   monteCarloRun: MonteCarloRun | null;
+  /** What else went wrong, for the shell's banner. A plan that can't project
+   * says so in `projectionError`. */
   error: string | null;
+  saveState: SaveState;
+  /** Set while the user is being asked about edits that can't be saved. */
+  unsavedPrompt: UnsavedPrompt | null;
   realDollars: boolean;
   showMonteCarloBand: boolean;
 
+  /** Reads the plans and opens one: at launch, after a change of folder, and
+   * to try again after a `loadFailure`. */
   init: () => Promise<void>;
+  // Every action below that leaves or replaces the open plan saves its edits
+  // first. When they can't be saved it asks (`unsavedPrompt`), and resolves
+  // having done nothing if the user stays.
+
+  /** Points the app at another storage folder and reloads everything from
+   * it, as at launch. Resolves to null if the user stayed to fix an edit.
+   *
+   * Rejects without having switched when the folder is refused, so the
+   * settings window can say why. */
+  changeStorageDir: (path: string) => Promise<StorageChange | null>;
+  /** Puts a snapshot in place of a damaged plan file (#242). With no plan
+   * open, one is then opened as at launch. When the file is the open plan's
+   * own, damaged since it was opened, the plan is read again, so its edits
+   * are settled first; any other file leaves the open plan alone. */
+  restoreUnreadableFile: (file: string, timestamp: string) => Promise<void>;
   /** Creates a plan for `people` — no accounts, no income, no spending —
    * and opens it. The "start from scratch" half of the welcome screen. */
   createPlan: (name: string, people: NewPerson[]) => Promise<void>;
@@ -157,6 +230,10 @@ interface PlanStore {
   /** Draws a fresh seed for the session and re-runs, so the user can watch a
    * new sample land somewhere inside the margin. Never persisted. */
   rerollSeed: () => void;
+  /** Something asked the app to quit, by whatever route. Tells the backend to
+   * go ahead once nothing is unsaved, or that the app stays open while the
+   * user is asked. */
+  quit: () => Promise<void>;
   switchScenario: (id: string) => Promise<void>;
   /** Branches the active scenario off into a new one under `newName`, and
    * switches to it. */
@@ -182,20 +259,348 @@ interface PlanStore {
   refreshHousehold: (request: Omit<RefreshRequest, "scenario_id">) => Promise<void>;
 }
 
+type Edit = (draft: Plan) => void;
+type SetState = (partial: Partial<PlanStore>) => void;
+type GetState = () => PlanStore;
+
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Cancels any pending debounced save and persists it immediately. Called
- * before switching away from or duplicating the active scenario, so an
- * in-flight edit is never silently dropped or duplicated from a stale
- * on-disk copy. */
-async function flushPendingSave(get: () => PlanStore) {
-  if (debounceTimer === undefined) return;
+/** The last save, which resolves once it has ended, either way: to why it
+ * failed, or null. Never rejects. */
+let lastSave: Promise<string | null> = Promise.resolve(null);
+
+/** The action now leaving or replacing the open plan, if there is one.
+ *
+ * Until it opens the next plan, edits still show on screen but no timer saves
+ * them: a save landing after a refresh or a restore would undo it. They
+ * collect in `edits`, and the action decides where they go. */
+let leaving: { edits: Edit[]; over: Promise<void>; end: () => void } | undefined;
+
+/** The work `besideThePlan` is running, if any. Never rejects. */
+let rewriting: Promise<void> | undefined;
+
+/** Runs `work`, which rewrites a household file but leaves the open plan
+ * alone: deleting a scenario that isn't open, or restoring a file that isn't
+ * the open plan's own. Until it is over, whatever leaves the plan waits, and
+ * so does the next of these. The caller has waited for both kinds itself. */
+function besideThePlan(work: () => Promise<void>): Promise<void> {
+  const done = work();
+  const over = () => {
+    rewriting = undefined;
+  };
+  rewriting = done.then(over, over);
+  return done;
+}
+
+/** Goes up each time the app moves to another storage folder, which can hold
+ * a different plan under the same id. */
+let folderChanges = 0;
+
+const QUIT = "quit";
+
+/** True from being asked to quit until the app does or the user stays. */
+let quitting = false;
+
+const ANOTHER_OPENED =
+  "Another scenario opened before this could be done, so nothing was changed. Open the one you meant and try again.";
+
+const TOO_SLOW =
+  "Saving is taking far too long. The disk your plans are on may not be responding.";
+
+/** Writes the open plan, after any save before it. Resolves to why it failed,
+ * or null if it was saved. */
+function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> {
+  const previous = lastSave;
+  const attempt = async () => {
+    set({ saveState: "saving" });
+    const slow = setTimeout(() => set({ error: TOO_SLOW }), SLOW_SAVE_MS);
+    let failure: string | null = null;
+    try {
+      await previous;
+      await savePlan(plan);
+    } catch (e) {
+      failure = String(e);
+    }
+    clearTimeout(slow);
+    // Not stuck any more, unless a later save still is.
+    if (lastSave === saving && get().error === TOO_SLOW) set({ error: failure });
+    // An edit made meanwhile has its own save to wait for.
+    if (get().plan === plan) {
+      set({ saveState: failure === null ? "saved" : "failed" });
+      if (failure === null) void rereadHousehold(set, get, plan);
+    }
+    // The switcher shows names, so keep it in sync after a rename.
+    const listed = get().scenarios.find((s) => s.id === plan.id);
+    if (failure === null && listed && listed.name !== plan.name) {
+      listPlans()
+        .then((scenarios) => set({ scenarios }))
+        .catch(() => {});
+    }
+    return failure;
+  };
+  const saving = attempt();
+  lastSave = saving;
+  return saving;
+}
+
+/** What the engine makes of `plan`: its projection, or why there is none. */
+async function project(
+  plan: Plan,
+): Promise<Pick<PlanStore, "projection" | "projectionError">> {
+  try {
+    return { projection: await runProjection(plan), projectionError: null };
+  } catch (e) {
+    return { projection: null, projectionError: String(e) };
+  }
+}
+
+/** Reads the household again after a save, which may have re-dated a balance
+ * or changed who is in it. After every save rather than only those: it is one
+ * small file, and nothing waits for it.
+ *
+ * An answer is dropped unless `saved` is still the plan on screen: after
+ * another scenario opens it is the wrong household, and after another edit
+ * that edit's own save reads a newer one. A failed read keeps what is there. */
+async function rereadHousehold(set: SetState, get: GetState, saved: Plan) {
+  try {
+    const household = await getHousehold(saved.id);
+    if (get().plan === saved) set({ household });
+  } catch {}
+}
+
+/** Re-projects the plan on screen, and saves it if it has an edit waiting.
+ *
+ * The two are judged apart: a projection that worked is shown even when the
+ * save didn't. `keepError` leaves a message already up in place, for a plan
+ * whose user has just been told why it was not left. */
+async function projectAndSave(
+  set: SetState,
+  get: GetState,
+  keepError = false,
+): Promise<void> {
+  const { plan, saveState } = get();
+  if (!plan) return;
+  // Off to the side, so the tiles below update at projection speed however
+  // many paths the user has asked for. The previous success rate stays on
+  // screen until the new one lands.
+  if (!onDemand(get())) void startMonteCarlo(set, get, plan);
+  const [projected, unsaved] = await Promise.all([
+    project(plan),
+    saveState === "waiting" ? save(set, get, plan) : null,
+  ]);
+  // Another edit, or another plan, has its own results on the way.
+  if (get().plan !== plan) return;
+  const kept = keepError ? get().error : null;
+  set({ ...projected, projecting: false, error: unsaved ?? kept });
+}
+
+/** Resolves once something that should take milliseconds must be stuck. */
+type Limit = Promise<typeof TOO_SLOW>;
+
+function tooSlow(): Limit {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(TOO_SLOW), SLOW_SAVE_MS);
+  });
+}
+
+/** `work`, or `TOO_SLOW` if there is a limit and it comes first. */
+function inTime<T>(work: Promise<T>, limit: Limit | null) {
+  return limit ? Promise.race([work, limit]) : work;
+}
+
+/** Gets the open plan's edits onto disk, or the user's word that they can go.
+ * False means the user chose to stay.
+ *
+ * With nothing unsaved it does nothing at all. With a `limit`, a save still
+ * running when it is reached counts as one that failed. */
+async function settleEdits(
+  set: SetState,
+  get: GetState,
+  action: string,
+  limit: Limit | null = null,
+): Promise<boolean> {
+  while (get().plan && get().saveState !== "saved") {
+    // One already on its way must not land after what comes next.
+    const stuck = (await inTime(lastSave, limit)) === TOO_SLOW;
+    const { plan, saveState } = get();
+    if (!plan || saveState === "saved") break;
+    // Tried again even if it failed before: the cause may have gone away.
+    const reason = stuck ? TOO_SLOW : await inTime(save(set, get, plan), limit);
+    if (get().plan !== plan) continue;
+    if (reason === null) break;
+    // One question at a time, and the quit's is the one worth asking.
+    const givesWay = quitting && action !== QUIT;
+    // The user may take longer than the backend waits.
+    if (action === QUIT) void answerQuit(false);
+    const choice = givesWay
+      ? "stay"
+      : await new Promise<"stay" | "discard">((resolve) => {
+          const answer = (given: "stay" | "discard") => {
+            set({ unsavedPrompt: null });
+            resolve(given);
+          };
+          set({ unsavedPrompt: { planName: plan.name, reason, action, answer } });
+        });
+    if (choice === "stay") {
+      // A stuck save may have ended while the question was up, either way.
+      const stillStuck: Limit = Promise.resolve(TOO_SLOW);
+      set({ error: reason === TOO_SLOW ? await inTime(lastSave, stillStuck) : reason });
+      return false;
+    }
+    // Discarding on the way out is the last word. The plan may be a new object
+    // by now, because a number field saves its value again when it loses focus
+    // to the question.
+    if (action === QUIT || get().plan === plan) break;
+  }
+  return true;
+}
+
+/** Runs `go`, which leaves or replaces the open plan, once that plan's edits
+ * are settled. Every action that does so comes through here, one at a time.
+ *
+ * `go` is given the edits made since it began, and has left the plan once it
+ * calls `activate`. If it never does, because the user stayed or something
+ * failed, the plan carries on with every edit it had.
+ *
+ * `about` says whether what was asked for is about the scenario open at the
+ * time. If so, and another one opened while this waited its turn, it rejects
+ * with `ANOTHER_OPENED` before anything is asked, saved or done. */
+async function leavePlan(
+  set: SetState,
+  get: GetState,
+  action: string,
+  about: "this scenario" | "any scenario",
+  go: (late: Edit[]) => Promise<void>,
+): Promise<void> {
+  const asked = { id: get().plan?.id, folder: folderChanges };
+  // Only a quit gives up on what is stuck. Nothing comes after it, while
+  // anything else could be undone by a save, a delete or a restore landing
+  // late. One limit for all of it, because the backend counts from when it
+  // asked.
+  const limit = action === QUIT ? tooSlow() : null;
+  while (leaving || rewriting) {
+    if (leaving) await leaving.over;
+    else if (rewriting && (await inTime(rewriting, limit)) === TOO_SLOW) break;
+  }
+  const moved = get().plan?.id !== asked.id || folderChanges !== asked.folder;
+  if (about === "this scenario" && moved) throw ANOTHER_OPENED;
+
+  let end = () => {};
+  const over = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  const mine = { edits: [] as Edit[], over, end };
+  leaving = mine;
+
+  const before = get().plan;
+  const interrupted = debounceTimer !== undefined;
   clearTimeout(debounceTimer);
   debounceTimer = undefined;
-  const latest = get().plan;
-  if (latest) {
-    await savePlan(latest).catch(() => {});
+  try {
+    if (!(await settleEdits(set, get, action, limit))) return;
+    mine.edits.length = 0;
+    await go(mine.edits);
+  } finally {
+    if (leaving === mine) {
+      hasLeft();
+      // Still here, so what the cleared timer was for is still owed. With no
+      // plan left open there is nothing to do.
+      if (interrupted || get().plan !== before) void projectAndSave(set, get, true);
+    }
   }
+}
+
+/** The next plan is on screen: edits are about it, and save as usual. */
+function hasLeft() {
+  leaving?.end();
+  leaving = undefined;
+}
+
+/** Opens `next`, another scenario. An edit made while it was being fetched or
+ * created belongs to the one being left, so it is saved there first; `next` is
+ * then read again, since the two may share the balance that was edited. */
+async function openOther(
+  set: SetState,
+  get: GetState,
+  action: string,
+  late: Edit[],
+  next: Plan,
+): Promise<void> {
+  let opening = next;
+  while (late.length > 0) {
+    late.length = 0;
+    if (!(await settleEdits(set, get, action))) return;
+    opening = await loadPlanNamed(opening.id);
+  }
+  await activate(set, get, opening);
+}
+
+const LATE_EDIT_LOST =
+  "A change you made while the plan was being replaced couldn't be kept. Make it again if you still want it.";
+
+/** Opens `next`, a newer version of the plan on screen. An edit made while it
+ * was being written is made again on top of it. */
+async function openReplacement(
+  set: SetState,
+  get: GetState,
+  late: Edit[],
+  next: Plan,
+): Promise<void> {
+  const sameScenario = get().plan?.id === next.id;
+  const opened = activate(set, get, next);
+  let lost = late.length > 0 && !sameScenario;
+  if (sameScenario) {
+    for (const edit of late) {
+      try {
+        get().updatePlan(edit);
+      } catch {
+        // It was about something a restore has taken away.
+        lost = true;
+      }
+    }
+    const { plan } = get();
+    if (plan) set({ realDollars: plan.sim_config.display_real_dollars });
+  }
+  await opened;
+  if (lost) set({ error: LATE_EDIT_LOST });
+}
+
+/** Why there is no plan to open although nothing went wrong looking: files
+ * that can't be read, or null when there are simply no plans (#242). */
+async function onlyUnreadable(): Promise<LoadFailure | null> {
+  const files = (await listUnreadableFiles()) ?? [];
+  if (files.length === 0) return null;
+  const reason =
+    "There are plan files in the plans folder, but none of them can be opened.";
+  return { reason, files, missingFolder: null };
+}
+
+/** What stopped the plans being read, given what a command said about it. */
+async function whyNotRead(error: unknown): Promise<LoadFailure> {
+  let missingFolder: string | null = null;
+  try {
+    const info = await getStorageInfo();
+    if (info.missing) missingFolder = info.effective_dir;
+  } catch {
+    // Whatever stopped the plans being read stopped this too.
+  }
+  return { reason: String(error), files: [], missingFolder };
+}
+
+/** Leaves no plan open. The next action still waits for this one to end, which
+ * after a change of folder is when the new folder's plan has opened. */
+function closePlan(set: SetState) {
+  set({
+    plan: null,
+    saveState: "saved",
+    household: null,
+    projection: null,
+    projectionError: null,
+    projecting: false,
+    monteCarlo: null,
+    monteCarloStale: false,
+    error: null,
+  });
 }
 
 /** Whether edits should mark the result stale rather than re-run. */
@@ -213,11 +618,7 @@ function onDemand(state: PlanStore): boolean {
  * run would make editing feel stalled. Never rejects — a Monte Carlo failure
  * must not blank a good projection, and the headline tile degrades to "—" on
  * its own. */
-async function startMonteCarlo(
-  set: (partial: Partial<PlanStore>) => void,
-  get: () => PlanStore,
-  plan: Plan,
-): Promise<void> {
+async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promise<void> {
   const n_paths = get().monteCarloPaths;
   if (n_paths === null) return;
   const ending = await planRunner.start(
@@ -259,29 +660,31 @@ async function startMonteCarlo(
  * wrote it, while a promoted hypothetical needs one save of the mutated copy
  * before it is activated. */
 async function branch(
-  set: (partial: Partial<PlanStore>) => void,
-  get: () => PlanStore,
+  set: SetState,
+  get: GetState,
+  action: string,
   newName: string,
-  mutate?: (draft: Plan) => void,
+  mutate?: Edit,
 ): Promise<void> {
-  const current = get().plan;
-  if (!current) return;
-  await flushPendingSave(get);
   try {
-    const copy = await duplicatePlan(current.id, newName);
-    let plan = copy;
-    if (mutate) {
-      plan = structuredClone(copy);
-      mutate(plan);
-      // The copy's identity belongs to the file the backend just wrote.
-      // `mutate` is a recipe over plan *content* and has no business moving
-      // the plan it is applied to.
-      plan.id = copy.id;
-      plan.name = copy.name;
-      await savePlan(plan);
-    }
-    set({ scenarios: await listPlans() });
-    await activate(set, get, plan);
+    await leavePlan(set, get, action, "this scenario", async (late) => {
+      const current = get().plan;
+      if (!current) return;
+      const copy = await duplicatePlan(current.id, newName);
+      let plan = copy;
+      if (mutate) {
+        plan = structuredClone(copy);
+        mutate(plan);
+        // The copy's identity belongs to the file the backend just wrote.
+        // `mutate` is a recipe over plan *content* and has no business moving
+        // the plan it is applied to.
+        plan.id = copy.id;
+        plan.name = copy.name;
+        await savePlan(plan);
+      }
+      set({ scenarios: await listPlans() });
+      await openOther(set, get, action, late, plan);
+    });
   } catch (e) {
     set({ error: String(e) });
   }
@@ -289,14 +692,20 @@ async function branch(
 
 /** Makes `plan` the displayed scenario: projects it, records it as the one
  * to load on next launch, and adopts its own real-dollars preference. */
-async function activate(
-  set: (partial: Partial<PlanStore>) => void,
-  get: () => PlanStore,
-  plan: Plan,
-): Promise<void> {
+async function activate(set: SetState, get: GetState, plan: Plan): Promise<void> {
+  hasLeft();
+  const sameScenario = get().plan?.id === plan.id;
   set({
     plan,
+    // Another scenario's figures must never stand under this one's name, not
+    // even until its own arrive (#246). A newer version of the same scenario
+    // keeps them until then, as an edit does.
+    ...(sameScenario ? {} : { projection: null, projectionError: null }),
+    saveState: "saved",
     projecting: true,
+    // Cleared here and not once projected, so a message raised meanwhile
+    // stays: an action that waited for this plan to open may be refused.
+    error: null,
     realDollars: plan.sim_config.display_real_dollars,
     // Cleared rather than left standing: this is a different scenario, so the
     // outgoing success rate would be wrong, not merely stale. An *edit* keeps
@@ -323,15 +732,14 @@ async function activate(
       if (get().plan === plan) set({ household });
     })
     .catch(() => {});
-  try {
-    const [projection] = await Promise.all([
-      runProjection(plan),
-      setActivePlan(plan.id).catch(() => {}),
-    ]);
-    set({ projection, projecting: false, error: null });
-  } catch (e) {
-    set({ error: String(e), projecting: false });
-  }
+  // Recorded even if it turns out not to project: the shell opens on such a
+  // scenario, so the next launch can still fix it or switch away.
+  const [projected] = await Promise.all([
+    project(plan),
+    setActivePlan(plan.id).catch(() => {}),
+  ]);
+  // An edit or another switch made meanwhile brings its own results.
+  if (get().plan === plan) set({ ...projected, projecting: false });
 }
 
 export const usePlanStore = create<PlanStore>((set, get) => ({
@@ -339,8 +747,10 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   plan: null,
   household: null,
   initialized: false,
+  loadFailure: null,
   presets: null,
   projection: null,
+  projectionError: null,
   monteCarlo: null,
   projecting: false,
   monteCarloPaths: null,
@@ -349,10 +759,13 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   monteCarloStale: false,
   monteCarloRun: null,
   error: null,
+  saveState: "saved",
+  unsavedPrompt: null,
   realDollars: false,
   showMonteCarloBand: false,
 
   init: async () => {
+    set({ initialized: false, loadFailure: null });
     try {
       const [scenarios, plan, presets, monteCarloPaths, monteCarloLimits] =
         await Promise.all([
@@ -365,20 +778,109 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       // Set before activating: `activate` starts the first Monte Carlo run.
       set({ scenarios, presets, monteCarloPaths, monteCarloLimits });
       // No plan is a fresh install, not a failure — the welcome screen takes
-      // it from here. Presets are still loaded, because the new-plan form
-      // needs them the moment the user starts filling it in.
+      // it from here, unless there were files that couldn't be read. Presets
+      // are still loaded, because the new-plan form needs them the moment the
+      // user starts filling it in.
       if (plan) await activate(set, get, plan);
+      else set({ loadFailure: await onlyUnreadable() });
       set({ initialized: true });
     } catch (e) {
-      set({ error: String(e), initialized: true });
+      set({ loadFailure: await whyNotRead(e), initialized: true });
+    }
+  },
+
+  changeStorageDir: async (path) => {
+    let change = null as StorageChange | null;
+    await leavePlan(
+      set,
+      get,
+      "change the storage folder",
+      "any scenario",
+      async (late) => {
+        change = await setStorageDirApi(path);
+        if (change === "unchanged") {
+          // Picked again after it had gone missing, say: worth another look.
+          if (get().loadFailure) await get().init();
+          return;
+        }
+        folderChanges++;
+        const lost = late.length > 0;
+        // Back to how the store starts, so no screen keeps anything it worked
+        // out from the old folder: the two can hold plans with the same ids.
+        closePlan(set);
+        set({ scenarios: [], initialized: false });
+        await get().init();
+        if (lost) set({ error: LATE_EDIT_LOST });
+      },
+    );
+    return change;
+  },
+
+  restoreUnreadableFile: async (file, timestamp) => {
+    const folder = folderChanges;
+    // Lets a change of folder finish, so the file is in the one meant.
+    while (leaving || rewriting) await (leaving?.over ?? rewriting);
+    try {
+      if (folderChanges !== folder) throw ANOTHER_OPENED;
+      const { plan, household } = get();
+      if (!plan) {
+        await besideThePlan(async () => {
+          await restoreUnreadableFileApi(file, timestamp);
+          set({ error: null });
+          await get().init();
+        });
+        return;
+      }
+      // A file that can be restored is named after its household. While the
+      // open plan's isn't known, the file may be its own.
+      const itsOwn =
+        !household || file.toLowerCase() === `${household.id.toLowerCase()}.yaml`;
+      if (!itsOwn) {
+        await besideThePlan(async () => {
+          await restoreUnreadableFileApi(file, timestamp);
+          set({ error: null, scenarios: await listPlans() });
+        });
+        return;
+      }
+      const action = "restore the snapshot";
+      await leavePlan(set, get, action, "this scenario", async (late) => {
+        await restoreUnreadableFileApi(file, timestamp);
+        // What is on screen is not what is on disk any more, and the next edit
+        // would write it there. So one way or the other it has to go.
+        let restored: Plan | null = null;
+        try {
+          const scenarios = await listPlans();
+          set({ scenarios });
+          // One branched since the snapshot is not in it.
+          const next =
+            scenarios.find((s) => s.id === plan.id) ??
+            scenarios.find((s) => s.household_id === household?.id);
+          if (next) restored = await loadPlanNamed(next.id);
+        } catch {
+          // Opening again as at launch says what is wrong.
+        }
+        if (restored) {
+          await openReplacement(set, get, late, restored);
+          return;
+        }
+        const lost = late.length > 0;
+        closePlan(set);
+        await get().init();
+        if (lost) set({ error: LATE_EDIT_LOST });
+      });
+    } catch (e) {
+      set({ error: String(e) });
     }
   },
 
   createPlan: async (name, people) => {
+    const action = "create a plan";
     try {
-      const plan = await createPlanApi(name, people);
-      set({ scenarios: await listPlans(), error: null });
-      await activate(set, get, plan);
+      await leavePlan(set, get, action, "any scenario", async (late) => {
+        const plan = await createPlanApi(name, people);
+        set({ scenarios: await listPlans(), error: null });
+        await openOther(set, get, action, late, plan);
+      });
     } catch (e) {
       set({ error: String(e) });
       throw e;
@@ -386,10 +888,13 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   },
 
   loadSample: async () => {
+    const action = "open the example";
     try {
-      const plan = await createSamplePlanApi();
-      set({ scenarios: await listPlans(), error: null });
-      await activate(set, get, plan);
+      await leavePlan(set, get, action, "any scenario", async (late) => {
+        const plan = await createSamplePlanApi();
+        set({ scenarios: await listPlans(), error: null });
+        await openOther(set, get, action, late, plan);
+      });
     } catch (e) {
       set({ error: String(e) });
       throw e;
@@ -401,42 +906,24 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     if (!current) return;
     const draft: Plan = structuredClone(current);
     mutate(draft);
-    const nameChanged = draft.name !== current.name;
-    set({ plan: draft, projecting: true });
+    set({ plan: draft, projecting: true, saveState: "waiting" });
 
     // On demand: the result is stale from this keystroke, not from when the
     // debounce fires, and a run in flight is now computing a plan the user
     // has left — stop it rather than let it land and be dropped.
-    const demand = onDemand(get());
-    if (demand) {
+    if (onDemand(get())) {
       set({ monteCarloStale: true });
       get().cancelMonteCarlo();
     }
 
+    if (leaving) {
+      leaving.edits.push(mutate);
+      return;
+    }
     clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(async () => {
+    debounceTimer = setTimeout(() => {
       debounceTimer = undefined;
-      const latest = get().plan;
-      if (!latest) return;
-      try {
-        // Off to the side, so the tiles below update at projection speed
-        // however many paths the user has asked for. The previous success
-        // rate stays on screen until the new one lands.
-        if (!demand) void startMonteCarlo(set, get, latest);
-        const [projection] = await Promise.all([runProjection(latest), savePlan(latest)]);
-        // Drop stale results if another edit landed meanwhile.
-        if (get().plan === latest) {
-          set({ projection, projecting: false, error: null });
-        }
-        // The switcher shows names, so keep it in sync after a rename.
-        if (nameChanged) {
-          listPlans()
-            .then((scenarios) => set({ scenarios }))
-            .catch(() => {});
-        }
-      } catch (e) {
-        set({ error: String(e), projecting: false });
-      }
+      void projectAndSave(set, get);
     }, DEBOUNCE_MS);
   },
 
@@ -466,14 +953,10 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       void startMonteCarlo(set, get, plan);
     }
     set({ projecting: true });
-    try {
-      const projection = await runProjection(plan);
-      // Dropped if an edit or a switch landed meanwhile; that run has the
-      // new figures too.
-      if (get().plan === plan) set({ projection, projecting: false, error: null });
-    } catch (e) {
-      set({ error: String(e), projecting: false });
-    }
+    const projected = await project(plan);
+    // Dropped if an edit or a switch landed meanwhile; that run has the new
+    // figures too.
+    if (get().plan === plan) set({ ...projected, projecting: false });
   },
 
   runMonteCarloNow: () => {
@@ -501,47 +984,77 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     set({ showMonteCarloBand: show });
   },
 
+  quit: async () => {
+    const { unsavedPrompt } = get();
+    if (quitting) {
+      // Still saving, and the answer is on its way; or already asking, and
+      // the question stays up until the user has answered it.
+      if (unsavedPrompt) await answerQuit(false);
+      return;
+    }
+    quitting = true;
+    // Whatever the user was being asked about gives way: the edits stay, and
+    // the quit asks about them itself.
+    unsavedPrompt?.answer("stay");
+    try {
+      await leavePlan(set, get, QUIT, "any scenario", () => answerQuit(true));
+    } finally {
+      quitting = false;
+    }
+  },
+
   switchScenario: async (id) => {
     const current = get().plan;
     if (!current || id === current.id) return;
-    await flushPendingSave(get);
+    const action = "switch scenario";
     try {
-      const plan = await loadPlanNamed(id);
-      await activate(set, get, plan);
+      await leavePlan(set, get, action, "any scenario", async (late) => {
+        await openOther(set, get, action, late, await loadPlanNamed(id));
+      });
     } catch (e) {
       set({ error: String(e) });
     }
   },
 
-  duplicateActive: (newName) => branch(set, get, newName),
+  duplicateActive: (newName) => branch(set, get, "duplicate the scenario", newName),
 
-  promoteToScenario: (newName, mutate) => branch(set, get, newName, mutate),
+  promoteToScenario: (newName, mutate) =>
+    branch(set, get, "save the What-if as a scenario", newName, mutate),
 
   deleteScenario: async (id) => {
+    const folder = folderChanges;
+    // Lets a switch under way finish, so which plan is open is known.
+    while (leaving || rewriting) await (leaving?.over ?? rewriting);
     try {
-      await deletePlan(id);
-      const scenarios = await listPlans();
-      set({ scenarios });
-      const current = get().plan;
-      if (!current || current.id !== id) return;
-      if (scenarios[0]) {
-        await activate(set, get, await loadPlanNamed(scenarios[0].id));
+      if (folderChanges !== folder) throw ANOTHER_OPENED;
+      if (get().plan?.id !== id) {
+        // The open plan stays open, and so do its edits.
+        await besideThePlan(async () => {
+          await deletePlan(id);
+          set({ scenarios: await listPlans() });
+        });
         return;
       }
-      // That was the last one. Back to the welcome screen rather than
-      // resurrecting a plan the user just deleted — deleting the last
-      // scenario used to be refused outright (#103), which left anyone
-      // handed the example household unable to get rid of it.
-      clearTimeout(debounceTimer);
-      debounceTimer = undefined;
-      get().cancelMonteCarlo();
-      set({
-        plan: null,
-        projection: null,
-        projecting: false,
-        monteCarlo: null,
-        monteCarloStale: false,
-        error: null,
+      // Its own edits matter even now: a balance among them belongs to the
+      // whole household, and one edit that can't be saved holds back the rest.
+      const action = "delete the scenario";
+      await leavePlan(set, get, action, "this scenario", async () => {
+        await deletePlan(id);
+        const scenarios = await listPlans();
+        set({ scenarios });
+        if (scenarios[0]) {
+          await activate(set, get, await loadPlanNamed(scenarios[0].id));
+          return;
+        }
+        // That was the last one. Back to the welcome screen rather than
+        // resurrecting a plan the user just deleted — deleting the last
+        // scenario used to be refused outright (#103), which left anyone
+        // handed the example household unable to get rid of it. Files that
+        // can't be read are still plans, though, and are named instead.
+        const loadFailure = await onlyUnreadable().catch(() => null);
+        get().cancelMonteCarlo();
+        closePlan(set);
+        set({ loadFailure });
       });
     } catch (e) {
       set({ error: String(e) });
@@ -549,22 +1062,26 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   },
 
   refreshHousehold: async (request) => {
-    const current = get().plan;
-    if (!current) return;
-    // A debounced edit still in flight is about the *pre*-refresh plan, and
-    // would land after the refresh with the old start on it. Flush it first,
-    // exactly as switching and duplicating do.
-    await flushPendingSave(get);
     try {
-      const refreshed = await refreshHouseholdApi({
-        ...request,
-        scenario_id: current.id,
+      await leavePlan(set, get, "update the balances", "this scenario", async (late) => {
+        const current = get().plan;
+        if (!current) return;
+        const refreshed = await refreshHouseholdApi({
+          ...request,
+          scenario_id: current.id,
+        });
+        set({ error: null });
+        // `activate` re-fetches the household, so the as-of cue and the
+        // Accounts pane's per-account dates land on the new ledger.
+        await openReplacement(set, get, late, refreshed);
       });
-      set({ error: null });
-      // `activate` re-fetches the household, so the as-of cue and the
-      // Accounts pane's per-account dates land on the new ledger.
-      await activate(set, get, refreshed);
     } catch (e) {
+      // The form this came from went with its scenario, so the banner has to
+      // say it.
+      if (e === ANOTHER_OPENED) {
+        set({ error: ANOTHER_OPENED });
+        return;
+      }
       // Deliberately not stored as `error`: the screen has the request the
       // user typed and is the right place to say what was refused, without
       // a banner over every other screen they navigate to.
@@ -573,18 +1090,17 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   },
 
   restoreSnapshot: async (timestamp) => {
-    const current = get().plan;
-    if (!current) return;
-    // Flushes and cancels any pending debounced save first, so it can't
-    // fire after the restore with a stale draft and clobber it.
-    await flushPendingSave(get);
     try {
-      const restored = await restoreSnapshotApi(current.id, timestamp);
-      // The switcher is refreshed before activating, not after: restoring a
-      // household restores its scenario *list* too, so one branched since
-      // the snapshot is gone and one deleted since is back.
-      set({ scenarios: await listPlans() });
-      await activate(set, get, restored);
+      await leavePlan(set, get, "restore the snapshot", "this scenario", async (late) => {
+        const current = get().plan;
+        if (!current) return;
+        const restored = await restoreSnapshotApi(current.id, timestamp);
+        // The switcher is refreshed before activating, not after: restoring a
+        // household restores its scenario *list* too, so one branched since
+        // the snapshot is gone and one deleted since is back.
+        set({ scenarios: await listPlans() });
+        await openReplacement(set, get, late, restored);
+      });
     } catch (e) {
       set({ error: String(e) });
     }

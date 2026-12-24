@@ -6,10 +6,11 @@ import {
   getTaxFigures,
   listSnapshots,
   revealStorageDir,
+  type StorageChange,
   type StorageInfo,
-  setStorageDir,
   type TaxFiguresState,
 } from "../../lib/api";
+import { formatSnapshotTimestamp } from "../../lib/snapshotTime";
 import { usePlanStore } from "../../store/planStore";
 import { Modal } from "./Modal";
 import { TaxFiguresEditor } from "./TaxFiguresEditor";
@@ -17,6 +18,10 @@ import { TaxFiguresEditor } from "./TaxFiguresEditor";
 interface StorageSettingsProps {
   open: boolean;
   onClose: () => void;
+  /** What the last change of folder did. Held by the shell, because the
+   * change reloads everything and this window with it. */
+  locationNotice: string | null;
+  onLocationNotice: (notice: string | null) => void;
 }
 
 /** The offered path counts, and roughly what each costs.
@@ -40,20 +45,51 @@ const PATH_PRESETS: { paths: number; label: string; cost: string }[] = [
   { paths: 100_000, label: "100,000", cost: "~3.3 s" },
 ];
 
-/** "2026-09-01T14-23-45-123Z" (a filesystem-safe stand-in for a colon-bearing
- * ISO timestamp) into a locale-formatted date, falling back to the raw
- * string if it doesn't match — the display is best-effort, not load-bearing. */
-function formatSnapshotTimestamp(timestamp: string): string {
-  const match = timestamp.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/);
-  if (!match) return timestamp;
-  const [, date, h, m, s, ms] = match;
-  const parsed = new Date(`${date}T${h}:${m}:${s}.${ms}Z`);
-  return Number.isNaN(parsed.getTime()) ? timestamp : parsed.toLocaleString();
+/** What to say once the folder has changed, given the one just left, whether
+ * the plans in the new one opened, and whether there were any in the old. */
+function locationNotice(
+  change: StorageChange,
+  left: StorageInfo,
+  opened: boolean,
+  hadPlans: boolean,
+): string {
+  switch (change) {
+    case "unchanged":
+      return "That is the folder already in use, so nothing changed.";
+    case "copied":
+      return `Your plans were copied here, and edits are now saved only here. The copies in ${left.effective_dir} stay as they were.`;
+    case "nothing_to_copy":
+      return left.missing
+        ? `This folder has no plans, and none could be copied, because ${left.effective_dir} is missing. If that folder comes back, choose it here to open its plans.`
+        : "This folder has no plans, and there were none to copy.";
+    case "opened_existing":
+    case "opened_without_tax_figures": {
+      const sentences = [
+        opened
+          ? "This folder already had plans, so the app opened those and copied nothing."
+          : "This folder already had plans, but they couldn't be opened. Nothing was copied.",
+        change === "opened_existing"
+          ? "The tax figures now come from this folder too."
+          : "It had no tax figures the app can use, so the built-in ones now apply.",
+      ];
+      if (hadPlans && !left.missing) {
+        sentences.push(`The plans you were using are still in ${left.effective_dir}.`);
+      }
+      return sentences.join(" ");
+    }
+  }
 }
 
-export function StorageSettings({ open, onClose }: StorageSettingsProps) {
+export function StorageSettings({
+  open,
+  onClose,
+  locationNotice: notice,
+  onLocationNotice,
+}: StorageSettingsProps) {
   const plan = usePlanStore((s) => s.plan);
+  const loadFailed = usePlanStore((s) => s.loadFailure !== null);
   const restoreSnapshot = usePlanStore((s) => s.restoreSnapshot);
+  const changeStorageDir = usePlanStore((s) => s.changeStorageDir);
   const monteCarloPaths = usePlanStore((s) => s.monteCarloPaths);
   const monteCarloLimits = usePlanStore((s) => s.monteCarloLimits);
   const setMonteCarloPaths = usePlanStore((s) => s.setMonteCarloPaths);
@@ -93,14 +129,18 @@ export function StorageSettings({ open, onClose }: StorageSettingsProps) {
   }, [open, plan]);
 
   const handleChangeLocation = async () => {
+    if (!info) return;
     setBusy(true);
     setError(null);
+    onLocationNotice(null);
     try {
       const picked = await chooseStorageDir();
       if (picked) {
-        await setStorageDir(picked);
-        setInfo(await getStorageInfo());
-        setTaxFigures(await getTaxFigures());
+        const change = await changeStorageDir(picked);
+        // Unless it was the same folder, this window has been reloaded by
+        // now and has read the new location itself.
+        const opened = usePlanStore.getState().loadFailure === null;
+        if (change) onLocationNotice(locationNotice(change, info, opened, !noPlans));
       }
     } catch (e) {
       setError(String(e));
@@ -170,6 +210,12 @@ export function StorageSettings({ open, onClose }: StorageSettingsProps) {
       .catch((e) => setError(String(e)));
   };
 
+  // What has not been read yet, or will not be: with the plans unreadable
+  // (#246), some of this is too, and the error above says why.
+  const waiting = loadFailed ? "Not available until your plans open." : "Loading…";
+  // This window only shows once the app has finished looking for plans.
+  const noPlans = !plan && !loadFailed;
+
   return (
     <>
       <Modal open={open} onClose={onClose} title="Settings">
@@ -185,17 +231,27 @@ export function StorageSettings({ open, onClose }: StorageSettingsProps) {
             <p className="storage-badge">
               {info.is_default ? "Default location" : "Custom location"}
             </p>
+            {notice && (
+              <p role="status" className="storage-badge">
+                {notice}
+              </p>
+            )}
+            <p className="storage-badge">
+              {info.missing
+                ? "This folder isn't there now, so there is nothing to copy from it. Choose the folder your plans are in, or an empty one to start over."
+                : "A folder that already has plans is opened as it is, and nothing is copied into it. Otherwise your plans are copied there. Either way this folder keeps its files, so moving back to it later shows the plans as you left them here, without any changes made since."}
+            </p>
             <div className="storage-actions">
               <button type="button" onClick={handleChangeLocation} disabled={busy}>
                 Change location…
               </button>
-              <button type="button" onClick={handleReveal}>
+              <button type="button" onClick={handleReveal} disabled={info.missing}>
                 Reveal in Finder
               </button>
             </div>
           </>
         ) : (
-          <p>Loading…</p>
+          <p className="storage-badge">{waiting}</p>
         )}
 
         <h3>Tax figures</h3>
@@ -222,7 +278,7 @@ export function StorageSettings({ open, onClose }: StorageSettingsProps) {
             </div>
           </>
         ) : (
-          <p>Loading…</p>
+          <p className="storage-badge">{waiting}</p>
         )}
 
         <h3>Simulation</h3>
@@ -250,7 +306,7 @@ export function StorageSettings({ open, onClose }: StorageSettingsProps) {
           {savingPaths
             ? "Saving…"
             : monteCarloPaths === null
-              ? "Loading…"
+              ? waiting
               : `${PATH_PRESETS.find((p) => p.paths === monteCarloPaths)?.cost ?? "—"} per run, approximately.`}
         </p>
         {monteCarloLimits && (
@@ -292,8 +348,11 @@ export function StorageSettings({ open, onClose }: StorageSettingsProps) {
           </ul>
         ) : (
           <p className="storage-badge">
-            No snapshots of this household yet — one is captured the first time you edit
-            any of its scenarios each session.
+            {plan
+              ? "No snapshots of this household yet — one is captured the first time you edit any of its scenarios each session."
+              : noPlans
+                ? "There are no plans yet."
+                : waiting}
           </p>
         )}
 
@@ -303,7 +362,11 @@ export function StorageSettings({ open, onClose }: StorageSettingsProps) {
           drive or your own sync folder.
         </p>
         <div className="storage-actions">
-          <button type="button" onClick={handleExport} disabled={exporting}>
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={exporting || noPlans || info?.missing}
+          >
             {exporting ? "Exporting…" : "Export all plans…"}
           </button>
         </div>

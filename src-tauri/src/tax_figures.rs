@@ -52,6 +52,11 @@ pub fn load(base: &Path) -> Loaded {
     }
 }
 
+/// Whether `base` has figures of its own that `load` would use.
+pub fn usable(base: &Path) -> bool {
+    read(&path(base)).is_ok()
+}
+
 fn read(path: &Path) -> Result<TaxFigures, String> {
     let yaml = fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     let figures: TaxFigures =
@@ -134,19 +139,18 @@ fn header() -> String {
     )
 }
 
-/// Carries the file along when plan storage moves, the way
-/// `migrate::copy_yaml_dir` carries the plans. Never overwrites one already
-/// at the destination, which may be the user's own.
-pub fn copy(from_base: &Path, to_base: &Path) -> Result<(), String> {
+/// Carries the file along with the plans, into a new storage folder or an
+/// export. Never overwrites one already at the destination, which may be the
+/// user's own. Returns whether it wrote a file.
+pub fn copy(from_base: &Path, to_base: &Path) -> Result<bool, String> {
     let from = path(from_base);
     let to = path(to_base);
     if !from.exists() || to.exists() {
-        return Ok(());
+        return Ok(false);
     }
     fs::create_dir_all(to_base).map_err(|e| format!("creating {}: {e}", to_base.display()))?;
-    fs::copy(&from, &to)
-        .map(|_| ())
-        .map_err(|e| format!("copying {}: {e}", from.display()))
+    crate::storage::copy_new(&from, &to)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -324,14 +328,14 @@ mod tests {
         let from = TempBase::new("copy-from");
         let to = TempBase::new("copy-to");
         load(&from.0);
-        copy(&from.0, &to.0).unwrap();
+        assert!(copy(&from.0, &to.0).unwrap());
         assert_eq!(
             fs::read_to_string(path(&from.0)).unwrap(),
             fs::read_to_string(path(&to.0)).unwrap()
         );
 
         fs::write(path(&to.0), "theirs").unwrap();
-        copy(&from.0, &to.0).unwrap();
+        assert!(!copy(&from.0, &to.0).unwrap());
         assert_eq!(fs::read_to_string(path(&to.0)).unwrap(), "theirs");
     }
 }

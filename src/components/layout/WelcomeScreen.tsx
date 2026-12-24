@@ -55,7 +55,7 @@ function toNewPerson(d: Draft): NewPerson {
   };
 }
 
-export function WelcomeScreen() {
+export function WelcomeScreen(props: { onOpenSettings: () => void }) {
   const createPlan = usePlanStore((s) => s.createPlan);
   const loadSample = usePlanStore((s) => s.loadSample);
   const error = usePlanStore((s) => s.error);
@@ -206,6 +206,24 @@ export function WelcomeScreen() {
               onClick={() => run(loadSample)}
             >
               Load the example household
+            </button>
+          </div>
+        </section>
+
+        <section className="card welcome-card" aria-labelledby="welcome-existing">
+          <h2 id="welcome-existing">Already have plans?</h2>
+          <p className="welcome-note">
+            If they are in another folder, such as one from another computer or a backup,
+            choose it under Plan storage in Settings.
+          </p>
+          <div className="welcome-actions">
+            <button
+              type="button"
+              className="welcome-secondary"
+              disabled={busy}
+              onClick={props.onOpenSettings}
+            >
+              Open Settings
             </button>
           </div>
         </section>
