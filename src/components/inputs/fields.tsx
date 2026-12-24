@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { perMonth, percentToRate, rateToPercent } from "../../lib/format";
+import { percentToRate, perMonth, rateToPercent } from "../../lib/format";
 import type { YearMonth } from "../../types/generated/YearMonth";
 
 // Small controlled field primitives shared by the input forms.
@@ -218,9 +218,7 @@ export function AmountField(props: {
           ariaLabel={props.label}
           canonical={String(displayed)}
           min={monthly ? min / 12 : min}
-          max={
-            props.max === undefined ? undefined : monthly ? props.max / 12 : props.max
-          }
+          max={props.max === undefined ? undefined : monthly ? props.max / 12 : props.max}
           step={monthly ? step / 12 : step}
           onCommit={(typed) => props.onChange(monthly ? typed * 12 : typed)}
         />
