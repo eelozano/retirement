@@ -15,7 +15,9 @@
 //! - `growth` measures from the plan start in fractional years — the
 //!   deflator's exponent, and every figure grown "from plan start" by the
 //!   stream convention. Period 0 may be a stub, so its rate applies to the
-//!   stub's share of a year.
+//!   stub's share of a year. `cola_growth` is on the same clock: it grows a
+//!   Social Security benefit, whose typed rate is read against the plan's
+//!   own inflation.
 //! - `over_calendar_years` measures January to January between two calendar
 //!   years — how the tax schedules and contribution limits index from the
 //!   tax year their figures were published for.
@@ -42,6 +44,26 @@ impl PriceLevel {
         match self {
             PriceLevel::Constant(rate) => (1.0 + rate).powf(years),
             PriceLevel::Path(path) => path.level(from + years) / path.level(from),
+        }
+    }
+
+    /// How much a cost-of-living adjustment raises a benefit over `years`,
+    /// starting `from` years after the plan start, when the plan types it as
+    /// `rate` a year.
+    ///
+    /// The typed rate is a statement about the plan's own inflation: 2.5%
+    /// against 3% says the benefit loses 1.025/1.03 of its buying power each
+    /// year. `Constant` is that inflation, so the rate is used as typed.
+    /// `Path` has inflation of its own, and what carries over is the ratio:
+    /// the benefit rises with the path's prices and keeps losing (or
+    /// gaining) that same share a year. In today's dollars it is therefore
+    /// worth the same on any path as in the projection (#229).
+    pub fn cola_growth(&self, rate: f64, from: f64, years: f64) -> f64 {
+        match self {
+            PriceLevel::Constant(_) => (1.0 + rate).powf(years),
+            PriceLevel::Path(path) => {
+                self.growth(from, years) * ((1.0 + rate) / (1.0 + path.assumed)).powf(years)
+            }
         }
     }
 
@@ -189,6 +211,33 @@ mod tests {
         assert!(close(level.over_calendar_years(2026, 2027), 1.1));
         assert!(close(level.over_calendar_years(2026, 2028), 1.1 * 1.2));
         assert!(close(level.over_calendar_years(2027, 2026), 1.0 / 1.1));
+    }
+
+    #[test]
+    fn a_cola_keeps_its_ratio_to_inflation() {
+        let constant = PriceLevel::Constant(0.03);
+        let path = PriceLevel::Path(PricePath::new(
+            YearMonth::new(2026, 10),
+            vec![0.10, -0.05, 0.12],
+            0.03,
+        ));
+        for years in [0.0, 0.25, 1.25, 2.25, 9.25] {
+            // At the plan's own inflation, the typed rate to the last bit.
+            assert_eq!(
+                constant.cola_growth(0.025, 0.0, years),
+                1.025f64.powf(years)
+            );
+            // On a path, a matching rate is the price level itself, and any
+            // other is worth what it is at the constant.
+            assert_eq!(path.cola_growth(0.03, 0.0, years), path.growth(0.0, years));
+            assert!(close(
+                path.cola_growth(0.025, 0.0, years) / path.growth(0.0, years),
+                constant.cola_growth(0.025, 0.0, years) / constant.growth(0.0, years),
+            ));
+        }
+        // Past the path prices rise at the plan's own rate, so the benefit
+        // is back to the rate as typed.
+        assert!(close(path.cola_growth(0.025, 5.25, 4.0), 1.025f64.powi(4)));
     }
 
     #[test]
