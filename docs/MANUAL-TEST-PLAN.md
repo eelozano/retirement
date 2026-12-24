@@ -3,7 +3,7 @@
 - **What is tested:** every screen and feature of Retirement Planner, on a real build of the desktop app. Written against `develop` at `ea31efb`.
 - **How:** someone clicks and types in the app, then checks the screen and the files on disk. Most tests can be done by Claude driving the app. The rest need a person.
 - **Data:** invented households only.
-- **Status:** none of these tests has been run yet. The steps and expected results come from the code, the docs and hand calculation.
+- **Status:** the full set was first run on 2026-12-23, on `ea31efb`: 86 passed, 12 met known issues, 8 failed (each filed as an issue) and 7 need a person. The steps and expected results come from the code, the docs and hand calculation.
 
 | Set | New tests here | Existing tests (T1 to T26) | Total |
 |---|---|---|---|
@@ -52,7 +52,7 @@ Then: [the 26 existing tests](#where-the-26-existing-tests-belong), [known probl
 
 - Figures in [section 18](#18-are-the-figures-right) were worked out by hand. A difference means the app may be wrong.
 - Other demo figures come from the results committed in `fixtures/demo/`. A difference means the app and the tested engine disagree, or the file is out of date.
-- The README screenshots were taken before #219 changed the tax on employer contributions. Their dollar figures no longer match `develop`, so don't compare against them.
+- The README screenshots were taken for v1.6. A later engine change can leave their figures behind, so don't compare against them.
 
 ## Safety
 
@@ -104,7 +104,7 @@ Each section names one of these. The commands are [at the end](#setup-commands).
 | 2.8 | Set Jordan's life expectancy to 80 | Jordan's pension stops in September 2061. From 2062 the survivor's half is paid: $9,000 a year | F | Auto |
 | 2.9 | Choose "Add person". Then look for a way to remove them | "New person" appears, and can be chosen as an owner. There is no remove button. Settings → Snapshot history restores the household without them. Record this as "works as built": it isn't an open issue | F | Auto |
 | 2.10 | Remove "Household spending (retired)", then open Spending | A card says about how much this plan says you live on, with a button to start retirement spending at that amount. The button adds the expense and the card goes away | F | Auto |
-| 2.11 | Set both life expectancies below today's ages | The plan should be refused with a reason. **Known #228:** today it is accepted, with no years projected and 100% success | F | Auto |
+| 2.11 | Set both life expectancies below today's ages | A message names the last person and the life expectancy that leaves no years to project. No screen shows figures, and nothing is saved until it is corrected | F | Auto |
 
 ## 3. Inputs: accounts and contributions
 
@@ -547,16 +547,16 @@ The six in **bold** are part of the short release set.
 
 ## Known problems
 
-All 51 open review issues, and where this plan meets them.
+The open review issues when this plan was written, less those fixed since, and where this plan meets them.
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #202, #218, #228, #231, #232, #247, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
+| A test here runs into it | #202, #218, #231, #232, #247, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
 | T18 runs into it | #227: changing an account's type can stop other scenarios projecting |
-| Test it with its own fix, using the steps in the issue | #224, #225, #229, #233, #234, #235, #236, #252, #275 |
+| Test it with its own fix, using the steps in the issue | #233, #234, #235, #236, #252, #275 |
 | Nothing to test by hand: documentation, code structure, speed or automated tests | #195, #221, #222, #230, #237, #256, #257 |
 
-Fixes for these will move demo figures on purpose: #218, #229 and #258. Update the expected figures here in the same pull request.
+Fixes for these will move demo figures on purpose: #218 and #258. Update the expected figures here in the same pull request.
 
 ## Not covered
 

@@ -272,7 +272,7 @@ What each image shows (Base plan unless it says otherwise):
 | `cash-flow.png` | Cash flow, top of the screen |
 | `cash-flow-sankey.png` | Cash flow, scrolled to the bottom: the 2042 Sankey |
 | `growth.png` | Growth |
-| `history.png` | History, top of the screen (worst start year 1962 open below) |
+| `history.png` | History, top of the screen (worst start year 1902 open below) |
 | `inputs.png` | Inputs → People, top: Alex |
 | `pension.png` | Inputs → People, scrolled to the bottom: Jordan's Social Security and pension |
 | `accounts.png` | Inputs → Accounts, Joint brokerage selected (the default) |

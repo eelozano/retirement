@@ -621,8 +621,14 @@ next to the repo.
 Saves are atomic (write a temp file, then rename), and the previous version of
 each household file is kept alongside it as `.yaml.bak`. Because every edit
 autosaves, that slot is overwritten within seconds — it's crash protection,
-not a backup. Deleting a scenario leaves the household where it is; deleting
-its last one moves the file into `plans/.trash/` rather than unlinking it.
+not a backup. Deleting a scenario asks first, takes a snapshot, and leaves the
+household where it is; deleting its last one moves the file into `plans/.trash/`
+rather than unlinking it. Quitting saves your last edit first. An edit that
+can't be saved, because the plan would no longer project, is never dropped
+without asking.
+
+A plan file that can't be read is named on screen, with an offer to restore its
+newest snapshot. The damaged file goes to `plans/.trash/`, not away.
 
 Each balance carries the month it was read, so a household refreshed in
 December and left alone until March says so on screen rather than projecting
