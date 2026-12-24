@@ -526,6 +526,20 @@ async function project(
   }
 }
 
+/** What to set for a projection begun under the `figures` revision, once
+ * whatever was waited for with it is done. Nothing if the tax figures have
+ * changed since: `taxFiguresChanged` projects the plan again, and this must not
+ * land over that. */
+function projectedUnder(
+  get: GetState,
+  figures: number,
+  projected: Awaited<ReturnType<typeof project>>,
+): Partial<PlanStore> {
+  return get().taxFiguresRevision === figures
+    ? { ...projected, projecting: false }
+    : {};
+}
+
 /** Reads the household again after a save, which may have re-dated a balance
  * or changed who is in it. After every save rather than only those: it is one
  * small file, and nothing waits for it.
@@ -568,6 +582,7 @@ async function projectAndSave(
   // many paths the user has asked for. The previous success rate stays on
   // screen until the new one lands.
   if (!onDemand(get())) void startMonteCarlo(set, get, plan);
+  const figures = get().taxFiguresRevision;
   const [projected, unsaved] = await Promise.all([
     project(plan),
     saveState === "waiting" ? save(set, get, plan) : null,
@@ -575,7 +590,7 @@ async function projectAndSave(
   // Another edit, or another plan, has its own results on the way.
   if (get().plan !== plan) return;
   const kept = keepError ? get().error : null;
-  set({ ...projected, projecting: false, error: unsaved ?? kept });
+  set({ ...projectedUnder(get, figures, projected), error: unsaved ?? kept });
 }
 
 /** Resolves once something that should take milliseconds must be stuck. */
@@ -940,12 +955,13 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
     .catch(() => {});
   // Recorded even if it turns out not to project: the shell opens on such a
   // scenario, so the next launch can still fix it or switch away.
+  const figures = get().taxFiguresRevision;
   const [projected] = await Promise.all([
     project(plan),
     setActivePlan(plan.id).catch(() => {}),
   ]);
   // An edit or another switch made meanwhile brings its own results.
-  if (get().plan === plan) set({ ...projected, projecting: false });
+  if (get().plan === plan) set(projectedUnder(get, figures, projected));
 }
 
 export const usePlanStore = create<PlanStore>((set, get) => ({
@@ -1167,7 +1183,12 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     } else if (running) {
       void startMonteCarlo(set, get, running);
     }
-    set({ presets: await getPresets() });
+    try {
+      set({ presets: await getPresets() });
+    } catch {
+      // The old presets stay. The plan is still projected, which whatever was
+      // projecting it under the old figures now leaves to this.
+    }
     const plan = get().plan;
     if (!plan) return;
     set({ projecting: true });

@@ -24,6 +24,8 @@ vi.mock("../lib/api", () => ({
   runProjections: vi.fn(),
   runMonteCarlos: vi.fn(),
   cancelMonteCarlo: vi.fn(),
+  deletePlan: vi.fn(),
+  duplicatePlan: vi.fn(),
   runBacktest: vi.fn(),
   runBacktestCohort: vi.fn(),
   savePlan: vi.fn(),
@@ -358,6 +360,112 @@ describe("Comparison, open", () => {
 
     const run = vi.mocked(api.runMonteCarlos).mock.calls.flatMap(([plans]) => plans);
     expect(run.map((p) => p.id)).not.toContain("other");
+  });
+
+  // Neither counter goes up for a delete or a duplicate, and the new scenario
+  // is given the id that was freed.
+  it("shows no rate of a deleted scenario under one that takes its id", async () => {
+    vi.mocked(api.deletePlan).mockImplementation(async (id) => {
+      disk = Object.fromEntries(Object.entries(disk).filter(([other]) => other !== id));
+    });
+    vi.mocked(api.duplicatePlan).mockImplementation(async () => {
+      disk = { ...disk, other: disk.base ?? 0 };
+      return scenario("other");
+    });
+    await compare();
+    for (const action of [
+      () => store().deleteScenario("other"),
+      () => store().duplicateActive("Other plan"),
+      () => store().switchScenario("base"),
+    ]) {
+      await act(action);
+      await settle();
+    }
+
+    expect(row("Other plan")).toEqual([money(4), expect.stringContaining("40%")]);
+  });
+});
+
+describe("a write still on its way when the tax figures change", () => {
+  const shown = () => store().projection?.snapshots[0]?.net_worth;
+
+  /** Edits the balance to $8M and changes the figures before the save of it
+   * ends. Returns how to end it. */
+  async function editThenChangeFigures() {
+    await open();
+    const save = { land: () => {}, fail: () => {} };
+    vi.mocked(api.savePlan).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          save.land = () => resolve(NO_EFFECTS);
+          save.fail = () => reject("the disk is full");
+        }),
+    );
+    await act(async () => {
+      store().updatePlan((draft) => {
+        const account = draft.accounts[0];
+        if (account) account.balance = 8_000_000;
+      });
+    });
+    await settle();
+    const before = calls().projection;
+    await changeTaxFigures();
+    expect(calls().projection).toBe(before + 1);
+    expect(shown()).toBe(4_000_000);
+    return save;
+  }
+
+  it("keeps the projection from the new figures when the save lands", async () => {
+    const save = await editThenChangeFigures();
+    const before = calls();
+    await act(async () => save.land());
+    await settle();
+
+    expect(shown()).toBe(4_000_000);
+    expect(store().projecting).toBe(false);
+    expect(store().saveState).toBe("saved");
+    expect(calls().projection).toBe(before.projection);
+  });
+
+  it("still says why the save failed", async () => {
+    const save = await editThenChangeFigures();
+    await act(async () => save.fail());
+    await settle();
+
+    expect(shown()).toBe(4_000_000);
+    expect(store().projecting).toBe(false);
+    expect(store().saveState).toBe("failed");
+    expect(store().error).toBe("the disk is full");
+  });
+
+  it("projects under the new figures even if the presets can't be read", async () => {
+    await open();
+    vi.mocked(api.getPresets).mockRejectedValueOnce("unreadable");
+    await changeTaxFigures();
+
+    expect(shown()).toBe(2_000_000);
+    expect(store().projecting).toBe(false);
+  });
+
+  it("keeps it too when the scenario just opened is still being recorded", async () => {
+    await open();
+    let recorded = () => {};
+    vi.mocked(api.setActivePlan).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          recorded = () => resolve(undefined);
+        }),
+    );
+    await act(async () => {
+      void store().switchScenario("other");
+    });
+    await settle();
+    await changeTaxFigures();
+    await act(async () => recorded());
+    await settle();
+
+    expect(shown()).toBe(2_500_000);
+    expect(store().projecting).toBe(false);
   });
 });
 

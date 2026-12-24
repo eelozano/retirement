@@ -20,8 +20,6 @@ interface ScenarioResult {
   id: string;
   name: string;
   plan: Plan;
-  /** The store's `householdRevision` when `plan` was read. */
-  household: number;
   projection: Projection | null;
   error: string | null;
 }
@@ -56,11 +54,13 @@ export function ComparisonView() {
   const activeId = activePlan?.id;
   // What a scenario's Monte Carlo answer is found by. It goes by the plan that
   // was loaded, which is the one the run is given, not by what the store holds
-  // now: the two differ until the reload lands. Every scenario but the active
-  // one is read from disk, and changes only when its household file is
-  // rewritten.
+  // now: the two differ until the reload lands. The others are read from disk,
+  // where a new scenario can take a deleted one's id, so they go by their
+  // contents.
   const keyFor = (r: ScenarioResult) =>
-    r.id === activeId ? `${r.id}:${revisionOf(r.plan)}` : `${r.id}:0:${r.household}`;
+    r.id === activeId
+      ? `${r.id}:${revisionOf(r.plan)}`
+      : `${r.id}:${JSON.stringify(r.plan)}`;
 
   // Default to the active scenario plus as many others as fit the cap —
   // set once when scenarios first arrive, not on every list refresh, so a
@@ -86,7 +86,7 @@ export function ComparisonView() {
     [comparedKey],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: nothing here reads `taxFigures`, but every projection is worked out under them.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: nothing here reads `taxFigures` or `household`, but every projection is worked out under the figures, and the other scenarios are read again when their file is rewritten.
   useEffect(() => {
     if (!activePlan || compared.length === 0) return;
     let cancelled = false;
@@ -108,7 +108,6 @@ export function ComparisonView() {
               id: plan.id,
               name: plan.name,
               plan,
-              household,
               projection: result && isOk(result) ? result.Ok : null,
               error: result && !isOk(result) ? result.Err : null,
             };
