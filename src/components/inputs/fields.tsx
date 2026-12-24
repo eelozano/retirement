@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { percentToRate, rateToPercent } from "../../lib/format";
+import { perMonth, percentToRate, rateToPercent } from "../../lib/format";
 import type { YearMonth } from "../../types/generated/YearMonth";
 
 // Small controlled field primitives shared by the input forms.
@@ -199,9 +199,9 @@ export function AmountField(props: {
   const [unit, setUnit] = useState<"year" | "month">("year");
   const min = props.min ?? 0;
   const step = props.step ?? 1000;
-  const perMonth = unit === "month";
+  const monthly = unit === "month";
 
-  const displayed = perMonth ? Math.round((props.value / 12) * 100) / 100 : props.value;
+  const displayed = monthly ? perMonth(props.value) : props.value;
 
   return (
     <label
@@ -217,12 +217,12 @@ export function AmountField(props: {
           id={id}
           ariaLabel={props.label}
           canonical={String(displayed)}
-          min={perMonth ? min / 12 : min}
+          min={monthly ? min / 12 : min}
           max={
-            props.max === undefined ? undefined : perMonth ? props.max / 12 : props.max
+            props.max === undefined ? undefined : monthly ? props.max / 12 : props.max
           }
-          step={perMonth ? step / 12 : step}
-          onCommit={(typed) => props.onChange(perMonth ? typed * 12 : typed)}
+          step={monthly ? step / 12 : step}
+          onCommit={(typed) => props.onChange(monthly ? typed * 12 : typed)}
         />
         <select
           aria-label={`${props.label} unit`}

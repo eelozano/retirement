@@ -171,3 +171,23 @@ describe("Taxable dividend yield", () => {
     expect(usePlanStore.getState().plan?.assumptions.dividend_yield).toBeCloseTo(0.013);
   });
 });
+
+// The plan stays invalid until a number is typed: validation refuses a blank
+// inflation rate, so passing through the field must leave it blank (#228).
+describe("a blank inflation rate", () => {
+  it("is still blank after clicking in and tabbing out", async () => {
+    const user = userEvent.setup();
+    usePlanStore.getState().updatePlan((d) => {
+      d.assumptions.inflation = null as unknown as number;
+    });
+    render(<AssumptionsSection />);
+
+    const field = screen.getByLabelText("Inflation (%)");
+    expect(field).toHaveValue(null);
+    await user.click(field);
+    await user.tab();
+
+    expect(usePlanStore.getState().plan?.assumptions.inflation).toBeNull();
+    expect(field).toHaveValue(null);
+  });
+});
