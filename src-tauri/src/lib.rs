@@ -40,6 +40,8 @@ pub fn run() {
             commands::save_plan,
             commands::list_plans,
             commands::list_ignored_files,
+            commands::list_unreadable_files,
+            commands::restore_unreadable_file,
             commands::get_household,
             commands::set_active_plan,
             commands::duplicate_plan,

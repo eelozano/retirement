@@ -129,9 +129,17 @@ fn default_plans_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// Resolved effective plans base dir — the user's chosen location if one is
 /// set in settings.json, else the computed default. Replaces the old,
 /// hardcoded `app_data_dir`-only `data_dir`.
+///
+/// An error when that folder has gone missing (#242), which keeps every
+/// command that goes through here from recreating it.
 fn plans_base_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let default = default_plans_dir(app)?;
-    settings::effective_plans_dir(&config_dir(app)?, &default)
+    settings::existing_plans_dir(&config_dir(app)?, &default_plans_dir(app)?)
+}
+
+/// `plans_base_dir` whether or not the folder is there, for the two commands
+/// Settings needs to say where it was and to choose another.
+fn configured_base_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    settings::effective_plans_dir(&config_dir(app)?, &default_plans_dir(app)?)
 }
 
 /// The yearly tax figures every projection runs under, read fresh from the
@@ -223,16 +231,19 @@ pub async fn run_backtest_cohort(
 /// it is read before the migration rather than after.
 ///
 /// `None` means a fresh install (or a user who deleted every scenario), and
-/// the frontend shows the welcome screen. It deliberately does **not** mean
+/// the frontend shows the welcome screen, once `list_unreadable_files` has
+/// told it there is nothing it missed. It deliberately does **not** mean
 /// "invent a household": bootstrapping the example plan here was #103.
 #[tauri::command]
 pub fn load_plan(app: tauri::AppHandle) -> Result<Option<Plan>, String> {
     let base = plans_base_dir(&app)?;
-    let active = settings::active_plan_id(&config_dir(&app)?);
+    let config = config_dir(&app)?;
+    let active = settings::active_plan_id(&config);
     migrate::open_at_startup(
         &base,
         || Ok(legacy_data_dir(&app)?.join("plans")),
         active.as_deref(),
+        settings::used_before(&config)?,
     )
 }
 
@@ -375,6 +386,26 @@ pub fn list_plans(app: tauri::AppHandle) -> Result<Vec<PlanSummary>, String> {
 #[tauri::command]
 pub fn list_ignored_files(app: tauri::AppHandle) -> Result<Vec<storage::IgnoredFile>, String> {
     storage::ignored_files(&plans_base_dir(&app)?)
+}
+
+/// Household files in the plans directory that can't be opened, with the
+/// newest snapshot of each, for the frontend to name (#242).
+#[tauri::command]
+pub fn list_unreadable_files(
+    app: tauri::AppHandle,
+) -> Result<Vec<storage::UnreadableFile>, String> {
+    storage::unreadable_files(&plans_base_dir(&app)?)
+}
+
+/// Puts a snapshot in place of a file `list_unreadable_files` named. The
+/// damaged file goes to `.trash`. The caller reloads what it shows.
+#[tauri::command]
+pub fn restore_unreadable_file(
+    app: tauri::AppHandle,
+    file: String,
+    timestamp: String,
+) -> Result<(), String> {
+    storage::restore_unreadable(&plans_base_dir(&app)?, &file, &timestamp)
 }
 
 /// The household behind a scenario: its facts, and the month its balances
@@ -665,6 +696,8 @@ pub fn set_monte_carlo_paths(app: tauri::AppHandle, paths: u32) -> Result<(), St
 #[derive(Serialize)]
 pub struct StorageInfo {
     effective_dir: PathBuf,
+    /// The folder should be there and isn't; see `settings::plans_dir_missing`.
+    missing: bool,
     is_default: bool,
     default_dir: PathBuf,
 }
@@ -672,8 +705,9 @@ pub struct StorageInfo {
 #[tauri::command]
 pub fn get_storage_info(app: tauri::AppHandle) -> Result<StorageInfo, String> {
     let default_dir = default_plans_dir(&app)?;
-    let effective_dir = plans_base_dir(&app)?;
+    let effective_dir = configured_base_dir(&app)?;
     Ok(StorageInfo {
+        missing: settings::plans_dir_missing(&config_dir(&app)?, &effective_dir)?,
         is_default: effective_dir == default_dir,
         effective_dir,
         default_dir,
@@ -704,7 +738,8 @@ pub fn set_storage_dir(
     state: tauri::State<SnapshotState>,
     path: PathBuf,
 ) -> Result<migrate::StorageChange, String> {
-    let change = migrate::change_storage_dir(&config_dir(&app)?, &plans_base_dir(&app)?, &path)?;
+    let change =
+        migrate::change_storage_dir(&config_dir(&app)?, &configured_base_dir(&app)?, &path)?;
     if change != migrate::StorageChange::Unchanged {
         state.start_over();
     }

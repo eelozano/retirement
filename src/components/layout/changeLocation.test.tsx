@@ -47,6 +47,7 @@ beforeEach(() => {
   });
   vi.mocked(api.getStorageInfo).mockImplementation(async () => ({
     effective_dir: inUse,
+    missing: false,
     is_default: inUse === OLD,
     default_dir: OLD,
   }));

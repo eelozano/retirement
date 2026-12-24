@@ -90,6 +90,7 @@ beforeEach(() => {
     auto_run_max_paths: 10_000,
   });
   vi.mocked(api.getStorageInfo).mockResolvedValue({
+    missing: false,
     effective_dir: "/plans",
     default_dir: "/plans",
     is_default: true,
