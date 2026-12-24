@@ -29,6 +29,7 @@ const PATH = "/Users/me/Documents/Retirement Planner/tax-figures.yaml";
 beforeEach(() => {
   vi.mocked(api.getStorageInfo).mockResolvedValue({
     effective_dir: "/Users/me/Documents/Retirement Planner",
+    missing: false,
     is_default: true,
     default_dir: "/Users/me/Documents/Retirement Planner",
   });

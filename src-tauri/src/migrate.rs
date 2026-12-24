@@ -74,10 +74,15 @@ pub enum StorageChange {
     /// The chosen folder is the one already in use.
     Unchanged,
     /// The chosen folder already had plans: the app now uses those, and
-    /// copied nothing.
+    /// copied nothing. The tax figures are that folder's too.
     OpenedExisting,
+    /// The same, but that folder has no tax figures that can be used, so the
+    /// built-in ones apply.
+    OpenedWithoutTaxFigures,
     /// The chosen folder had no plans, so the current ones were copied there.
     Copied,
+    /// Neither folder had plans. The one left may be missing.
+    NothingToCopy,
 }
 
 /// Points plan storage at `new_base`, from Settings → "Change location…".
@@ -92,6 +97,10 @@ pub enum StorageChange {
 /// - Only a folder without plans receives a copy, and each file is created
 ///   new (`storage::copy_new`). The copy takes each household's snapshots
 ///   and pre-refresh copies along (#244).
+///
+/// A folder whose plans can't be read is refused while the one in use opens
+/// a plan, so there is something to stay with. Otherwise (#242), it is
+/// opened, and the app names the files and offers their snapshots.
 ///
 /// The setting is written last. If anything fails before that, the app still
 /// points at the old folder and what the copy did is undone: left behind,
@@ -110,7 +119,7 @@ pub fn change_storage_dir(
     }
 
     if !storage::household_file_paths(new_base)?.is_empty() {
-        if !opens_a_plan(new_base) {
+        if !opens_a_plan(new_base) && opens_a_plan(old_base) {
             return Err(format!(
                 "The plans in {} can't be read, so nothing was changed. The app is still using {}.",
                 new_base.display(),
@@ -118,17 +127,24 @@ pub fn change_storage_dir(
             ));
         }
         settings::set_plans_dir(config_dir, new_base)?;
-        return Ok(StorageChange::OpenedExisting);
+        return Ok(if tax_figures::usable(new_base) {
+            StorageChange::OpenedExisting
+        } else {
+            StorageChange::OpenedWithoutTaxFigures
+        });
     }
 
     let mut changes = Changes::default();
     let moved = copy_storage(old_base, new_base, &mut changes)
-        .and_then(|()| settings::set_plans_dir(config_dir, new_base));
-    if let Err(e) = moved {
-        changes.undo();
-        return Err(e);
+        .and_then(|plans| settings::set_plans_dir(config_dir, new_base).map(|()| plans));
+    match moved {
+        Ok(0) => Ok(StorageChange::NothingToCopy),
+        Ok(_) => Ok(StorageChange::Copied),
+        Err(e) => {
+            changes.undo();
+            Err(e)
+        }
     }
-    Ok(StorageChange::Copied)
 }
 
 /// Whether two paths lead to the same folder, past symlinks, a trailing
@@ -191,19 +207,22 @@ impl Changes {
 /// Copies every plan file, what is kept for each household, and the tax
 /// figures into a folder without plans. A plain file copy: same format on
 /// both ends, no reparse needed. `changes` records what was done, also when
-/// this fails.
-fn copy_storage(from: &Path, to: &Path, changes: &mut Changes) -> Result<(), String> {
+/// this fails. Returns how many plan files there were.
+///
+/// The plan files go last (#242). They are what makes a folder one that
+/// already has plans, so if the app is killed partway, choosing the folder
+/// again copies everything again, rather than opening it without its history.
+fn copy_storage(from: &Path, to: &Path, changes: &mut Changes) -> Result<usize, String> {
     let to_dir = storage::plans_dir(to);
-    let mut households = BTreeSet::new();
-    for path in storage::household_file_paths(from)? {
-        changes.create_dir(&to_dir)?;
-        changes.copy(&path, &to_dir)?;
-        // An unreadable file is taken to be named for its household.
-        match storage::load_household_file(&path) {
-            Ok(file) => households.insert(OsString::from(file.id)),
-            Err(_) => households.insert(path.file_stem().unwrap_or_default().to_os_string()),
-        };
-    }
+    let plans = storage::household_file_paths(from)?;
+    let households: BTreeSet<OsString> = plans
+        .iter()
+        .map(|path| match storage::load_household_file(path) {
+            Ok(file) => OsString::from(file.id),
+            // An unreadable file is taken to be named for its household.
+            Err(_) => path.file_stem().unwrap_or_default().to_os_string(),
+        })
+        .collect();
     for kind in storage::KEPT_BY_ID {
         copy_kept(
             &storage::plans_dir(from).join(kind),
@@ -215,7 +234,11 @@ fn copy_storage(from: &Path, to: &Path, changes: &mut Changes) -> Result<(), Str
     if tax_figures::copy(from, to)? {
         changes.files.push(tax_figures::path(to));
     }
-    Ok(())
+    for path in &plans {
+        changes.create_dir(&to_dir)?;
+        changes.copy(path, &to_dir)?;
+    }
+    Ok(plans.len())
 }
 
 /// Brings along one of `storage::KEPT_BY_ID`: a folder of files per household
@@ -389,19 +412,8 @@ pub fn migrate_v1_plans(base: &Path, active: Option<&str>) -> Result<usize, Stri
 }
 
 fn read_v1_files(base: &Path) -> Result<Vec<V1>, String> {
-    let dir = storage::plans_dir(base);
-    if !dir.exists() {
-        return Ok(Vec::new());
-    }
-    let mut paths: Vec<PathBuf> = fs::read_dir(&dir)
-        .map_err(|e| format!("reading {}: {e}", dir.display()))?
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("yaml"))
-        .collect();
-    paths.sort();
-
     let mut files = Vec::new();
-    for path in paths {
+    for path in storage::household_file_paths(base)? {
         let Ok(yaml) = fs::read_to_string(&path) else {
             continue;
         };
@@ -570,8 +582,9 @@ fn set_aside(base: &Path, path: &Path) -> Result<(), String> {
 /// plans directory, and open the plan the user was last on.
 ///
 /// The order is the contract. Legacy JSON comes first, and only when the
-/// plans directory does not exist yet — it is for a first launch after #13,
-/// and must never re-import into a directory the user already has.
+/// plans directory does not exist yet and the app was not `used_before` — it
+/// is for a first launch after #13, and must never re-import into a directory
+/// the user already has, nor stand in for plans that have gone (#242).
 /// `legacy_plans` is a closure so that a path which cannot be resolved is an
 /// error only when it is needed. The version-1 migration follows, because
 /// the legacy one writes version-1 files for it to pick up; it takes
@@ -580,13 +593,15 @@ fn set_aside(base: &Path, path: &Path) -> Result<(), String> {
 ///
 /// Then the active scenario, if there is one and it still loads; otherwise
 /// the first stored one — an active id whose plan was deleted or moved must
-/// not keep the app from opening. `None` is a fresh install.
+/// not keep the app from opening. `None` is a fresh install, unless
+/// `storage::unreadable_files` names files that couldn't be opened.
 pub fn open_at_startup(
     base: &Path,
     legacy_plans: impl FnOnce() -> Result<PathBuf, String>,
     active: Option<&str>,
+    used_before: bool,
 ) -> Result<Option<Plan>, String> {
-    if !storage::plans_dir(base).exists() {
+    if !used_before && !storage::plans_dir(base).exists() {
         let legacy_plans = legacy_plans()?;
         if legacy_plans.exists() {
             migrate_json_dir_to_yaml(&legacy_plans, base)?;
@@ -766,10 +781,17 @@ mod tests {
     /// The strings `StorageChange` in `src/lib/api.ts` is written against.
     #[test]
     fn a_storage_change_is_sent_as_the_frontend_spells_it() {
-        use StorageChange::{Copied, OpenedExisting, Unchanged};
+        use StorageChange::*;
         assert_eq!(
-            serde_json::to_string(&[Unchanged, OpenedExisting, Copied]).unwrap(),
-            r#"["unchanged","opened_existing","copied"]"#
+            serde_json::to_string(&[
+                Unchanged,
+                OpenedExisting,
+                OpenedWithoutTaxFigures,
+                Copied,
+                NothingToCopy
+            ])
+            .unwrap(),
+            r#"["unchanged","opened_existing","opened_without_tax_figures","copied","nothing_to_copy"]"#
         );
     }
 
@@ -832,7 +854,7 @@ mod tests {
         storage::create_plan(&m.old, only_here).unwrap();
         let (old_before, new_before) = (contents(&m.old), contents(&new));
 
-        assert_eq!(m.to(&new).unwrap(), StorageChange::OpenedExisting);
+        assert_eq!(m.to(&new).unwrap(), StorageChange::OpenedWithoutTaxFigures);
 
         assert_eq!(contents(&new), new_before, "nothing overwritten or added");
         assert_eq!(contents(&m.old), old_before);
@@ -846,13 +868,12 @@ mod tests {
         write_v1(&new, &v1_scenario("base-plan", "From an old version"));
         let before = contents(&new);
 
-        assert_eq!(m.to(&new).unwrap(), StorageChange::OpenedExisting);
+        assert_eq!(m.to(&new).unwrap(), StorageChange::OpenedWithoutTaxFigures);
         assert_eq!(contents(&new), before);
         assert_eq!(m.in_use(), new);
     }
 
-    /// Switching there would show the welcome screen, which has no way back
-    /// to Settings.
+    /// The folder in use still works, so the app stays with it.
     #[test]
     fn a_folder_whose_plans_cannot_be_read_is_refused() {
         let m = Move::new("move-unreadable");
@@ -877,7 +898,7 @@ mod tests {
         fs::rename(dir.join("base-plan.yaml"), dir.join("Our plan.yaml")).unwrap();
         let before = contents(&new);
 
-        assert_eq!(m.to(&new).unwrap(), StorageChange::OpenedExisting);
+        assert_eq!(m.to(&new).unwrap(), StorageChange::OpenedWithoutTaxFigures);
         assert_eq!(contents(&new), before);
     }
 
@@ -1324,8 +1345,13 @@ mod tests {
         let legacy = TempDir::new("startup-fresh-legacy");
         let asked = Cell::new(false);
 
-        let opened =
-            open_at_startup(&base.0, legacy_at(&legacy.0.join("plans"), &asked), None).unwrap();
+        let opened = open_at_startup(
+            &base.0,
+            legacy_at(&legacy.0.join("plans"), &asked),
+            None,
+            false,
+        )
+        .unwrap();
 
         assert!(opened.is_none(), "a fresh install must not invent a plan");
         assert!(asked.get(), "no plans directory yet, so legacy is checked");
@@ -1340,7 +1366,7 @@ mod tests {
         write_legacy_json(&legacy_plans, &engine::presets::seed_plan());
         let asked = Cell::new(false);
 
-        let opened = open_at_startup(&base.0, legacy_at(&legacy_plans, &asked), None)
+        let opened = open_at_startup(&base.0, legacy_at(&legacy_plans, &asked), None, false)
             .unwrap()
             .expect("the legacy plan was carried over");
 
@@ -1368,7 +1394,7 @@ mod tests {
         write_legacy_json(&legacy_plans, &v1_scenario("stray", "Stray"));
         let asked = Cell::new(false);
 
-        open_at_startup(&base.0, legacy_at(&legacy_plans, &asked), None).unwrap();
+        open_at_startup(&base.0, legacy_at(&legacy_plans, &asked), None, false).unwrap();
 
         assert!(!asked.get(), "the legacy path is not even resolved");
         let ids: Vec<String> = storage::list_plans(&base.0)
@@ -1385,11 +1411,11 @@ mod tests {
 
         let existing = TempDir::new("startup-unresolvable-existing");
         storage::create_plan(&existing.0, engine::presets::seed_plan()).unwrap();
-        assert!(open_at_startup(&existing.0, unresolvable, None).is_ok());
+        assert!(open_at_startup(&existing.0, unresolvable, None, false).is_ok());
 
         let fresh = TempDir::new("startup-unresolvable-fresh");
         assert_eq!(
-            open_at_startup(&fresh.0, unresolvable, None).unwrap_err(),
+            open_at_startup(&fresh.0, unresolvable, None, false).unwrap_err(),
             "no app data dir"
         );
     }
@@ -1405,6 +1431,7 @@ mod tests {
             &base.0,
             legacy_at(Path::new("/nonexistent"), &asked),
             Some("sell-the-home"),
+            false,
         )
         .unwrap()
         .unwrap();
@@ -1422,6 +1449,7 @@ mod tests {
             &base.0,
             legacy_at(Path::new("/nonexistent"), &asked),
             Some("deleted-long-ago"),
+            false,
         )
         .unwrap()
         .expect("the app still opens");
@@ -1450,6 +1478,7 @@ mod tests {
             &base.0,
             legacy_at(Path::new("/nonexistent"), &asked),
             Some("retire-early"),
+            false,
         )
         .unwrap()
         .unwrap();
@@ -1471,8 +1500,195 @@ mod tests {
         fs::write(&leftover, "x").unwrap();
         let asked = Cell::new(false);
 
-        open_at_startup(&base.0, legacy_at(Path::new("/nonexistent"), &asked), None).unwrap();
+        open_at_startup(
+            &base.0,
+            legacy_at(Path::new("/nonexistent"), &asked),
+            None,
+            false,
+        )
+        .unwrap();
 
         assert!(!leftover.exists(), "relocated into the trash");
+    }
+
+    #[test]
+    fn startup_opens_a_folder_despite_a_damaged_file() {
+        let base = TempDir::new("startup-one-damaged");
+        storage::create_plan(&base.0, engine::presets::seed_plan()).unwrap();
+        // First in file order, and the one last open.
+        let damaged = storage::plans_dir(&base.0).join("a-damaged.yaml");
+        fs::write(&damaged, "id: a-damaged\nscenarios: [").unwrap();
+
+        let opened = open_at_startup(&base.0, || unreachable!(), Some("a-damaged"), true)
+            .unwrap()
+            .expect("the readable plan opens");
+
+        assert_eq!(opened.id, "base-plan");
+        let named = storage::unreadable_files(&base.0).unwrap();
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].file, "a-damaged.yaml");
+        assert!(damaged.exists(), "left where it is");
+    }
+
+    /// What tells a folder of damaged plans from a first launch: nothing
+    /// opens in either, but only this one has files to name.
+    #[test]
+    fn startup_with_only_a_damaged_file_opens_nothing_and_names_it() {
+        let base = TempDir::new("startup-only-damaged");
+        storage::create_plan(&base.0, engine::presets::seed_plan()).unwrap();
+        let path = storage::household_path(&base.0, "base-plan");
+        fs::write(&path, "torn").unwrap();
+        let before = contents(&base.0);
+
+        let opened = open_at_startup(&base.0, || unreachable!(), Some("base-plan"), true).unwrap();
+
+        assert!(opened.is_none());
+        assert_eq!(
+            storage::unreadable_files(&base.0).unwrap()[0].file,
+            "base-plan.yaml"
+        );
+        assert_eq!(contents(&base.0), before);
+    }
+
+    #[test]
+    fn startup_never_imports_legacy_plans_once_the_app_has_been_used() {
+        let base = TempDir::new("startup-used-before");
+        let legacy = TempDir::new("startup-used-before-old");
+        let legacy_plans = legacy.0.join("plans");
+        write_legacy_json(&legacy_plans, &v1_scenario("ancient", "Ancient"));
+        let asked = Cell::new(false);
+
+        let opened =
+            open_at_startup(&base.0, legacy_at(&legacy_plans, &asked), None, true).unwrap();
+
+        assert!(opened.is_none());
+        assert!(!asked.get());
+        assert!(!storage::plans_dir(&base.0).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn startup_fails_on_a_folder_it_cannot_look_into() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = TempDir::new("startup-locked");
+        storage::create_plan(&base.0, engine::presets::seed_plan()).unwrap();
+        let plans = storage::plans_dir(&base.0);
+        fs::set_permissions(&plans, fs::Permissions::from_mode(0o000)).unwrap();
+        // Nothing stops root.
+        let locked = fs::read_dir(&plans).is_err();
+
+        let opened = open_at_startup(&base.0, || unreachable!(), None, true);
+        fs::set_permissions(&plans, fs::Permissions::from_mode(0o755)).unwrap();
+
+        if locked {
+            opened.unwrap_err();
+        }
+    }
+
+    // ---- a change of folder when the old one is missing (#242) ----
+
+    #[test]
+    fn a_missing_folder_can_be_swapped_for_where_the_plans_are_now() {
+        let m = Move::new("move-from-missing");
+        let new = m.root.0.join("Renamed Plans");
+        fs::rename(&m.old, &new).unwrap();
+        let figures = engine::model::TaxFigures::built_in();
+        tax_figures::save(&new, &figures).unwrap();
+        let before = contents(&new);
+
+        assert_eq!(m.to(&new).unwrap(), StorageChange::OpenedExisting);
+
+        assert_eq!(m.in_use(), new);
+        assert_eq!(contents(&new), before);
+        assert!(!m.old.exists(), "the missing folder is not recreated");
+    }
+
+    #[test]
+    fn with_the_old_folder_missing_an_empty_one_starts_afresh() {
+        let m = Move::new("move-from-missing-to-empty");
+        fs::remove_dir_all(&m.old).unwrap();
+        let new = m.root.0.join("New");
+
+        assert_eq!(m.to(&new).unwrap(), StorageChange::NothingToCopy);
+        assert_eq!(m.in_use(), new);
+        assert!(!m.old.exists());
+    }
+
+    /// There is no working folder to stay with, and the app can restore the
+    /// file from its snapshot once it is there.
+    #[test]
+    fn with_the_old_folder_missing_a_damaged_one_is_opened() {
+        let m = Move::new("move-from-missing-to-damaged");
+        storage::snapshot_plan(&m.old, "base-plan").unwrap();
+        fs::write(storage::household_path(&m.old, "base-plan"), "torn").unwrap();
+        let new = m.root.0.join("Renamed Plans");
+        fs::rename(&m.old, &new).unwrap();
+
+        m.to(&new).unwrap();
+
+        assert_eq!(m.in_use(), new);
+        assert!(storage::unreadable_files(&new).unwrap()[0]
+            .snapshot
+            .is_some());
+    }
+
+    /// Killed at any point before the plan files, which go last, the folder
+    /// still has no plans, so choosing it again copies the history again.
+    #[test]
+    fn a_copy_cut_short_after_the_history_starts_over() {
+        let m = Move::new("move-killed");
+        keep(&m.old, "ours");
+        let new = m.root.0.join("New");
+        // What a killed copy leaves: part of the history and no plans.
+        let mut left_behind = Changes::default();
+        copy_kept(
+            &storage::plans_dir(&m.old).join(storage::KEPT_BY_ID[0]),
+            &storage::plans_dir(&new).join(storage::KEPT_BY_ID[0]),
+            &BTreeSet::from([OsString::from("base-plan")]),
+            &mut left_behind,
+        )
+        .unwrap();
+
+        assert_eq!(m.to(&new).unwrap(), StorageChange::Copied);
+
+        for (path, bytes) in contents(&m.old) {
+            let copy = new.join(path.strip_prefix(&m.old).unwrap());
+            assert_eq!(fs::read(copy).unwrap(), bytes, "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn a_copy_writes_the_plan_files_last() {
+        let m = Move::new("move-order");
+        keep(&m.old, "ours");
+        let mut changes = Changes::default();
+        copy_storage(&m.old, &m.root.0.join("New"), &mut changes).unwrap();
+
+        let plan = m.root.0.join("New").join("plans").join("base-plan.yaml");
+        assert_eq!(changes.files.last(), Some(&plan));
+        assert!(changes.files.len() > 2, "the history was copied too");
+    }
+
+    /// The folder in use is there, but has nothing to stay with.
+    #[test]
+    fn a_folder_of_damaged_plans_is_opened_when_the_one_in_use_has_none() {
+        for emptied in [true, false] {
+            let m = Move::new(&format!("move-none-to-damaged-{emptied}"));
+            let ours = storage::household_path(&m.old, "base-plan");
+            if emptied {
+                fs::remove_file(&ours).unwrap();
+            } else {
+                fs::write(&ours, "torn").unwrap();
+            }
+            let new = m.root.0.join("New");
+            fs::create_dir_all(storage::plans_dir(&new)).unwrap();
+            fs::write(storage::plans_dir(&new).join("theirs.yaml"), "torn").unwrap();
+            let before = contents(&new);
+
+            m.to(&new).unwrap();
+
+            assert_eq!(m.in_use(), new);
+            assert_eq!(contents(&new), before);
+        }
     }
 }

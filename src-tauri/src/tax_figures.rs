@@ -52,6 +52,11 @@ pub fn load(base: &Path) -> Loaded {
     }
 }
 
+/// Whether `base` has figures of its own that `load` would use.
+pub fn usable(base: &Path) -> bool {
+    read(&path(base)).is_ok()
+}
+
 fn read(path: &Path) -> Result<TaxFigures, String> {
     let yaml = fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))?;
     let figures: TaxFigures =

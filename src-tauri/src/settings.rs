@@ -143,10 +143,42 @@ pub fn default_plans_dir(
 /// The plans directory actually in effect: the user's explicit choice if
 /// one has been set, else `default`. An error when the settings can't be
 /// read, so no command goes on to work in a folder the user may have left.
+///
+/// The folder itself may be missing. Anything that reads or writes plans
+/// wants `existing_plans_dir`.
 pub fn effective_plans_dir(config_dir: &Path, default: &Path) -> Result<PathBuf, String> {
     Ok(read(config_dir)?
         .plans_dir
         .unwrap_or_else(|| default.to_path_buf()))
+}
+
+/// `effective_plans_dir`, refused when that folder should be there and isn't
+/// (#242). Recreating it would hide that the plans are on a drive that isn't
+/// connected, or in a folder that was renamed.
+pub fn existing_plans_dir(config_dir: &Path, default: &Path) -> Result<PathBuf, String> {
+    let dir = effective_plans_dir(config_dir, default)?;
+    if plans_dir_missing(config_dir, &dir)? {
+        return Err(format!(
+            "The folder your plans are kept in is missing: {}. It may be on a drive that \
+             isn't connected, or have been moved or renamed. Nothing was created or changed.",
+            dir.display()
+        ));
+    }
+    Ok(dir)
+}
+
+/// Whether `dir`, the plans directory in effect, has gone missing. On a first
+/// launch it isn't there yet, which is not the same thing.
+pub fn plans_dir_missing(config_dir: &Path, dir: &Path) -> Result<bool, String> {
+    let gone = matches!(fs::metadata(dir), Err(e) if e.kind() == io::ErrorKind::NotFound);
+    Ok(gone && used_before(config_dir)?)
+}
+
+/// Whether the app has had plans on this machine: the user chose a folder
+/// for them, or has opened one.
+pub fn used_before(config_dir: &Path) -> Result<bool, String> {
+    let settings = read(config_dir)?;
+    Ok(settings.plans_dir.is_some() || settings.active_plan_id.is_some())
 }
 
 pub fn set_plans_dir(config_dir: &Path, dir: &Path) -> Result<(), String> {
@@ -478,5 +510,31 @@ mod tests {
             effective_plans_dir(&config.0, &PathBuf::from("/default")).unwrap(),
             chosen
         );
+    }
+
+    /// #242: a first launch, a chosen folder that has gone, and a default
+    /// one that has, told apart.
+    #[test]
+    fn a_folder_is_missing_only_once_the_app_has_been_used() {
+        let config = TempDir::new("missing-folder");
+        let default = config.0.join("Documents").join("Retirement Planner");
+        let ask = || existing_plans_dir(&config.0, &default);
+
+        assert_eq!(ask().unwrap(), default, "a first launch");
+        assert!(!used_before(&config.0).unwrap());
+
+        set_active_plan_id(&config.0, "base-plan").unwrap();
+        assert!(ask().unwrap_err().contains("Retirement Planner"));
+
+        let chosen = config.0.join("Drive").join("Plans");
+        set_plans_dir(&config.0, &chosen).unwrap();
+        let error = ask().unwrap_err();
+        assert!(error.contains(&chosen.display().to_string()), "{error}");
+        assert!(plans_dir_missing(&config.0, &chosen).unwrap());
+        assert!(!config.0.join("Drive").exists(), "asking creates nothing");
+
+        fs::create_dir_all(&chosen).unwrap();
+        assert_eq!(ask().unwrap(), chosen);
+        assert!(!plans_dir_missing(&config.0, &chosen).unwrap());
     }
 }

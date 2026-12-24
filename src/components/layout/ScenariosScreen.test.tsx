@@ -70,6 +70,7 @@ describe("deleting a scenario", () => {
         file: "my-household copy.yaml",
         used: "my-household.yaml",
         household_id: "my-household",
+        newer: false,
       },
     ]);
     open();
