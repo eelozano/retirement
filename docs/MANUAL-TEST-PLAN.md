@@ -3,14 +3,14 @@
 - **What is tested:** every screen and feature of Retirement Planner, on a real build of the desktop app. Written against `develop` at `ea31efb`.
 - **How:** someone clicks and types in the app, then checks the screen and the files on disk. Most tests can be done by Claude driving the app. The rest need a person.
 - **Data:** invented households only.
-- **Status:** the full set was first run on 2026-12-23, on `ea31efb`: 86 passed, 12 met known issues, 8 failed (each filed as an issue) and 7 need a person. The steps and expected results come from the code, the docs and hand calculation.
+- **Status:** the full set was first run on 2026-12-23, on `ea31efb`: 86 passed, 12 met known issues, 8 failed (each filed as an issue) and 7 need a person. 3.10 and 3.11 were added later. The steps and expected results come from the code, the docs and hand calculation.
 
 | Set | New tests here | Existing tests (T1 to T26) | Total |
 |---|---|---|---|
 | **Short set**, before every release | 24 | 6 | **30** |
-| **Full set**, for larger changes | 113 | 26 | **139** |
+| **Full set**, for larger changes | 115 | 26 | **141** |
 
-Of the 113 new tests, 106 can be automated and 7 need a person. Three of those 7 are in the short set.
+Of the 115 new tests, 108 can be automated and 7 need a person. Three of those 7 are in the short set.
 
 **The short set:** 1.2, 1.4, 2.2, 6.1, 6.3, 7.4, 8.2, 9.3, 10.1, 11.1, 12.1, 13.2, 13.4, 14.2, 14.3, 16.1, 17.1, 17.3, 17.5, 18.1, 18.4, 18.9, 18.10 and 18.13, plus T1, T6, T13, T15, T22 and T26. It covers the paths where a mistake would lose data or show a wrong figure.
 
@@ -119,8 +119,10 @@ Each section names one of these. The commands are [at the end](#setup-commands).
 | 3.5 | On Alex's 401(k), change the employer match tiers, add and remove one, and set "Employer adds, whatever you contribute" to 5% | "employer adds" for 2026 rises by exactly $7,250 for the 5%. "Paid into" offers only Alex's employer plans of the right kind | F | Auto |
 | 3.6 | On Joint brokerage, add a one-time contribution: "Inheritance", $100,000, landing June 2030, in "Dollars of the month it lands". Then switch to "Today's dollars". Then move it to 2020 | $100,000 in 2030, then $112,551 (3% a year for four years). For 2020, a note says it isn't counted. Pinning 2030 shows "Inheritance" by name | F | Auto |
 | 3.7 | Add a second contribution to Jordan's Roth IRA with a name and its own dates | The account table says "2 schedules". Each one shows its name, amount and dates | F | Auto |
-| 3.8 | Remove "Emergency savings", then open "Retire at 55 on a bridge" | Base plan still projects. The other scenario should too. **Known #202:** today that scenario can't be projected, because its withdrawal list still names the account | F | Auto |
+| 3.8 | Remove "Emergency savings", then open "Retire at 55 on a bridge" | Both scenarios still project. A note on every screen says "Emergency savings" is out of the withdrawal order, and names the scenarios that listed it, until it is dismissed | F | Auto |
 | 3.9 | In a number field: type a new value slowly, then empty it and press Tab, then just click in and out. Repeat with a flat contribution switched to "/ mo" | The projection updates as you type. An empty field should go back to its old value. Clicking in and out should change nothing. **Known #253:** today that rounds 3.125% to 3.13%, and $10,000 a year shown monthly becomes $9,999.96. **Known #254:** today erasing $150,000 with Backspace leaves $1, and a year left at "204" becomes 1900 | F | Auto |
+| 3.10 | Change Alex's 401(k) to "Traditional IRA". Read the note, then open every other scenario | Every scenario still projects. The note says the account no longer has employer contributions, and names every scenario it changed. Changing the type back does not bring the employer contributions back | F | Auto |
+| 3.11 | Change the owner of Jordan's 403(b) to Alex. Then open "Sell the house at retirement" | The contribution ends when Alex retires, not Jordan. The note says so, and names the scenarios | F | Auto |
 
 ### Fields by account type
 
@@ -551,8 +553,7 @@ The open review issues when this plan was written, less those fixed since, and w
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #202, #218, #231, #232, #247, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
-| T18 runs into it | #227: changing an account's type can stop other scenarios projecting |
+| A test here runs into it | #218, #231, #232, #247, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
 | Test it with its own fix, using the steps in the issue | #233, #234, #235, #236, #252, #275 |
 | Nothing to test by hand: documentation, code structure, speed or automated tests | #195, #221, #222, #230, #237, #256, #257 |
 

@@ -45,5 +45,5 @@ function Changes({ list }: { list: ScenarioChange[] }) {
 /** Scenario names can hold commas ("Retire at 55, MAGI under $80k"), so each is
  * quoted. */
 function names(scenarios: string[]): string {
-  return scenarios.map((name) => `“${name}”`).join(", ");
+  return scenarios.map((name) => `"${name}"`).join(", ");
 }
