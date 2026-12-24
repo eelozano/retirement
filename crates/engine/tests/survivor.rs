@@ -749,3 +749,339 @@ fn a_survivor_with_no_benefit_waits_until_60() {
     }
     assert_close(survivor_benefit(&projection, 2033), 21_450.0);
 }
+
+// --- Several entries for one person (#225) ----------------------------------
+//
+// One person has one earnings record, so their entries are read as parts of
+// it: they add up, on both sides of the larger-of comparison.
+
+/// `plan`'s `index`th Social Security entry cut into two halves.
+fn halved(plan: &Plan, index: usize) -> Plan {
+    let mut split = plan.clone();
+    split.social_security[index].benefit_at_fra /= 2.0;
+    let mut other = split.social_security[index].clone();
+    other.id = format!("{}-other-half", other.id);
+    split.social_security.push(other);
+    split
+}
+
+/// All the survivor's Social Security in a year, however many streams pay it.
+fn survivor_income(projection: &Projection, in_year: i32) -> f64 {
+    year(projection, in_year)
+        .income_by_stream
+        .iter()
+        .filter(|(id, _)| id.starts_with("ss-survivor-second"))
+        .map(|(_, amount)| amount)
+        .sum()
+}
+
+fn projected(plan: &Plan) -> Projection {
+    run_deterministic(plan, &TaxFigures::tax_year_2026())
+}
+
+/// The issue's own case: $42,000 and $20,000, with the $42,000 typed whole
+/// or as two entries of $21,000. The survivor drew $42,000 or $21,000.
+#[test]
+fn a_benefit_in_two_halves_pays_the_survivor_the_same() {
+    for larger in ["first", "second"] {
+        let smaller = if larger == "first" { "second" } else { "first" };
+        let mut whole = household();
+        whole.social_security = vec![benefit(larger, 42_000.0), benefit(smaller, 20_000.0)];
+        let split = projected(&halved(&whole, 0));
+        assert_eq!(year(&split, 2034).income, 62_000.0, "{larger}, both alive");
+        assert_eq!(year(&split, 2035).income, 42_000.0, "{larger}, widowed");
+        assert_eq!(year(&split, 2044).income, 42_000.0, "{larger}, last year");
+    }
+}
+
+/// The same over every way the survivor rules branch: claimed early, late or
+/// never, a survivor widowed young, a rate of its own, an assumed cut, and
+/// either order of entry. Half and half is exact in floating point, so the
+/// survivor's benefit agrees to the last bit. A household total before the
+/// death is the same terms added in another order.
+#[test]
+fn halving_any_entry_changes_nothing_a_household_is_paid() {
+    for deceased_age in [61, 66, 68, 69, 82] {
+        for deceased_claim in [62, 65, 67, 70] {
+            for survivor_claim in [62, 67, 70] {
+                for (first_pia, second_pia) in [(30_000.0, 12_000.0), (12_000.0, 30_000.0)] {
+                    let mut whole = household();
+                    whole.people = vec![
+                        person("first", born(1964), deceased_age),
+                        person("second", born(1966), 92),
+                    ];
+                    whole.social_security = vec![
+                        ssa_benefit("first", first_pia, deceased_claim),
+                        ssa_benefit("second", second_pia, survivor_claim),
+                    ];
+                    whole.social_security[0].cola_override = Some(0.013);
+                    whole.assumptions.social_security_cola = 0.02;
+                    whole.assumptions.social_security_reduction = Some(SocialSecurityReduction {
+                        from: YearMonth::new(2040, 5),
+                        payable_fraction: 0.77,
+                    });
+                    let expected = projected(&whole);
+                    let mut reversed = halved(&halved(&whole, 0), 1);
+                    reversed.social_security.reverse();
+                    for split in [
+                        halved(&whole, 0),
+                        halved(&whole, 1),
+                        halved(&halved(&whole, 0), 1),
+                        reversed,
+                    ] {
+                        let actual = projected(&split);
+                        for (a, e) in actual.snapshots.iter().zip(&expected.snapshots) {
+                            let case = format!(
+                                "death at {deceased_age}, claims {deceased_claim}/\
+                                 {survivor_claim}, {}",
+                                e.period_start
+                            );
+                            assert_eq!(
+                                a.income_by_stream.get("ss-survivor-second"),
+                                e.income_by_stream.get("ss-survivor-second"),
+                                "{case}"
+                            );
+                            let apart = (a.income - e.income).abs();
+                            assert!(apart <= 1e-12 * e.income, "{case}: {apart} apart");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The survivor's own entries each start at their own claiming month, and
+/// the comparison is made again when one does. `second` is widowed at 65
+/// with $10,000 already claimed at 62 and $20,000 to come at 70. Until then
+/// the widow(er)'s benefit is the larger; from 70 their own $30,000 is.
+#[test]
+fn an_entry_claimed_after_the_death_still_starts_and_can_overtake() {
+    let mut plan = household();
+    plan.people = vec![
+        person("first", born(1960), 75),
+        person("second", born(1970), 85),
+    ];
+    let fra = |years| Some(FullRetirementAge::new(years, 0));
+    let mut early = ssa_benefit("second", 10_000.0, 62);
+    early.id = "early".to_string();
+    early.full_retirement_age = fra(62);
+    let mut late = benefit("second", 20_000.0);
+    late.id = "late".to_string();
+    plan.social_security = vec![benefit("first", 24_000.0), late, early];
+    let projection = projected(&plan);
+
+    assert_eq!(year(&projection, 2034).income, 34_000.0, "both alive");
+    // Widowed at 65, 24 of 84 months before a survivor FRA of 67.
+    let widow = 24_000.0 * (1.0 - 0.285 * 24.0 / 84.0);
+    for y in 2035..2040 {
+        assert_close(year(&projection, y).income, widow);
+    }
+    for y in 2040..2055 {
+        assert_eq!(year(&projection, y).income, 30_000.0, "{y}");
+    }
+}
+
+/// The same plan with a larger record on the other side: the later entry
+/// starts, the total is still under the widow(er)'s benefit, and nothing
+/// changes. The two are never paid together.
+#[test]
+fn a_later_entry_that_does_not_overtake_changes_nothing() {
+    let mut plan = household();
+    plan.people = vec![
+        person("first", born(1960), 75),
+        person("second", born(1970), 85),
+    ];
+    let mut early = ssa_benefit("second", 10_000.0, 62);
+    early.id = "early".to_string();
+    plan.social_security = vec![
+        benefit("first", 60_000.0),
+        early,
+        benefit("second", 20_000.0),
+    ];
+    let projection = projected(&plan);
+    let widow = 60_000.0 * (1.0 - 0.285 * 24.0 / 84.0);
+    for y in 2035..2055 {
+        assert_close(year(&projection, y).income, widow);
+    }
+}
+
+/// Both of the survivor's entries still to come at the death. The survivor's
+/// benefit starts with the first of them, as it does for a single entry, and
+/// the widow(er)'s benefit is reduced for that month and no other.
+#[test]
+fn the_survivors_benefit_starts_with_their_first_claim() {
+    let mut plan = household();
+    plan.people = vec![
+        person("first", born(1962), 70),
+        person("second", born(1973), 92),
+    ];
+    plan.social_security = vec![
+        ssa_benefit("first", 30_000.0, 67),
+        SocialSecurityBenefit {
+            id: "late".to_string(),
+            ..ssa_benefit("second", 8_000.0, 70)
+        },
+        ssa_benefit("second", 6_000.0, 63),
+    ];
+    let projection = projected(&plan);
+    // Widowed in 2032 at 59; 63 in 2036, 48 of 84 months before 67.
+    assert_eq!(survivor_income(&projection, 2035), 0.0);
+    let widow = 30_000.0 * (1.0 - 0.285 * 48.0 / 84.0);
+    for y in [2036, 2043, 2050] {
+        assert_close(survivor_income(&projection, y), widow);
+    }
+}
+
+/// The deceased's entries claimed at different ages. RIB-LIM compares what
+/// they were being paid with 82.5% of their PIA (20 CFR 404.338(c)), and
+/// both are totals: $20,000 claimed at 62 paid $14,000, and with $20,000
+/// claimed at 67 beside it they drew $34,000, over the $33,000 floor. The
+/// floor applied to the first entry alone would leave $36,500, more than
+/// they ever received.
+#[test]
+fn the_rib_lim_floor_applies_once_to_the_deceaseds_total() {
+    let mut plan = household();
+    plan.people = vec![
+        person("first", born(1962), 82),
+        person("second", born(1962), 92),
+    ];
+    let mut later = ssa_benefit("first", 20_000.0, 67);
+    later.id = "later".to_string();
+    plan.social_security = vec![
+        ssa_benefit("first", 20_000.0, 62),
+        later,
+        ssa_benefit("second", 12_000.0, 67),
+    ];
+    let projection = projected(&plan);
+    assert_close(
+        year(&projection, 2043).income,
+        14_000.0 + 20_000.0 + 12_000.0,
+    );
+    assert_close(survivor_income(&projection, 2045), 34_000.0);
+
+    // Claimed at 63 instead, the later half paid $15,000. The $29,000 total
+    // is under the floor, so the floor is what is left: 82.5% of $40,000.
+    plan.social_security[1].claiming_age = 63;
+    assert_close(survivor_income(&projected(&plan), 2045), 33_000.0);
+}
+
+/// An entry the deceased never claimed leaves its PIA and the credits it had
+/// earned, and is outside RIB-LIM, which limits only what was claimed early.
+/// Dying at 69: $10,000 claimed at 62 leaves its 82.5%, and $30,000 planned
+/// for 70 leaves 24 months of credit, 116%.
+#[test]
+fn an_unclaimed_entry_keeps_its_credits_beside_an_early_one() {
+    let mut plan = household();
+    plan.people = vec![
+        person("first", born(1962), 69),
+        person("second", born(1960), 92),
+    ];
+    let mut late = ssa_benefit("first", 30_000.0, 70);
+    late.id = "late".to_string();
+    plan.social_security = vec![ssa_benefit("first", 10_000.0, 62), late];
+    let projection = projected(&plan);
+    assert_close(survivor_income(&projection, 2032), 8_250.0 + 34_800.0);
+}
+
+/// The reduction for a survivor widowed young comes off the total once, and
+/// before RIB-LIM. Two entries of $15,000 claimed at 62 leave a survivor
+/// starting at 60 the 71.5% of $30,000 that one entry does.
+#[test]
+fn the_age_reduction_applies_once_to_the_deceaseds_total() {
+    let mut plan = household();
+    plan.people = vec![
+        person("first", born(1962), 68),
+        person("second", born(1973), 92),
+    ];
+    plan.social_security = vec![ssa_benefit("first", 30_000.0, 62)];
+    let projection = projected(&halved(&plan, 0));
+    assert_eq!(year(&projection, 2032).income, 0.0);
+    assert_close(survivor_income(&projection, 2033), 21_450.0);
+}
+
+/// Entries with different cost-of-living rates each keep their own across
+/// the death; no blended rate stands in for them. The sides are compared in
+/// today's dollars, as they are for single entries.
+#[test]
+fn each_entry_keeps_its_own_cola_after_the_death() {
+    for owner in ["first", "second"] {
+        let mut plan = household();
+        let mut fixed = benefit(owner, 18_000.0);
+        fixed.id = "fixed".to_string();
+        fixed.cola_override = Some(0.0);
+        plan.social_security = vec![fixed, benefit(owner, 24_000.0)];
+        plan.assumptions.social_security_cola = 0.03;
+        let projection = projected(&plan);
+        for y in [2034, 2035, 2039, 2044] {
+            assert_close(
+                year(&projection, y).income,
+                18_000.0 + 24_000.0 * 1.03f64.powi(y - 2030),
+            );
+        }
+    }
+}
+
+/// The assumed cut falls on every part of a survivor's benefit, once. The
+/// switch to their own entries in 2040 comes after it.
+#[test]
+fn an_assumed_cut_applies_once_to_every_entry() {
+    let mut plan = household();
+    plan.people = vec![
+        person("first", born(1960), 75),
+        person("second", born(1970), 85),
+    ];
+    let entry = |id: &str, owner: &str, annual, claim, cola| SocialSecurityBenefit {
+        id: id.to_string(),
+        cola_override: cola,
+        ..ssa_benefit(owner, annual, claim)
+    };
+    plan.social_security = vec![
+        entry("a", "first", 20_000.0, 62, None),
+        entry("b", "first", 9_000.0, 70, Some(0.01)),
+        entry("c", "second", 14_000.0, 62, Some(0.02)),
+        entry("d", "second", 21_000.0, 70, None),
+    ];
+    let whole = projected(&plan);
+    plan.assumptions.social_security_reduction = Some(SocialSecurityReduction {
+        from: YearMonth::new(2037, 7),
+        payable_fraction: 0.8,
+    });
+    let cut = projected(&plan);
+    for s in &whole.snapshots {
+        let share = match s.period_start.year {
+            ..=2036 => 1.0,
+            2037 => 0.9,
+            _ => 0.8,
+        };
+        let y = s.period_start.year;
+        assert_close(year(&cut, y).income, s.income * share);
+        assert!(s.income > 0.0, "{y}");
+    }
+}
+
+/// Every stream the run reports has an id of its own, so a view that keys on
+/// it neither merges two nor counts one twice, and the parts of a survivor's
+/// benefit sum to the household's income.
+#[test]
+fn a_survivors_streams_have_distinct_ids() {
+    let mut plan = household();
+    let mut fixed = benefit("first", 18_000.0);
+    fixed.id = "fixed".to_string();
+    fixed.cola_override = Some(0.01);
+    plan.social_security = vec![fixed, benefit("first", 24_000.0)];
+    let projection = projected(&plan);
+    let mut ids: Vec<_> = projection.streams.iter().map(|s| &s.id).collect();
+    let listed = ids.len();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), listed);
+    assert_eq!(
+        ids.iter()
+            .filter(|id| id.starts_with("ss-survivor"))
+            .count(),
+        2
+    );
+    let after = year(&projection, 2040);
+    assert_close(survivor_income(&projection, 2040), after.income);
+}

@@ -274,8 +274,8 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
 | 13.1 | Open Settings and choose "Reveal in Finder" | Finder opens at the test data folder. Settings shows the same path | F | Auto: needs access to Finder |
-| 13.2 | Edit something, then "Export all plans…" to a new folder. Cancel once first. Rebuild a data folder from the backup (see [setup commands](#setup-commands)) and open it | Cancelling writes nothing. The backup is named "Retirement Planner Backup" with the time. It has the plans, the snapshots and the tax figures. The rebuilt folder opens with the same scenarios and figures | R | Auto |
-| 13.3 | From Empty, choose that backup folder directly in Settings | It should open the backup, as the welcome screen suggests. **Suspected problem, no issue yet:** from the code, it says the folder has no plans. The app looks inside a `plans` folder, which the backup doesn't have | F | Auto |
+| 13.2 | Edit something, then "Export all plans…" to a new folder. Cancel once first | Cancelling writes nothing. The backup is named "Retirement Planner Backup" with the time. It holds `plans`, with the plans and snapshots, and `tax-figures.yaml` beside it | R | Auto |
+| 13.3 | From Empty, choose that backup folder directly in Settings. Then, from Empty again, choose an older backup made from it (see [setup commands](#setup-commands)) | The backup opens with the same scenarios and figures, and Settings says edits are now saved there. The older one is refused with steps to restore it, and nothing in it changes. Following the steps opens the same scenarios and figures | F | Auto |
 | 13.4 | "Edit figures…": raise the joint standard deduction from $32,200 to $42,200 and save. Then "Reset to built-in 2026" and save | 2026 taxes fall by $2,200, to $39,118 (10,000 × 22%), and then return to $41,318. The previous file is kept as `tax-figures.yaml.bak`. **Known #247:** an open comparison or What-if keeps its old answers | R | Auto |
 | 13.5 | Put two brackets out of order and save. Then quit, add a stray line to `tax-figures.yaml` by hand and reopen | The save is refused with "Not saved:" and a reason. The damaged file is named in Settings, the built-in figures are used, and the file isn't changed. **Known #280:** dragging to select text and releasing outside closes the editor and loses the edits | F | Auto |
 
@@ -310,7 +310,7 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
 | 16.1 | Visit every screen in light and dark appearance. Switch while the app is open | It follows the Mac at once. All text is readable, and every chart color can be told apart | R | Person: it changes the Mac's own setting, and color is a judgment |
-| 16.2 | Resize to 1280 × 800, 1100 × 750, 800 × 600 and full screen. Visit every screen. Collapse the sidebar, then quit and reopen | Nothing overlaps or is cut off out of reach. What-if's sliders move above the results when it is narrow. The sidebar stays collapsed | F | Auto |
+| 16.2 | Resize to 1280 × 800, 1240 × 800, 1100 × 750 and full screen, then drag the window's corner as small as it goes. Visit every screen. Look at What-if with the sidebar open and collapsed. Collapse the sidebar, then quit while the window is small and reopen | The window stops at 1000 × 600. Nothing overlaps or is cut off out of reach. Under about 1253 wide (1101 with the sidebar collapsed) What-if's sliders are all above the results, at full height and with no scroll bar of their own. The app reopens at 1280 × 800, and the sidebar stays collapsed | F | Auto |
 | 16.3 | Give the scenario, a person, an account and a stream 80-character names. Set one balance to $999,999,999 | Names shorten or wrap without pushing buttons off screen. Figures aren't cut off. Check the sidebar, legend, money diagram, comparison and report | F | Auto |
 | 16.4 | Turn on System Settings → Accessibility → "Reduce motion" and use the app | Animations stop, and everything still works | F | Person: it changes the Mac's own setting |
 
@@ -617,4 +617,8 @@ rm -rf /tmp/retirement-test
 cp fixtures/demo/demo-household.yaml /tmp/retirement-test/plans/
 ```
 
-**Rebuild from a backup, for 13.2:** use Empty. Copy the backup's contents, including hidden folders, into `/tmp/retirement-test/plans`. Then move `tax-figures.yaml` from there up into `/tmp/retirement-test`.
+**An older backup, for 13.3:** laid out as versions up to 1.5 exported it, with the plan files at the top. Set `BACKUP` to the folder 13.2 made, then:
+
+```bash
+mkdir /tmp/retirement-older-backup && cp -R "$BACKUP/plans/." "$BACKUP/tax-figures.yaml" /tmp/retirement-older-backup/
+```

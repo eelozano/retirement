@@ -370,3 +370,84 @@ fn every_start_year_pays_the_same_real_benefit() {
         }
     }
 }
+
+/// All of a household's Social Security in a period, in today's dollars.
+fn real_benefits(snapshot: &PeriodSnapshot) -> f64 {
+    let paid = snapshot.income_by_stream.iter();
+    paid.filter(|(id, _)| id.starts_with("ss-"))
+        .map(|(_, amount)| amount / snapshot.deflator)
+        .sum()
+}
+
+/// A survivor with several entries (#225), in a replay. `younger` holds one
+/// claimed at 62 and one at 70, `older` one at the plan's rate and one with
+/// its own, and `older` dies in 2027, before the later claim. The survivor
+/// draws `older`'s two parts from then and their own two from April 2031.
+///
+/// Each part follows the era's prices with its own gap, so in today's
+/// dollars the replay pays what the projection does. The first lines pin
+/// that both sides of the switch are really reached.
+#[test]
+fn a_survivor_with_two_entries_follows_the_era() {
+    for start in [JANUARY, SEPTEMBER] {
+        let mut plan = couple(start, 0.025);
+        plan.people[0].life_expectancy_age = 69;
+        plan.social_security = vec![
+            benefit("older", 20_000.0, 66),
+            SocialSecurityBenefit {
+                id: "older-own-rate".to_string(),
+                cola_override: Some(0.01),
+                ..benefit("older", 9_000.0, 68)
+            },
+            SocialSecurityBenefit {
+                id: "younger-late".to_string(),
+                ..benefit("younger", 24_000.0, 70)
+            },
+            SocialSecurityBenefit {
+                cola_override: Some(INFLATION),
+                ..benefit("younger", 10_000.0, 62)
+            },
+        ];
+        let projection = projected(&plan);
+        let parts = |year| {
+            let paid = &in_year(&projection, year).income_by_stream;
+            let ids = paid.keys().filter(|id| id.starts_with(SURVIVOR));
+            ids.cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(parts(2029), [SURVIVOR, "ss-survivor-younger-2"]);
+        assert_eq!(
+            parts(2032),
+            ["ss-survivor-younger-3", "ss-survivor-younger-4"]
+        );
+
+        // By hand, for a rate that matches inflation: $10,000 claimed 60
+        // months before a full retirement age of 67 is $7,000, whole again
+        // from January 2032 and flat in today's dollars. The other three
+        // keep the gap to inflation they were typed with.
+        let replay = replayed(&plan);
+        let own = in_year(&replay, 2032).income_by_stream["ss-survivor-younger-4"];
+        assert_close(own / in_year(&replay, 2032).deflator, 7_000.0, "own, early");
+
+        plan.assumptions.social_security_reduction = Some(SocialSecurityReduction {
+            from: YearMonth::new(2030, 7),
+            payable_fraction: 0.77,
+        });
+        let cut = replayed(&plan);
+        for ((p, r), c) in projection
+            .snapshots
+            .iter()
+            .zip(&replay.snapshots)
+            .zip(&cut.snapshots)
+        {
+            let label = format!("{start} start, {}", p.period_start);
+            assert_close(real_benefits(r), real_benefits(p), &label);
+            // The assumed cut, once on every part of it.
+            let share = match p.period_start.year {
+                ..=2029 => 1.0,
+                2030 => (1.0 + 0.77) / 2.0,
+                _ => 0.77,
+            };
+            assert_close(real_benefits(c), real_benefits(p) * share, &label);
+        }
+    }
+}

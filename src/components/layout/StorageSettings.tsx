@@ -66,7 +66,7 @@ function locationNotice(
     case "opened_without_tax_figures": {
       const sentences = [
         opened
-          ? "This folder already had plans, so the app opened those and copied nothing."
+          ? "This folder already had plans, so the app opened those and copied nothing. Edits are now saved here, so if this is a backup, it will change as you work."
           : "This folder already had plans, but they couldn't be opened. Nothing was copied.",
         change === "opened_existing"
           ? "The tax figures now come from this folder too."
@@ -239,7 +239,7 @@ export function StorageSettings({
             <p className="storage-badge">
               {info.missing
                 ? "This folder isn't there now, so there is nothing to copy from it. Choose the folder your plans are in, or an empty one to start over."
-                : "A folder that already has plans is opened as it is, and nothing is copied into it. Otherwise your plans are copied there. Either way this folder keeps its files, so moving back to it later shows the plans as you left them here, without any changes made since."}
+                : "A folder that already has plans, such as a backup, is opened as it is: nothing is copied into it, and your edits are saved there. Otherwise your plans are copied there. Either way this folder keeps its files, so moving back to it later shows the plans as you left them here, without any changes made since."}
             </p>
             <div className="storage-actions">
               <button type="button" onClick={handleChangeLocation} disabled={busy}>
@@ -358,8 +358,10 @@ export function StorageSettings({
 
         <h3>Export</h3>
         <p className="storage-badge">
-          Write a timestamped copy of every plan to a folder of your choice — an external
-          drive or your own sync folder.
+          Write a timestamped copy of every plan, with the tax figures, to a folder of
+          your choice — an external drive or your own sync folder. To restore it, choose
+          the backup under Change location…, or a copy of it if you want to keep the
+          backup as it is.
         </p>
         <div className="storage-actions">
           <button

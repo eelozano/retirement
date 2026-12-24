@@ -6,7 +6,8 @@ import type { FullRetirementAge } from "./FullRetirementAge";
  * benefit at Full Retirement Age (from their SSA statement), plus the age
  * they plan to start claiming. `simulate()` resolves this into a plain
  * Income `CashFlowStream` — see `to_stream` — rather than special-casing it
- * in the sim loop.
+ * in the sim loop. A person may have several: they are read as parts of
+ * that person's one earnings record, and add up (`widow_benefit`).
  */
 export type SocialSecurityBenefit = { id: string, owner: string, 
 /**
