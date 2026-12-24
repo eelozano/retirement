@@ -24,6 +24,7 @@ import {
   restoreSnapshot as restoreSnapshotApi,
   restoreUnreadableFile as restoreUnreadableFileApi,
   runProjection,
+  runProjections,
   type ScenarioChange,
   type StorageChange,
   savePlan,
@@ -277,13 +278,21 @@ let debounceTimer: ReturnType<typeof setTimeout> | undefined;
  * failed, or null. Never rejects. */
 let lastSave: Promise<string | null> = Promise.resolve(null);
 
-/** The open plan as it was last read or saved, whose accounts an edit's are
- * compared with. */
+/** The open plan as it was last read or saved, whose accounts are the file's
+ * and so what the save compares an edit's with. */
 let stored: Plan | null = null;
 
+/** The open plan as it was last settled, read or saved. Its settings fit its
+ * accounts, which differ from `stored`'s when they changed and could not be
+ * saved. */
+let lastSettled: Plan | null = null;
+
 /** How many calls of `projectAndSave` are waiting for `settleOpenPlan`, and so
- * still have the projection and the save to do. */
+ * may still have the projection and the save to do. */
 let settling = 0;
+
+/** Goes up with each call of `projectAndSave`: the latest does the work. */
+let turn = 0;
 
 /** Whether an account was added, removed, retyped or re-owned between the two.
  * Only decides whether to ask the engine, which has its own say on what
@@ -316,32 +325,85 @@ function tellEffects(set: SetState, get: GetState, more: AccountEffects) {
   set({ accountEffects: addEffects(get().accountEffects, more) });
 }
 
-/** Whether the open plan's accounts have changed since it was saved, so that
- * its other settings may not fit them. */
+/** Takes the scenarios that project again off the list of those that can't be
+ * until the user removes something, and those that are gone. Asked of what is
+ * on disk, after anything that may have put one right: the open scenario may
+ * have been, or an account they all share. */
+async function dropWhatIsPutRight(set: SetState, get: GetState): Promise<void> {
+  const { accountEffects: told, plan } = get();
+  if (!told?.left.length || !plan) return;
+  try {
+    const listed = await listPlans();
+    const household = listed.find((s) => s.id === plan.id)?.household_id;
+    const named = new Set(told.left.flatMap((c) => c.scenarios));
+    const asked = listed.filter((s) => s.household_id === household && named.has(s.name));
+    const plans = await Promise.all(asked.map((s) => loadPlanNamed(s.id)));
+    const results = await runProjections(plans);
+    // Told more meanwhile, asked twice at once, or dismissed.
+    if (get().accountEffects !== told) return dropWhatIsPutRight(set, get);
+    const refused = new Set(
+      asked.filter((_, i) => "Err" in results[i]).map((s) => s.name),
+    );
+    const left = told.left
+      .map((c) => ({ ...c, scenarios: c.scenarios.filter((name) => refused.has(name)) }))
+      .filter((c) => c.scenarios.length > 0);
+    if (JSON.stringify(left) === JSON.stringify(told.left)) return;
+    const over = left.length === 0 && told.changed.length === 0;
+    set({ accountEffects: over ? null : { ...told, left } });
+  } catch {
+    // Not known to be put right, so still said.
+  }
+}
+
+/** Whether the open plan's accounts have changed since it was settled or
+ * saved, so that its other settings may not fit them. */
 function needsSettling(get: GetState): boolean {
   const { plan } = get();
-  return plan !== null && stored?.id === plan.id && accountsDiffer(stored, plan);
+  if (!plan || !stored || !lastSettled || stored.id !== plan.id) return false;
+  return accountsDiffer(lastSettled, plan) || accountsDiffer(stored, plan);
 }
 
 /** Has the engine bring the open plan's settings into line with its accounts
  * (#202, #227). Comes before both the projection and the save, so the plan
  * that is shown, projected and saved is one and the same; the save then does
- * it for the other scenarios. An edit made meanwhile is left for its own turn. */
-async function settleOpenPlan(set: SetState, get: GetState): Promise<void> {
+ * it for the other scenarios.
+ *
+ * False if an edit was made meanwhile, which leaves the plan as edited and
+ * still to be settled. */
+async function settleOpenPlan(set: SetState, get: GetState): Promise<boolean> {
   const { plan } = get();
-  if (!plan || !stored) return;
+  if (!plan || !stored || !lastSettled) return true;
   try {
-    const settled = await settleAccounts(plan, stored);
-    if (get().plan !== plan || settled.changed.length === 0) return;
+    let next = plan;
+    const changed: string[] = [];
+    const settleAgainst = async (before: Plan) => {
+      const settled = await settleAccounts(next, before);
+      if (settled.changed.length === 0) return;
+      next = settled.plan;
+      changed.push(...settled.changed);
+    };
+    // Against the plan these settings were last right for. Going by the saved
+    // one alone would see no difference in an account changed and changed back
+    // while it couldn't be saved, and leave what followed the first change.
+    if (accountsDiffer(lastSettled, plan)) await settleAgainst(lastSettled);
+    // Then against the saved one, as the save will, so that it has nothing
+    // left to do and what it writes is what is on screen.
+    if (accountsDiffer(stored, plan) && accountsDiffer(stored, lastSettled)) {
+      await settleAgainst(stored);
+    }
+    if (get().plan !== plan) return false;
+    lastSettled = next;
+    if (changed.length === 0) return true;
     const scenarios = [plan.name];
-    set({ plan: settled.plan });
+    set({ plan: next });
     tellEffects(set, get, {
-      changed: settled.changed.map((what) => ({ what, scenarios })),
+      changed: changed.map((what) => ({ what, scenarios })),
       left: [],
     });
   } catch {
     // The projection and the save say what is wrong with the plan as it is.
   }
+  return true;
 }
 
 /** The action now leaving or replacing the open plan, if there is one.
@@ -395,6 +457,7 @@ function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> 
       const effects = await savePlan(plan);
       if (stored?.id === plan.id) stored = plan;
       tellEffects(set, get, effects);
+      void dropWhatIsPutRight(set, get);
     } catch (e) {
       failure = String(e);
     }
@@ -455,14 +518,17 @@ async function projectAndSave(
   get: GetState,
   keepError = false,
 ): Promise<void> {
+  const mine = ++turn;
   if (needsSettling(get)) {
     const id = get().plan?.id;
     settling++;
     await settleOpenPlan(set, get);
     settling--;
-    // Another edit has its own turn coming, and so does another plan. An
-    // action now leaving this one saves it, and projects it if it stays.
-    if (debounceTimer !== undefined || leaving || get().plan?.id !== id) return;
+    // Another edit has a turn of its own, begun or coming, and so does another
+    // plan. An action now leaving this one saves it, and projects it if it
+    // stays.
+    const later = turn !== mine || debounceTimer !== undefined;
+    if (later || leaving || get().plan?.id !== id) return;
   }
   const { plan, saveState } = get();
   if (!plan) return;
@@ -508,7 +574,10 @@ async function settleEdits(
   while (get().plan && get().saveState !== "saved") {
     // One already on its way must not land after what comes next.
     const stuck = (await inTime(lastSave, limit)) === TOO_SLOW;
-    if (needsSettling(get)) await inTime(settleOpenPlan(set, get), limit);
+    // Again for an edit made meanwhile, which has no turn of its own now.
+    while (needsSettling(get)) {
+      if ((await inTime(settleOpenPlan(set, get), limit)) !== false) break;
+    }
     const { plan, saveState } = get();
     if (!plan || saveState === "saved") break;
     // Tried again even if it failed before: the cause may have gone away.
@@ -784,6 +853,7 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
   hasLeft();
   const sameScenario = get().plan?.id === plan.id;
   stored = plan;
+  lastSettled = plan;
   const householdOf = (id: string | undefined) =>
     get().scenarios.find((s) => s.id === id)?.household_id;
   set({
@@ -1135,6 +1205,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
           await deletePlan(id);
           set({ scenarios: await listPlans() });
         });
+        void dropWhatIsPutRight(set, get);
         return;
       }
       // Its own edits matter even now: a balance among them belongs to the
@@ -1146,6 +1217,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
         set({ scenarios });
         if (scenarios[0]) {
           await activate(set, get, await loadPlanNamed(scenarios[0].id));
+          void dropWhatIsPutRight(set, get);
           return;
         }
         // That was the last one. Back to the welcome screen rather than

@@ -69,9 +69,10 @@ export function ContributionCard(props: {
             ? CONTRIBUTION_MODES.filter((m) => m.value !== "FederalMaximum")
             : CONTRIBUTION_MODES
         }
+        otherLabel="Federal maximum (this account has none)"
         hint={
           mode === "FederalMaximum"
-            ? federalMaximumHint(presets, account.plan_type)
+            ? federalMaximumHint(presets, account.plan_type) || undefined
             : undefined
         }
         onChange={(next) =>

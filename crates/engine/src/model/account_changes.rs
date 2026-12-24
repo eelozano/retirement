@@ -173,13 +173,14 @@ fn settle_account(
         if account.plan_type != PlanType::EmployerPlan {
             if account.employer_match.take().is_some() {
                 settled.change(format!(
-                    "{name} no longer has employer contributions, because it isn't an employer \
-                     plan"
+                    "{name} no longer has employer contributions, because this type of account \
+                     can't have them here"
                 ));
             }
             if std::mem::take(&mut account.rule_of_55) {
                 settled.change(format!(
-                    "{name} no longer uses the Rule of 55, because it isn't an employer plan"
+                    "{name} no longer uses the Rule of 55, because this type of account can't \
+                     use it here"
                 ));
             }
         }
@@ -516,5 +517,32 @@ mod tests {
             account(p, "alex-401k").plan_type = PlanType::Ira;
         });
         assert!(!account(&mut after, "alex-401k").rule_of_55);
+    }
+
+    /// A 457(b) or a SEP-IRA is an employer's plan in life, so the words don't
+    /// say it isn't one.
+    #[test]
+    fn what_goes_with_a_401k_is_said_of_the_type_here() {
+        let mut plan = seed_plan();
+        let source = account(&mut plan, "alex-401k");
+        source.rule_of_55 = true;
+        source.employer_match = Some(EmployerMatch {
+            nonelective_percent: 0.03,
+            tiers: vec![],
+            destination: MatchDestination::PreTax,
+            deposit_into: None,
+        });
+        let (_, said) = settle(&plan, |p| {
+            account(p, "alex-401k").plan_type = PlanType::Plan457b;
+        });
+        assert_eq!(
+            said.changed,
+            [
+                "\"Alex 401(k)\" no longer has employer contributions, because this type of \
+                 account can't have them here",
+                "\"Alex 401(k)\" no longer uses the Rule of 55, because this type of account \
+                 can't use it here",
+            ]
+        );
     }
 }

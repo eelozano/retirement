@@ -370,6 +370,23 @@ describe("AccountsSection", () => {
     expect(within(mode).queryByRole("option", { name: "Federal maximum" })).toBeNull();
   });
 
+  it("names a stored federal maximum on an account that has none, and lets it go", async () => {
+    render(<AccountsSection />);
+    await addAccount();
+    act(() =>
+      usePlanStore.getState().updatePlan((d) => {
+        const account = d.accounts[d.accounts.length - 1];
+        account.plan_type = "None";
+        account.contributions[0].rule = "FederalMaximum";
+      }),
+    );
+    const mode = screen.getByLabelText("Contribution") as HTMLSelectElement;
+    expect(mode.selectedOptions[0].text).toBe("Federal maximum (this account has none)");
+    await userEvent.selectOptions(mode, "FlatAmount");
+    expect(currentAccount()?.contributions[0].rule).not.toBe("FederalMaximum");
+    expect(within(mode).queryByRole("option", { name: /Federal maximum/ })).toBeNull();
+  });
+
   it("adds a second contribution entry, dated in its own window", async () => {
     render(<AccountsSection />);
     await addAccount();
