@@ -291,7 +291,7 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
 | 14.1 | Choose Report → "Open printable report" and compare it with the Plan screen | Same figures, warnings and assumptions. It says when it was generated, which dollars it uses and how many paths. **Known #272:** the net worth chart has no legend | F | Auto |
-| 14.2 | "Save as PDF…" for Base plan and for "Retire at 55 on a bridge". Open both, and print one on paper | Letter pages. No chart is split, and no table column is cut off. Nothing of the app shows behind the report. **Known #270:** some text is faint, and the success bar is missing. **Known #274:** headings can be separated from their charts, and page 3 has no column headings | R | Person: whether a printed page is readable is a judgment |
+| 14.2 | "Save as PDF…" for Base plan and for "Retire at 55 on a bridge". Open both, and print one on paper | Letter pages. All text reads clearly on screen and on paper, in black and white too, and the success bar and spending gauge appear. It looks the same whether the app is in light or dark. Every heading is on the same page as its chart or table, no chart, card or table row is split, and no table column is cut off. Nothing of the app shows behind the report. Table pages after the first have no column headings, because WebKit can't repeat them | R | Person: whether a printed page is readable is a judgment |
 | 14.3 | "Export CSV…" on Nominal and Today's $. Open both in Numbers and in Excel | The first lines name the plan, the dollars and the date. There are 47 rows, 2026 to 2072. In each year, income plus withdrawals equals expenses, taxes, contributions and surplus, within a few cents of rounding. **Known #277:** nothing says the household is invented. **Known #278:** "·" may look garbled in Excel | R | Auto: a person for Excel, if it isn't installed on the test Mac |
 | 14.4 | Rename the scenario to `Plan, "A" / é 🏡` and one account to `Cash, joint`. Export the CSV and PDF | Both save with safe file names. In the CSV, the account is one column and the plan name is intact | F | Auto |
 | 14.5 | Cancel each save dialog. Then save into a folder that can't be written to: the CSV, the PDF and History's CSV | Cancelling writes nothing and shows no error. A failed save gives a reason. **Suspected problem, no issue yet:** from the code, History's export shows nothing when it fails. **Known #281:** Settings can hide the message for a failed export or restore | F | Auto |
@@ -567,7 +567,7 @@ The open review issues when this plan was written, less those fixed since, and w
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #231, #232, #248, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
+| A test here runs into it | #231, #232, #248, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #271, #272, #273, #276, #277, #278, #280, #281 |
 | Test it with its own fix, using the steps in the issue | #233, #234, #235, #236, #252, #275 |
 | Nothing to test by hand: documentation, code structure, speed or automated tests | #195, #221, #222, #230, #237, #256, #257 |
 
