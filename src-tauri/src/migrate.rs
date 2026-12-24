@@ -98,9 +98,9 @@ pub enum StorageChange {
 ///   new (`storage::copy_new`). The copy takes each household's snapshots
 ///   and pre-refresh copies along (#244).
 ///
-/// A folder whose plans can't be read is refused while the one in use is
-/// there to stay with. When that one is missing (#242), it is opened, and the
-/// app names the files and offers their snapshots.
+/// A folder whose plans can't be read is refused while the one in use opens
+/// a plan, so there is something to stay with. Otherwise (#242), it is
+/// opened, and the app names the files and offers their snapshots.
 ///
 /// The setting is written last. If anything fails before that, the app still
 /// points at the old folder and what the copy did is undone: left behind,
@@ -119,7 +119,7 @@ pub fn change_storage_dir(
     }
 
     if !storage::household_file_paths(new_base)?.is_empty() {
-        if !opens_a_plan(new_base) && old_base.exists() {
+        if !opens_a_plan(new_base) && opens_a_plan(old_base) {
             return Err(format!(
                 "The plans in {} can't be read, so nothing was changed. The app is still using {}.",
                 new_base.display(),
@@ -1667,5 +1667,28 @@ mod tests {
         let plan = m.root.0.join("New").join("plans").join("base-plan.yaml");
         assert_eq!(changes.files.last(), Some(&plan));
         assert!(changes.files.len() > 2, "the history was copied too");
+    }
+
+    /// The folder in use is there, but has nothing to stay with.
+    #[test]
+    fn a_folder_of_damaged_plans_is_opened_when_the_one_in_use_has_none() {
+        for emptied in [true, false] {
+            let m = Move::new(&format!("move-none-to-damaged-{emptied}"));
+            let ours = storage::household_path(&m.old, "base-plan");
+            if emptied {
+                fs::remove_file(&ours).unwrap();
+            } else {
+                fs::write(&ours, "torn").unwrap();
+            }
+            let new = m.root.0.join("New");
+            fs::create_dir_all(storage::plans_dir(&new)).unwrap();
+            fs::write(storage::plans_dir(&new).join("theirs.yaml"), "torn").unwrap();
+            let before = contents(&new);
+
+            m.to(&new).unwrap();
+
+            assert_eq!(m.in_use(), new);
+            assert_eq!(contents(&new), before);
+        }
     }
 }

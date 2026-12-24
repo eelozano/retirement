@@ -296,37 +296,94 @@ fn write_beside(path: &Path, file: &HouseholdFile) -> Result<PathBuf, String> {
 }
 
 pub fn load_household_file(path: &Path) -> Result<HouseholdFile, String> {
-    parse_household_file(path).map_err(|reason| format!("reading {}: {reason}", path.display()))
+    parse_household_file(path).map_err(|e| format!("reading {}: {}", path.display(), e.reason))
 }
 
-/// `load_household_file`, with an error that leaves out which file it is
-/// about, for a screen that has named it.
-fn parse_household_file(path: &Path) -> Result<HouseholdFile, String> {
-    let yaml = fs::read_to_string(path).map_err(|e| e.to_string())?;
+/// What keeps a household file from opening. Only `Damaged` is a reason to
+/// put a snapshot in its place: the others say nothing against what is in
+/// the file, which may be newer than any snapshot (#242).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Problem {
+    /// It was read, and what is in it makes no household.
+    Damaged,
+    /// It was saved by a version of the app that this one is older than.
+    NewerVersion,
+    /// It couldn't be read at all, such as for want of permission.
+    NoAccess,
+}
+
+/// A household file that doesn't open, with a reason that leaves out which
+/// file it is about, for a screen that has named it.
+struct Unopened {
+    problem: Problem,
+    reason: String,
+}
+
+impl Unopened {
+    fn damaged(reason: impl ToString) -> Self {
+        Unopened {
+            problem: Problem::Damaged,
+            reason: reason.to_string(),
+        }
+    }
+}
+
+fn parse_household_file(path: &Path) -> Result<HouseholdFile, Unopened> {
+    let bytes = fs::read(path).map_err(|e| Unopened {
+        problem: Problem::NoAccess,
+        reason: e.to_string(),
+    })?;
+    let yaml = String::from_utf8(bytes).map_err(|_| Unopened::damaged("it isn't text"))?;
     if yaml.trim().is_empty() {
-        return Err("the file is empty".to_string());
+        return Err(Unopened::damaged("the file is empty"));
     }
-    let file: HouseholdFile = from_yaml(&yaml)?;
-    if file.schema_version > SCHEMA_VERSION {
-        return Err("it was saved by a newer version of the app".to_string());
-    }
-    if file.schema_version != SCHEMA_VERSION {
-        return Err(format!(
+    let reason = match from_yaml::<HouseholdFile>(&yaml) {
+        Ok(file) if file.schema_version == SCHEMA_VERSION => return Ok(file),
+        Ok(file) => format!(
             "it has schema version {}, and this app reads {SCHEMA_VERSION}",
             file.schema_version
-        ));
+        ),
+        Err(reason) => reason,
+    };
+    // A newer version's file need not make sense here, so its number is
+    // looked for however the rest was read.
+    if schema_version_in(&yaml).is_some_and(|v| v > u64::from(SCHEMA_VERSION)) {
+        return Err(Unopened {
+            problem: Problem::NewerVersion,
+            reason: "it was saved by a newer version of the app".to_string(),
+        });
     }
-    Ok(file)
+    Err(Unopened::damaged(reason))
+}
+
+/// The schema version a household file gives, going by its line when the YAML
+/// as a whole doesn't parse.
+fn schema_version_in(yaml: &str) -> Option<u64> {
+    match serde_yaml_ng::from_str::<serde_yaml_ng::Value>(yaml) {
+        Ok(value) => value.get("schema_version")?.as_u64(),
+        Err(_) => top_level(yaml, "schema_version:")?.parse().ok(),
+    }
+}
+
+/// What follows `key` on its own line at the outermost level of `yaml`. A last
+/// line without an end may have been cut short, so it doesn't count.
+fn top_level<'a>(yaml: &'a str, key: &str) -> Option<&'a str> {
+    yaml.split_inclusive('\n')
+        .filter(|line| line.ends_with('\n'))
+        .find_map(|line| line.strip_prefix(key))
+        .map(|value| value.trim().trim_matches(['"', '\'']))
+        .filter(|value| !value.is_empty())
 }
 
 /// A household file with at least one scenario that opens. Without one there
-/// is nothing in it to show, so it counts as unreadable like the rest.
-fn read_usable(path: &Path) -> Result<HouseholdFile, String> {
+/// is nothing in it to show, so it counts as damaged.
+fn read_usable(path: &Path) -> Result<HouseholdFile, Unopened> {
     let file = parse_household_file(path)?;
     match first_plan(&file) {
         Some(Ok(_)) => Ok(file),
-        Some(Err(reason)) => Err(reason),
-        None => Err("it holds no scenarios".to_string()),
+        Some(Err(reason)) => Err(Unopened::damaged(reason)),
+        None => Err(Unopened::damaged("it holds no scenarios")),
     }
 }
 
@@ -389,12 +446,15 @@ pub struct IgnoredFile {
 pub struct UnreadableFile {
     /// Its name within the plans directory.
     pub file: String,
+    pub problem: Problem,
     pub reason: String,
-    /// The file in use for the household this one is named after, if there is
-    /// one: a copy, which the app has opened in its place.
+    /// The file in use that holds the same household, if there is one: the
+    /// app has opened that one instead.
     pub used: Option<String>,
+    /// What it was called when the app named it, when it says itself that it
+    /// has been renamed since and that name is free.
+    pub old_name: Option<String>,
     /// The newest snapshot that `restore_unreadable` can put in its place.
-    /// None when a copy is in use.
     pub snapshot: Option<String>,
 }
 
@@ -427,7 +487,7 @@ struct Sorted {
     in_use: InUse,
     ignored: Vec<IgnoredFile>,
     /// Each file that can't be opened, and why.
-    unreadable: Vec<(PathBuf, String)>,
+    unreadable: Vec<(PathBuf, Unopened)>,
 }
 
 fn name_of(path: &Path) -> String {
@@ -459,7 +519,7 @@ fn sort_households(base: &Path) -> Result<Sorted, String> {
     for path in household_file_paths(base)? {
         match read_usable(&path) {
             Ok(file) => readable.push((path, file)),
-            Err(reason) => unreadable.push((path, reason)),
+            Err(why) => unreadable.push((path, why)),
         }
     }
 
@@ -511,25 +571,70 @@ pub fn unreadable_files(base: &Path) -> Result<Vec<UnreadableFile>, String> {
     let Sorted {
         in_use, unreadable, ..
     } = sort_households(base)?;
-    unreadable
-        .into_iter()
-        .map(|(path, reason)| {
-            let id = stem_of(&path);
-            let used = file_holding(&in_use, &id);
-            let snapshot = match used {
-                Some(_) => None,
-                None => snapshot_stamps(base, &id)?
-                    .into_iter()
-                    .find(|stamp| usable_snapshot(base, &id, stamp).is_ok()),
-            };
-            Ok(UnreadableFile {
-                file: name_of(&path),
-                reason,
-                used,
-                snapshot,
-            })
-        })
-        .collect()
+    let named = |(path, why): (PathBuf, Unopened)| {
+        let renamed_from = renamed_from(&path);
+        let id = renamed_from.clone().unwrap_or_else(|| stem_of(&path));
+        let used = file_holding(&in_use, &id);
+        // A history that can't be looked into is one with nothing to offer:
+        // it is no reason not to name the file.
+        let snapshot = refuse_restore(&path, &why, &in_use).is_none().then(|| {
+            snapshot_stamps(base, &id)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|stamp| usable_snapshot(base, &id, stamp).is_ok())
+        });
+        UnreadableFile {
+            file: name_of(&path),
+            problem: why.problem,
+            reason: why.reason,
+            old_name: renamed_from
+                .filter(|id| used.is_none() && !household_path(base, id).exists())
+                .map(|id| format!("{id}.yaml")),
+            used,
+            snapshot: snapshot.flatten(),
+        }
+    };
+    Ok(unreadable.into_iter().map(named).collect())
+}
+
+/// The household a file says it holds, when that isn't the one it is named
+/// after. Read from its own `id:` line, since the rest may not parse.
+fn renamed_from(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let id = top_level(&text, "id:")?;
+    (!id.eq_ignore_ascii_case(&stem_of(path))).then(|| id.to_string())
+}
+
+/// Why no snapshot may be put in place of the file at `path`, which doesn't
+/// open because of `why`; `None` when one may.
+fn refuse_restore(path: &Path, why: &Unopened, in_use: &InUse) -> Option<String> {
+    let file = name_of(path);
+    match why.problem {
+        Problem::Damaged => {}
+        Problem::NewerVersion => {
+            return Some(format!(
+                "“{file}” was saved by a newer version of the app and isn't damaged. \
+                 Update the app to open it."
+            ))
+        }
+        Problem::NoAccess => {
+            return Some(format!(
+                "“{file}” couldn't be read, which doesn't mean it is damaged: {}.",
+                why.reason
+            ))
+        }
+    }
+    if let Some(id) = renamed_from(path) {
+        return Some(format!(
+            "“{file}” says it holds the household “{id}”, so the snapshots under its \
+             name are of another one."
+        ));
+    }
+    // Restored under this name, it would be used instead of the copy, and
+    // the edits made to that one would drop out of sight.
+    let used = file_holding(in_use, &stem_of(path))?;
+    Some(format!("“{used}” holds the same household and is in use."))
 }
 
 /// The name of the file in use for household `id`.
@@ -542,7 +647,7 @@ fn file_holding(in_use: &InUse, id: &str) -> Option<String> {
 
 fn usable_snapshot(base: &Path, id: &str, timestamp: &str) -> Result<HouseholdFile, String> {
     let file = read_usable(&history_dir(base, id).join(format!("{timestamp}.yaml")))
-        .map_err(|reason| format!("The snapshot can't be read: {reason}"))?;
+        .map_err(|e| format!("The snapshot can't be read: {}", e.reason))?;
     if !file.id.eq_ignore_ascii_case(id) {
         return Err("The snapshot is of another household.".to_string());
     }
@@ -550,31 +655,27 @@ fn usable_snapshot(base: &Path, id: &str, timestamp: &str) -> Result<HouseholdFi
 }
 
 /// Puts the snapshot taken at `timestamp` in place of `file`, a household
-/// file that can't be read (#242).
+/// file that is damaged (#242).
 ///
-/// Nothing in the damaged file can be trusted, so its name says which
-/// household it is, which is right for every file the app has named. The
-/// damaged file is moved to `.trash`, since a person may still be able to
-/// save something from it. So is its `.bak`, which can be newer than any
-/// snapshot, and which the next save would replace.
+/// Snapshots are found by the file's name, which is right for every file the
+/// app has named. `refuse_restore` says when that won't do. The damaged file
+/// is kept in `.trash`, since a person may still be able to save something
+/// from it. So is its `.bak`, which can be newer than any snapshot, and which
+/// the next save would replace.
 pub fn restore_unreadable(base: &Path, file: &str, timestamp: &str) -> Result<(), String> {
     let Sorted {
         in_use, unreadable, ..
     } = sort_households(base)?;
-    let Some((path, _)) = unreadable.into_iter().find(|(p, _)| name_of(p) == file) else {
+    let Some((path, why)) = unreadable.into_iter().find(|(p, _)| name_of(p) == file) else {
         return Err(format!(
             "“{file}” can be read again, or is no longer in the plans folder, so nothing \
              was restored."
         ));
     };
-    let id = stem_of(&path);
-    // Restored under this name, it would be used instead of the copy, and
-    // the edits made to that one would drop out of sight.
-    if let Some(used) = file_holding(&in_use, &id) {
-        return Err(format!(
-            "“{used}” holds the same household and is in use, so nothing was restored."
-        ));
+    if let Some(refusal) = refuse_restore(&path, &why, &in_use) {
+        return Err(format!("{refusal} Nothing was restored."));
     }
+    let id = stem_of(&path);
     if !snapshot_stamps(base, &id)?.iter().any(|s| s == timestamp) {
         return Err(format!(
             "There is no snapshot of “{file}” from {timestamp}."
@@ -582,29 +683,59 @@ pub fn restore_unreadable(base: &Path, file: &str, timestamp: &str) -> Result<()
     }
     let restored = usable_snapshot(base, &id, timestamp)?;
 
-    // All of it is on disk before anything moves, so what is left to go
-    // wrong is a rename, and that can be taken back.
     let tmp = write_beside(&path, &restored)?;
-    let bak = path.with_extension("yaml.bak");
-    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let mut swap = || -> Result<(), String> {
-        for (from, extension) in [(&bak, "yaml.bak"), (&path, "yaml")] {
-            if from.exists() {
-                let to = trash_path(base, &id, extension)?;
-                fs::rename(from, &to).map_err(|e| format!("moving {}: {e}", from.display()))?;
-                moved.push((from.clone(), to));
+    let swapped = Kept::keep(base, &path, &id).and_then(|kept| {
+        fs::rename(&tmp, &path).map_err(|e| {
+            kept.undo();
+            format!("replacing {}: {e}", path.display())
+        })
+    });
+    if swapped.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    swapped
+}
+
+/// A damaged file and its `.bak`, kept in `.trash` before a snapshot takes
+/// the file's place.
+struct Kept {
+    copy: PathBuf,
+    /// Where the `.bak` was, and where it is now.
+    bak: Option<(PathBuf, PathBuf)>,
+}
+
+impl Kept {
+    /// The damaged file is copied, and stays where it is until it is replaced
+    /// in one step. Without a plan file, however briefly, an app killed there
+    /// would next open as on a first launch.
+    fn keep(base: &Path, path: &Path, id: &str) -> Result<Kept, String> {
+        let copy = trash_path(base, id, "yaml")?;
+        copy_new(path, &copy)?;
+        let mut kept = Kept { copy, bak: None };
+        let bak = path.with_extension("yaml.bak");
+        if bak.exists() {
+            let moved = trash_path(base, id, "yaml.bak").and_then(|to| {
+                fs::rename(&bak, &to).map_err(|e| format!("moving {}: {e}", bak.display()))?;
+                Ok(to)
+            });
+            match moved {
+                Ok(to) => kept.bak = Some((bak, to)),
+                Err(e) => {
+                    kept.undo();
+                    return Err(e);
+                }
             }
         }
-        fs::rename(&tmp, &path).map_err(|e| format!("replacing {}: {e}", path.display()))
-    };
-    if let Err(e) = swap() {
-        for (was, now) in moved {
+        Ok(kept)
+    }
+
+    /// The damaged file is still in its place, so the copy adds nothing.
+    fn undo(self) {
+        if let Some((was, now)) = self.bak {
             let _ = fs::rename(now, was);
         }
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
+        let _ = fs::remove_file(self.copy);
     }
-    Ok(())
 }
 
 /// A free name in `.trash` for a file of household `id`, which is created if
@@ -2491,5 +2622,197 @@ mod tests {
         fs::remove_dir_all(history_dir(&base.0, "base-plan")).unwrap();
 
         assert_ne!(generate_id(&base.0, "Base plan"), "base-plan");
+    }
+
+    /// Every file under `base` but the trash, with what is in it.
+    fn outside_trash(base: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        let mut dirs = vec![base.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for path in fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+                if path == trash_dir(base) {
+                    continue;
+                } else if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    let contents = fs::read(&path).unwrap();
+                    found.insert(path, contents);
+                }
+            }
+        }
+        found
+    }
+
+    /// `base-plan.yaml` is named for `problem`, offers no snapshot though
+    /// there is one, and refuses it when asked. Returns the refusal.
+    fn assert_not_restorable(base: &Path, problem: Problem, stamp: &str) -> String {
+        let files = unreadable_files(base).unwrap();
+        assert_eq!(files[0].file, "base-plan.yaml");
+        assert_eq!((files[0].problem, &files[0].snapshot), (problem, &None));
+        let refusal = restore_unreadable(base, "base-plan.yaml", stamp).unwrap_err();
+        assert!(trashed(base).is_empty());
+        refusal
+    }
+
+    /// Nothing is wrong with it, and it holds what was saved since the
+    /// snapshot.
+    #[test]
+    fn a_file_from_a_newer_version_is_never_restored_over() {
+        let base = TempBase::new("newer-version");
+        let (path, stamp) = damaged(&base.0);
+        let snapshot = history_dir(&base.0, "base-plan").join(format!("{stamp}.yaml"));
+        let ours = format!("schema_version: {SCHEMA_VERSION}\n");
+        let newer = fs::read_to_string(&snapshot)
+            .unwrap()
+            .replace(&ours, "schema_version: 99\n");
+        assert!(newer.contains("schema_version: 99"));
+
+        for text in [
+            newer.clone(),
+            // With something this version can't make sense of.
+            newer.replace("scenarios:", "branches:"),
+            // Or that doesn't parse here at all.
+            format!("{newer}\n\t[new syntax\n"),
+        ] {
+            fs::write(&path, &text).unwrap();
+            let refusal = assert_not_restorable(&base.0, Problem::NewerVersion, &stamp);
+            assert!(refusal.contains("Update the app"), "{refusal}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_restored_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = TempBase::new("no-access");
+        let (path, stamp) = damaged(&base.0);
+        let good = history_dir(&base.0, "base-plan").join(format!("{stamp}.yaml"));
+        fs::copy(good, &path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        // Nothing stops root.
+        if fs::read(&path).is_err() {
+            let refusal = assert_not_restorable(&base.0, Problem::NoAccess, &stamp);
+            assert!(refusal.contains("doesn't mean it is damaged"), "{refusal}");
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(unreadable_files(&base.0).unwrap().is_empty());
+    }
+
+    /// Any failed read, not only for want of permission.
+    #[test]
+    fn a_folder_named_like_a_plan_is_not_damaged() {
+        let base = TempBase::new("folder-as-file");
+        let (path, stamp) = damaged(&base.0);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert_not_restorable(&base.0, Problem::NoAccess, &stamp);
+    }
+
+    /// Everything up to the last step of a restore has happened: the damaged
+    /// file is still there, so the app still has a file to name.
+    #[test]
+    fn a_restore_cut_short_leaves_the_damaged_file_in_place() {
+        let base = TempBase::new("restore-killed");
+        let (path, stamp) = damaged(&base.0);
+        let restored = usable_snapshot(&base.0, "base-plan", &stamp).ok().unwrap();
+        write_beside(&path, &restored).unwrap();
+        Kept::keep(&base.0, &path, "base-plan").unwrap();
+
+        cleanup(&base.0).unwrap();
+        let files = unreadable_files(&base.0).unwrap();
+        assert_eq!(files[0].file, "base-plan.yaml");
+        restore_unreadable(
+            &base.0,
+            "base-plan.yaml",
+            files[0].snapshot.as_ref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(load_plan(&base.0, "base-plan").unwrap().name, "Base plan");
+    }
+
+    #[test]
+    fn undoing_what_was_kept_puts_everything_back() {
+        let base = TempBase::new("restore-undone");
+        let (path, _) = damaged(&base.0);
+        let before = outside_trash(&base.0);
+
+        Kept::keep(&base.0, &path, "base-plan").unwrap().undo();
+
+        assert_eq!(outside_trash(&base.0), before);
+        assert!(trashed(&base.0).is_empty());
+    }
+
+    /// Damaged, and renamed to the id of another household, whose snapshots
+    /// are then the ones under its name.
+    #[test]
+    fn a_file_that_says_it_is_another_household_is_not_restored() {
+        let base = TempBase::new("other-household");
+        let (path, stamp) = damaged(&base.0);
+        for own in ["id: our-plan\n", "id: \"our-plan\"\r\n"] {
+            let text = format!("{own}scenarios: [");
+            fs::write(&path, &text).unwrap();
+
+            let refusal = assert_not_restorable(&base.0, Problem::Damaged, &stamp);
+            assert!(refusal.contains("our-plan"), "{refusal}");
+            let old_name = |base| unreadable_files(base).unwrap().remove(0).old_name;
+            assert_eq!(old_name(&base.0).as_deref(), Some("our-plan.yaml"));
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+
+        // Cut off inside the id: it says nothing to go by.
+        fs::write(&path, "id: base-pl").unwrap();
+        let files = unreadable_files(&base.0).unwrap();
+        assert_eq!(
+            (&files[0].old_name, &files[0].snapshot),
+            (&None, &Some(stamp))
+        );
+    }
+
+    /// The advice to give a file its old name back would replace the original.
+    #[test]
+    fn a_damaged_copy_beside_its_original_names_the_original() {
+        let base = TempBase::new("damaged-copy");
+        seed(&base.0);
+        snapshot_plan(&base.0, "base-plan").unwrap();
+        fs::write(plans_dir(&base.0).join("base-plan copy.yaml"), TORN).unwrap();
+
+        let files = unreadable_files(&base.0).unwrap();
+        assert_eq!(files[0].used.as_deref(), Some("base-plan.yaml"));
+        assert_eq!((&files[0].old_name, &files[0].snapshot), (&None, &None));
+
+        // Nor when the file by that name is damaged too.
+        fs::write(household_path(&base.0, "base-plan"), TORN).unwrap();
+        let files = unreadable_files(&base.0).unwrap();
+        assert_eq!(files[0].file, "base-plan copy.yaml");
+        assert_eq!((&files[0].old_name, &files[0].snapshot), (&None, &None));
+        assert!(files[1].snapshot.is_some());
+    }
+
+    #[test]
+    fn a_history_that_cannot_be_read_does_not_hide_the_damaged_files() {
+        let base = TempBase::new("bad-history");
+        let (_, stamp) = damaged(&base.0);
+        fs::write(plans_dir(&base.0).join("a.yaml"), "torn").unwrap();
+        // A file where the folder should be can't be looked into.
+        fs::write(history_dir(&base.0, "a"), "x").unwrap();
+
+        let files = unreadable_files(&base.0).unwrap();
+
+        assert_eq!(
+            (files[0].file.as_str(), &files[0].snapshot),
+            ("a.yaml", &None)
+        );
+        assert_eq!(files[1].snapshot, Some(stamp));
+    }
+
+    /// The strings `UnreadableFile` in `src/lib/api.ts` is written against.
+    #[test]
+    fn a_problem_is_sent_as_the_frontend_spells_it() {
+        use Problem::*;
+        assert_eq!(
+            serde_json::to_string(&[Damaged, NewerVersion, NoAccess]).unwrap(),
+            r#"["damaged","newer_version","no_access"]"#
+        );
     }
 }
