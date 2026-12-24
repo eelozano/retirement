@@ -108,8 +108,13 @@ fn project(released: &Released) -> String {
     // here first.
     storage::load_household_file(&path)
         .unwrap_or_else(|e| panic!("the {tag} file no longer opens: {e}"));
-    migrate::open_at_startup(&base.0, || unreachable!("the plans folder exists"), None)
-        .unwrap_or_else(|e| panic!("startup fails on the {tag} file: {e}"));
+    migrate::open_at_startup(
+        &base.0,
+        || unreachable!("the plans folder exists"),
+        None,
+        true,
+    )
+    .unwrap_or_else(|e| panic!("startup fails on the {tag} file: {e}"));
 
     let summaries = storage::list_plans(&base.0).expect("listing plans");
     assert_eq!(
