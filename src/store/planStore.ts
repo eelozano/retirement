@@ -8,7 +8,9 @@ import {
   getMonteCarloLimits,
   getMonteCarloPaths,
   getPresets,
+  getStorageInfo,
   listPlans,
+  listUnreadableFiles,
   loadPlan,
   loadPlanNamed,
   type MonteCarloLimits,
@@ -18,11 +20,13 @@ import {
   type RefreshRequest,
   refreshHousehold as refreshHouseholdApi,
   restoreSnapshot as restoreSnapshotApi,
+  restoreUnreadableFile as restoreUnreadableFileApi,
   runProjection,
   type StorageChange,
   savePlan,
   setActivePlan,
   setStorageDir as setStorageDirApi,
+  type UnreadableFile,
 } from "../lib/api";
 import {
   createMonteCarloRunner,
@@ -105,6 +109,10 @@ export interface UnsavedPrompt {
  * may well exist, and what stopped it reading them. */
 export interface LoadFailure {
   reason: string;
+  /** The plan files that can't be read, when that is what went wrong. */
+  files: UnreadableFile[];
+  /** The plans folder, when it should be there and isn't. */
+  missingFolder: string | null;
 }
 
 interface PlanStore {
@@ -183,6 +191,10 @@ interface PlanStore {
    * Rejects without having switched when the folder is refused, so the
    * settings window can say why. */
   changeStorageDir: (path: string) => Promise<StorageChange | null>;
+  /** Puts a snapshot in place of a plan file that can't be read (#242). It
+   * isn't the open plan's, which stays open; with none open, one is opened
+   * as at launch. */
+  restoreUnreadableFile: (file: string, timestamp: string) => Promise<void>;
   /** Creates a plan for `people` — no accounts, no income, no spending —
    * and opens it. The "start from scratch" half of the welcome screen. */
   createPlan: (name: string, people: NewPerson[]) => Promise<void>;
@@ -476,6 +488,28 @@ async function openReplacement(
   if (lost) set({ error: LATE_EDIT_LOST });
 }
 
+/** Why there is no plan to open although nothing went wrong looking: files
+ * that can't be read, or null when there are simply no plans (#242). */
+async function onlyUnreadable(): Promise<LoadFailure | null> {
+  const files = (await listUnreadableFiles()) ?? [];
+  if (files.length === 0) return null;
+  const reason =
+    "There are plan files in the plans folder, but none of them can be read.";
+  return { reason, files, missingFolder: null };
+}
+
+/** What stopped the plans being read, given what a command said about it. */
+async function whyNotRead(error: unknown): Promise<LoadFailure> {
+  let missingFolder: string | null = null;
+  try {
+    const info = await getStorageInfo();
+    if (info.missing) missingFolder = info.effective_dir;
+  } catch {
+    // Whatever stopped the plans being read stopped this too.
+  }
+  return { reason: String(error), files: [], missingFolder };
+}
+
 /** Leaves no plan open. The next action still waits for this one to end, which
  * after a change of folder is when the new folder's plan has opened. */
 function closePlan(set: SetState) {
@@ -667,12 +701,14 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       // Set before activating: `activate` starts the first Monte Carlo run.
       set({ scenarios, presets, monteCarloPaths, monteCarloLimits });
       // No plan is a fresh install, not a failure — the welcome screen takes
-      // it from here. Presets are still loaded, because the new-plan form
-      // needs them the moment the user starts filling it in.
+      // it from here, unless there were files that couldn't be read. Presets
+      // are still loaded, because the new-plan form needs them the moment the
+      // user starts filling it in.
       if (plan) await activate(set, get, plan);
+      else set({ loadFailure: await onlyUnreadable() });
       set({ initialized: true });
     } catch (e) {
-      set({ loadFailure: { reason: String(e) }, initialized: true });
+      set({ loadFailure: await whyNotRead(e), initialized: true });
     }
   },
 
@@ -685,7 +721,11 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       "any scenario",
       async (late) => {
         change = await setStorageDirApi(path);
-        if (change === "unchanged") return;
+        if (change === "unchanged") {
+          // Picked again after it had gone missing, say: worth another look.
+          if (get().loadFailure) await get().init();
+          return;
+        }
         folderChanges++;
         const lost = late.length > 0;
         // Back to how the store starts, so no screen keeps anything it worked
@@ -697,6 +737,21 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       },
     );
     return change;
+  },
+
+  restoreUnreadableFile: async (file, timestamp) => {
+    const folder = folderChanges;
+    // Lets a change of folder finish, so the file is in the one meant.
+    while (leaving) await leaving.over;
+    try {
+      if (folderChanges !== folder) throw ANOTHER_OPENED;
+      await restoreUnreadableFileApi(file, timestamp);
+      set({ error: null });
+      if (get().plan) set({ scenarios: await listPlans() });
+      else await get().init();
+    } catch (e) {
+      set({ error: String(e) });
+    }
   },
 
   createPlan: async (name, people) => {
@@ -854,9 +909,12 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
         // That was the last one. Back to the welcome screen rather than
         // resurrecting a plan the user just deleted — deleting the last
         // scenario used to be refused outright (#103), which left anyone
-        // handed the example household unable to get rid of it.
+        // handed the example household unable to get rid of it. Files that
+        // can't be read are still plans, though, and are named instead.
+        const loadFailure = await onlyUnreadable().catch(() => null);
         get().cancelMonteCarlo();
         closePlan(set);
+        set({ loadFailure });
       });
     } catch (e) {
       set({ error: String(e) });

@@ -16,6 +16,7 @@ import { ReportMenu } from "./ReportMenu";
 import { ReportView } from "./ReportView";
 import { ScenariosScreen } from "./ScenariosScreen";
 import { StorageSettings } from "./StorageSettings";
+import { UnreadableFilesNotice } from "./UnreadableFiles";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { WhatIfScreen } from "./WhatIfScreen";
 
@@ -100,7 +101,12 @@ export function Dashboard() {
   // just deleted their last scenario. That is a destination, not a failure
   // — the app does not invent a household to fill the screen (#103).
   if (!plan && initialized) {
-    return <WelcomeScreen />;
+    return (
+      <>
+        <WelcomeScreen onOpenSettings={() => setStorageOpen(true)} />
+        {settings}
+      </>
+    );
   }
 
   // Still reading, or the first projection is on its way. Once that has ended
@@ -224,6 +230,7 @@ export function Dashboard() {
           </p>
         )}
 
+        <UnreadableFilesNotice />
         <IgnoredFilesNotice />
 
         <div className="content">

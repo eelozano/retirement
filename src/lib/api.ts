@@ -161,10 +161,33 @@ export interface IgnoredFile {
   file: string;
   used: string;
   household_id: string;
+  /** It differs from the one in use and was written later. */
+  newer: boolean;
 }
 
 export function listIgnoredFiles(): Promise<IgnoredFile[]> {
   return invoke<IgnoredFile[]>("list_ignored_files");
+}
+
+/** A household file in the plans folder that can't be opened —
+ * `storage::UnreadableFile`. */
+export interface UnreadableFile {
+  file: string;
+  reason: string;
+  /** The copy that was opened in its place, if there is one. */
+  used: string | null;
+  /** The timestamp of the newest snapshot that could replace it. */
+  snapshot: string | null;
+}
+
+export function listUnreadableFiles(): Promise<UnreadableFile[]> {
+  return invoke<UnreadableFile[]>("list_unreadable_files");
+}
+
+/** Only `planStore.restoreUnreadableFile` should call this, because what is
+ * on screen has to be read again after. */
+export function restoreUnreadableFile(file: string, timestamp: string): Promise<void> {
+  return invoke<void>("restore_unreadable_file", { file, timestamp });
 }
 
 /** The household behind a scenario: its people, accounts, and the dated
@@ -266,6 +289,8 @@ export function engineVersion(): Promise<string> {
 // here like any other command wrapper's shape.
 export interface StorageInfo {
   effective_dir: string;
+  /** The folder should be there and isn't. False on a first launch. */
+  missing: boolean;
   is_default: boolean;
   default_dir: string;
 }
@@ -280,8 +305,15 @@ export function chooseStorageDir(): Promise<string | null> {
 
 /** What a change of folder did — `migrate::StorageChange`. `unchanged`: it is
  * the folder already in use. `opened_existing`: it had plans, and nothing was
- * copied. `copied`: it had none, and received a copy of the current ones. */
-export type StorageChange = "unchanged" | "opened_existing" | "copied";
+ * copied; `opened_without_tax_figures` is the same with the built-in figures
+ * in force. `copied`: it had none, and received a copy of the current ones.
+ * `nothing_to_copy`: it had none, and neither did the folder left. */
+export type StorageChange =
+  | "unchanged"
+  | "opened_existing"
+  | "opened_without_tax_figures"
+  | "copied"
+  | "nothing_to_copy";
 
 /** Only `planStore.changeStorageDir` should call this: a pending edit has to
  * be saved before the folder changes, and everything reloaded after. */
