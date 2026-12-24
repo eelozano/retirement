@@ -1,6 +1,6 @@
 //! The state income tax presets for the three states checked against their
-//! own publications, tax year 2026 (#218), and the state tax `BracketTax`
-//! charges with them.
+//! own publications (#218), and the state tax `BracketTax` charges with them.
+//! California and Illinois are for tax year 2026, Colorado for 2027.
 //!
 //! Sources, verified against the documents themselves on 2026-12-24 except
 //! where noted:
@@ -8,8 +8,8 @@
 //!   Schedules X and Y
 //! - FTB Tax News, October 2026, "2026 Indexing" (standard deduction)
 //! - FTB, 2026 Form 540-ES instructions (Behavioral Health Services Tax)
-//! - C.R.S. 39-22-104(1.7)(c), as printed in Colorado's 2026 Ballot
-//!   Information Booklet, p. 81, and the booklet's worked example, p. 34
+//! - Amendment 87, C.R.S. 39-22-104(1.8), as printed in Colorado's 2026
+//!   Ballot Information Booklet, pp. 81-82, and the booklet's Table 2, p. 35
 //! - Colorado Office of the State Auditor, 2026 "Report on Federal Tax Law
 //!   Provisions and Changes" (the federal deduction in Colorado's base)
 //! - 35 ILCS 5/201(b)(5.4) and 5/204 (Illinois rate and exemption)
@@ -143,24 +143,33 @@ fn california_surtax_starts_at_one_million_for_every_filer() {
     );
 }
 
-/// C.R.S. 39-22-104(1.7)(c): "a tax of four and forty one-hundredths percent
-/// is imposed on the federal taxable income". Federal taxable income is after
-/// the federal deduction, $16,100 single and $32,200 joint for 2026 (State
-/// Auditor's report, PDF p. 20). The booklet's example is a married couple with
-/// $100,000 of taxable income who "owe $4,400".
+/// Amendment 87, C.R.S. 39-22-104(1.8)(a): for tax years from January 1, 2027
+/// "a graduated tax is imposed on federal taxable income ... of every
+/// individual", with no other schedule for a joint return. The booklet's
+/// Table 2 (p. 35) prints the tax owed at eight incomes, at least one in every
+/// bracket. Federal taxable income is after the federal deduction, $16,100
+/// single and $32,200 joint in the 2026 figures these tests use (State
+/// Auditor's report, PDF p. 20).
 #[test]
-fn colorado_taxes_what_the_federal_deduction_leaves() {
-    assert_cents(
-        state_tax(StateCode::Colorado, MarriedFilingJointly, 132_200.0),
-        4_400.0,
-        "joint, $100,000 taxable",
-    );
-    // $50,000 x 4.4% = $2,200.
-    assert_cents(
-        state_tax(StateCode::Colorado, Single, 66_100.0),
-        2_200.0,
-        "single, $50,000 taxable",
-    );
+fn colorado_tax_matches_the_ballot_booklets_table() {
+    for (taxable, published) in [
+        (25_000.0, 925.0),
+        (62_500.0, 2_500.0),
+        (125_000.0, 5_175.0),
+        (300_000.0, 12_875.0),
+        (550_000.0, 25_375.0),
+        (625_000.0, 30_925.0),
+        (875_000.0, 50_050.0),
+        (2_000_000.0, 143_925.0),
+    ] {
+        for (status, deduction) in [(Single, 16_100.0), (MarriedFilingJointly, 32_200.0)] {
+            assert_cents(
+                state_tax(StateCode::Colorado, status, taxable + deduction),
+                published,
+                &format!("{status:?}, {taxable} taxable"),
+            );
+        }
+    }
     assert_cents(
         state_tax(StateCode::Colorado, MarriedFilingJointly, 32_200.0),
         0.0,

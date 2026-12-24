@@ -9,10 +9,11 @@
 //! Two tiers (#218):
 //!
 //! - **Checked:** California, Colorado and Illinois, one schedule per filing
-//!   status for tax year [`CHECKED_TAX_YEAR`], typed from the state's own
-//!   publications, which are cited on each function. The tests in
-//!   `tests/published/state_tax_2026.rs` hold the same figures typed again
-//!   from the same documents.
+//!   status, typed from the state's own publications, which are cited on each
+//!   function. California and Illinois are for tax year 2026. Colorado is for
+//!   2027, when its rates change for good. The tests in
+//!   `tests/published/state_tax.rs` hold the same figures typed again from the
+//!   same documents.
 //! - **Unchecked:** every other state. Approximate single-filer schedules
 //!   from around 2025, simplified (fewer rungs than some states' real
 //!   published tables), offered to every filing status because nothing better
@@ -26,9 +27,6 @@ use std::collections::BTreeMap;
 
 use crate::model::{ByFilingStatus, FederalTax, StateCode, StateTaxProfile, TaxBracket};
 use crate::presets::StateTaxPreset;
-
-/// The tax year the checked states' figures were published for.
-const CHECKED_TAX_YEAR: i32 = 2026;
 
 fn flat(state: StateCode, rate: f64) -> StateTaxProfile {
     StateTaxProfile {
@@ -121,50 +119,62 @@ fn california() -> StateTaxPreset {
                 0.133,
             ),
         },
-        checked_tax_year: Some(CHECKED_TAX_YEAR),
+        checked_tax_year: Some(2026),
         note: None,
     }
 }
 
-/// Colorado, tax year 2026: a flat 4.4% of *federal taxable income*, for
-/// every filing status.
+/// Colorado, tax year 2027: graduated rates on *federal taxable income*, the
+/// same schedule for every filing status.
 ///
-/// Rate and base: C.R.S. 39-22-104(1.7)(c), as printed in the state's 2026
-/// Ballot Information Booklet, p. 81,
+/// Rates and base: Amendment 87, C.R.S. 39-22-104(1.8), as printed in the
+/// state's 2026 Ballot Information Booklet, pp. 81-82,
 /// <https://content.leg.colorado.gov/sites/default/files/2026-blue-book-en-accessible.pdf>.
-/// The TABOR mechanism that lowered the rate in 2024 did not trigger for tax
-/// year 2026: Legislative Council Staff, December 2026 forecast, PDF p. 12,
+/// Approved in November 2026: Legislative Council Staff, December 2026
+/// forecast, PDF p. 3,
 /// <https://content.leg.colorado.gov/sites/default/files/2026-12/dec2026-forecast-for-web-accessible.pdf>.
+///
+/// 2027 rather than 2026's flat 4.4% (C.R.S. 39-22-104(1.7)(c)), because a
+/// `StateTaxProfile` is one schedule for the whole plan and all but the first
+/// year of a new one falls under these rates.
 ///
 /// The federal deduction has already come off that base, so Colorado's
 /// deduction *is* the federal one. It is read from the tax figures in force
 /// rather than typed here, so an edited or newer `tax-figures.yaml` cannot
 /// leave the two disagreeing.
 ///
-/// Left out: the extra federal deduction from age 65, which depends on a
-/// filer's age and a `StateTaxProfile` holds one amount for the whole plan;
-/// the subtraction for pension income; and the rule that a filer with
-/// $300,000 or more of federal AGI keeps only $1,000 ($2,000 joint) of the
-/// deduction, C.R.S. 39-22-104(3)(p.7).
-///
-/// Amendment 87, approved in November 2026, replaces the flat rate with
-/// graduated ones from tax year 2027 (same forecast, Table 10, PDF p. 43). The note says
-/// so, because most of a projection falls after that.
+/// Left out: the thresholds staying put, since `BracketTax` indexes every
+/// state's schedule to inflation and the law has no adjustment (booklet,
+/// p. 34); the extra federal deduction from age 65, which depends on a filer's
+/// age and a `StateTaxProfile` holds one amount for the whole plan; the
+/// subtraction for pension income; and the rule that a filer with $300,000 or
+/// more of federal AGI keeps only $1,000 ($2,000 joint) of the deduction,
+/// C.R.S. 39-22-104(3)(p.7).
 fn colorado(federal: &FederalTax) -> StateTaxPreset {
-    let profile = |standard_deduction: f64| StateTaxProfile {
-        standard_deduction,
-        ..flat(StateCode::Colorado, 0.044)
+    let profile = |standard_deduction: f64| {
+        progressive(
+            StateCode::Colorado,
+            standard_deduction,
+            &[
+                (25_000.0, 0.037),
+                (100_000.0, 0.042),
+                (500_000.0, 0.044),
+                (750_000.0, 0.074),
+                (1_000_000.0, 0.079),
+            ],
+            0.084,
+        )
     };
     StateTaxPreset {
         profile: ByFilingStatus {
             single: profile(federal.standard_deduction.single),
             married_filing_jointly: profile(federal.standard_deduction.married_filing_jointly),
         },
-        checked_tax_year: Some(CHECKED_TAX_YEAR),
+        checked_tax_year: Some(2027),
         note: Some(
-            "The deduction is the federal one from Settings → Tax figures. From 2027, \
-             Colorado replaces this flat rate with rates from 3.7% to 8.4%, which \
-             aren't filled in here."
+            "Colorado's new rates start in 2027, and the app uses them for every year. \
+             It also raises the brackets with inflation, which Colorado doesn't. \
+             The deduction is the federal one from Settings → Tax figures."
                 .to_string(),
         ),
     }
@@ -198,7 +208,7 @@ fn illinois() -> StateTaxPreset {
             single: profile(1.0),
             married_filing_jointly: profile(2.0),
         },
-        checked_tax_year: Some(CHECKED_TAX_YEAR),
+        checked_tax_year: Some(2026),
         note: Some(
             "Illinois doesn't tax withdrawals from 401(k)s, IRAs and most pensions, \
              but the app will, so its Illinois tax in retirement is too high. The \

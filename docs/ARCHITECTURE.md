@@ -498,11 +498,16 @@ engine never looks anywhere else. `Presets::state_tax_presets`
 `StateTaxPreset` with a schedule for each filing status, the tax year it was
 checked for, and a sentence to show beside the picker (#218).
 
-- **Three states are checked.** California, Colorado and Illinois are typed
-  from the state's own publications for tax year 2026, cited in the code, and
-  tested against them in `tests/published/state_tax_2026.rs`. Every other
-  state has `checked_tax_year: None`: one approximate single-filer schedule,
-  offered to both filing statuses, which the app says is unchecked.
+- **Three states are checked.** California and Illinois are typed from the
+  state's own publications for tax year 2026, and Colorado for 2027, cited in
+  the code and tested against them in `tests/published/state_tax.rs`. Every
+  other state has `checked_tax_year: None`: one approximate single-filer
+  schedule, offered to both filing statuses, which the app says is unchecked.
+- **Colorado is a year ahead on purpose.** Its flat 4.4% becomes graduated
+  rates in 2027 (Amendment 87). A plan holds one schedule for every year, and
+  all but the first year of a new one falls under the new rates. `BracketTax`
+  indexes the thresholds to inflation like every state's, though Colorado's
+  law doesn't. The app says both beside the picker.
 - **Colorado's deduction is the federal one.** It taxes federal taxable
   income, so `presets_for(tax_figures)` reads the deduction from the figures
   in force instead of a second copy that would go stale when
@@ -516,9 +521,7 @@ checked for, and a sentence to show beside the picker (#218).
   those. No plan is changed on open.
 - **What a `StateTaxProfile` can't hold is left out**, and listed on each
   state's function: exempt retirement income, deductions that depend on age,
-  tax credits, and deductions lost above an income limit. Colorado's rates
-  from 2027 (Amendment 87) are left out too, because a profile is one year's
-  schedule; the app says so beside the picker.
+  tax credits, and deductions lost above an income limit.
 
 ### Tax figures
 
@@ -1235,7 +1238,7 @@ Four simplifications, stated because they are user-visible:
 
 Not modelled at all: the $255 lump-sum death payment, and child's and mother's/father's benefits.
 
-**Filing status.** `SurvivorTax` wraps two `BracketTax` and switches at `SimConfig::first_period_after(death)` — the period containing the death still files jointly, matching the IRS rule, and the next one does not. Only a joint filer has anything to lose, so a plan already filing Single gets no transition. The state schedule carries over unchanged: a plan holds one `StateTaxProfile`, the user's own figures, and inventing a survivor variant of them would be worse than leaving them alone. Since #218 a joint household's defaults are joint ones, so the survivor keeps joint brackets and a joint deduction while the federal side turns Single, and their state tax is understated. In Colorado that is 4.4% of a $16,100 larger deduction, about $700 a year in 2026 dollars; in California it is wider brackets too. Before #218 the defaults were single-filer figures for everyone, which overstated the couple's tax for the whole of their joint life instead. Switching state schedules at the first death would need a second profile on the plan. Qualifying surviving spouse status — joint rates and deduction for the two years after the death, for a survivor with a dependent child (IRC 2(a)) — is deliberately not modelled: no dependents appear in the plan, and a dependent child is rare in the decumulation years these plans are about. A survivor who would qualify is taxed as Single two years early, which overstates their tax. The age-65 additional deduction follows the IRS rule without a special case. A decedent counts on the joint return only if they were 65 at death, and deaths here fall on whole birthdays, so anyone who reached 65 in the year of death did so before dying.
+**Filing status.** `SurvivorTax` wraps two `BracketTax` and switches at `SimConfig::first_period_after(death)` — the period containing the death still files jointly, matching the IRS rule, and the next one does not. Only a joint filer has anything to lose, so a plan already filing Single gets no transition. The state schedule carries over unchanged: a plan holds one `StateTaxProfile`, the user's own figures, and inventing a survivor variant of them would be worse than leaving them alone. Since #218 a joint household's defaults are joint ones, so the survivor keeps joint brackets and a joint deduction while the federal side turns Single, and their state tax is understated. In Colorado, whose brackets are the same for every filer, that is the tax on a $16,100 larger deduction, about $700 a year in 2026 dollars; in California it is wider brackets too. Before #218 the defaults were single-filer figures for everyone, which overstated the couple's tax for the whole of their joint life instead. Switching state schedules at the first death would need a second profile on the plan. Qualifying surviving spouse status — joint rates and deduction for the two years after the death, for a survivor with a dependent child (IRC 2(a)) — is deliberately not modelled: no dependents appear in the plan, and a dependent child is rare in the decumulation years these plans are about. A survivor who would qualify is taxed as Single two years early, which overstates their tax. The age-65 additional deduction follows the IRS rule without a special case. A decedent counts on the joint return only if they were 65 at death, and deaths here fall on whole birthdays, so anyone who reached 65 in the year of death did so before dying.
 
 The death year and the first Single year, with the expense step-down, the pension continuation, the stepped-up benefit, the deduction and the withdrawal gross-up all prorated or switched together, were computed on paper in #145 from Pub 501, Pub 915 and Rev. Proc. 2025-32. The engine matched them to the cent.
 

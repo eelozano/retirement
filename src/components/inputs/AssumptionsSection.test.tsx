@@ -210,7 +210,10 @@ describe("Reinvest leftover cash into (#227)", () => {
 describe("State tax defaults (#218)", () => {
   const colorado = (standard_deduction: number) => ({
     state: "Colorado",
-    brackets: [{ up_to: null, rate: 0.044 }],
+    brackets: [
+      { up_to: 25_000, rate: 0.037 },
+      { up_to: null, rate: 0.044 },
+    ],
     standard_deduction,
   });
   const california = (first: number, standard_deduction: number) => ({
@@ -237,7 +240,7 @@ describe("State tax defaults (#218)", () => {
     },
     Colorado: {
       profile: { single: colorado(16_100), married_filing_jointly: colorado(32_200) },
-      checked_tax_year: 2026,
+      checked_tax_year: 2027,
       note: "A note about Colorado.",
     },
     Ohio: {
@@ -306,15 +309,20 @@ describe("State tax defaults (#218)", () => {
   );
 
   it("leaves an earlier release's preset alone until a state is picked", async () => {
-    // What Colorado filled in up to v1.6: no deduction, for every filer.
-    startFrom("MarriedFilingJointly", colorado(0));
+    // What Colorado filled in up to v1.6: one rate and no deduction.
+    const earlier = {
+      state: "Colorado",
+      brackets: [{ up_to: null, rate: 0.044 }],
+      standard_deduction: 0,
+    };
+    startFrom("MarriedFilingJointly", earlier);
     render(<AssumptionsSection />);
-    expect(stateTax()).toEqual(colorado(0));
+    expect(stateTax()).toEqual(earlier);
     expect(screen.getByText(/The figures below are different/)).toBeTruthy();
 
     await pickStatus("Single");
     await pickStatus("MarriedFilingJointly");
-    expect(stateTax()).toEqual(colorado(0));
+    expect(stateTax()).toEqual(earlier);
 
     await pickState("Ohio");
     await pickState("Colorado");
@@ -336,7 +344,7 @@ describe("State tax defaults (#218)", () => {
 
     await pickState("Colorado");
     const checked = screen.getByText(/exempt retirement income/).textContent;
-    expect(checked).toContain("approximate figures for tax year 2026");
+    expect(checked).toContain("approximate figures for tax year 2027");
     expect(checked).toContain("A note about Colorado.");
     expect(checked).not.toContain("checked against");
 

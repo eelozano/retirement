@@ -33,12 +33,12 @@
 //! - IRS Notice 2024-2, Q&A L-2 (designated Roth employer contributions)
 //!
 //! The state publications behind the state tax presets are listed in
-//! `state_tax_2026.rs`.
+//! `state_tax.rs`.
 
 mod analytic_floor;
 mod employer_contributions;
 mod social_security;
-mod state_tax_2026;
+mod state_tax;
 mod tax_figures_2026;
 mod uniform_lifetime;
 mod worked_tax_years_2026;
