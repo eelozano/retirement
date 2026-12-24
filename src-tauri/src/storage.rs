@@ -16,6 +16,10 @@
 //! see `claim_on` — and everything that changes a household writes back to
 //! the file it was read from, never to a second one (#241).
 //!
+//! A scenario is found by its household's id and its own together, since two
+//! households can hold the same scenario id (#302). `ScenarioRef` is the two,
+//! and `opened.rs` says how the rest of the app names them.
+//!
 //! Functions take an explicit base directory so they are unit-testable
 //! without a Tauri runtime; commands.rs resolves the real, user-configurable
 //! base path (see settings.rs).
@@ -31,6 +35,9 @@ use engine::model::{
     compose, decompose, empty_household, Household, HouseholdFile, HouseholdId, Plan, PlanId,
     Scenario, YearMonth, SCHEMA_VERSION,
 };
+
+use crate::opened::ScenarioRef;
+use crate::tax_figures;
 
 /// One file per household — every scenario the household keeps lives inside
 /// it, keyed by the household's stable `id` (not its editable `name`) so
@@ -139,9 +146,9 @@ pub(crate) fn person_ids(names: &[&str]) -> Vec<String> {
 }
 
 /// Every id already spoken for: household ids (which are file names) and
-/// scenario ids (which `settings.json` records as the active plan, and
-/// which the frontend passes back). One namespace, because a scenario id
-/// has to identify a scenario across every household on disk.
+/// scenario ids. One namespace, although a scenario is identified by both:
+/// settings saved before #302 name one by its own id alone, and a file is
+/// easier to follow by hand when no id in it means two things.
 ///
 /// History outlives its household, so its folder names are spoken for too:
 /// a new household given a deleted one's id would list that one's snapshots,
@@ -315,9 +322,9 @@ pub enum Problem {
 
 /// A household file that doesn't open, with a reason that leaves out which
 /// file it is about, for a screen that has named it.
-struct Unopened {
-    problem: Problem,
-    reason: String,
+pub(crate) struct Unopened {
+    pub(crate) problem: Problem,
+    pub(crate) reason: String,
 }
 
 impl Unopened {
@@ -329,7 +336,7 @@ impl Unopened {
     }
 }
 
-fn parse_household_file(path: &Path) -> Result<HouseholdFile, Unopened> {
+pub(crate) fn parse_household_file(path: &Path) -> Result<HouseholdFile, Unopened> {
     let bytes = fs::read(path).map_err(|e| Unopened {
         problem: Problem::NoAccess,
         reason: e.to_string(),
@@ -490,7 +497,7 @@ struct Sorted {
     unreadable: Vec<(PathBuf, Unopened)>,
 }
 
-fn name_of(path: &Path) -> String {
+pub(crate) fn name_of(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -753,12 +760,89 @@ fn trash_path(base: &Path, id: &str, extension: &str) -> Result<PathBuf, String>
     }
 }
 
-/// The household holding scenario `id`, and the file it was read from.
-pub(crate) fn household_of(base: &Path, id: &str) -> Result<(PathBuf, HouseholdFile), String> {
-    households(base)?
+/// The household holding the scenario `at` names, and the file it was read
+/// from; `None` when no household in use holds it.
+///
+/// Without the household's id, the scenario's alone will do as long as one
+/// household holds it. With two there is no telling which is meant, and to
+/// guess would be to read or change someone else's plan.
+fn find(base: &Path, at: &ScenarioRef) -> Result<Option<(PathBuf, HouseholdFile)>, String> {
+    let mut holding: InUse = households(base)?
         .into_iter()
-        .find(|(_, file)| file.scenario(id).is_some())
-        .ok_or_else(|| format!("no scenario {id:?} in any household"))
+        .filter(|(_, file)| at.household.as_ref().is_none_or(|id| *id == file.id))
+        .filter(|(_, file)| file.scenario(&at.id).is_some())
+        .collect();
+    if holding.len() > 1 {
+        let files: Vec<String> = holding
+            .iter()
+            .map(|(path, _)| format!("“{}”", name_of(path)))
+            .collect();
+        return Err(format!(
+            "More than one household has a scenario with the id “{}”, in {}, so the app can't \
+             tell which one is meant. Nothing was changed.",
+            at.id,
+            files.join(" and ")
+        ));
+    }
+    Ok(holding.pop())
+}
+
+/// `find`, for a scenario that is about to change: refused when the file isn't
+/// the one the frontend's plan came from (#302). Every change to a household
+/// file starts here and ends in `write_back`.
+fn find_to_change(
+    base: &Path,
+    at: &ScenarioRef,
+) -> Result<Option<(PathBuf, HouseholdFile)>, String> {
+    let Some((path, file)) = find(base, at)? else {
+        return Ok(None);
+    };
+    if let Some(session) = at.session {
+        let present: Vec<String> = household_file_paths(base)?
+            .iter()
+            .map(|p| name_of(p))
+            .collect();
+        if let Some(why) = session.refuse(&path, &file, &present) {
+            return Err(why);
+        }
+    }
+    Ok(Some((path, file)))
+}
+
+/// `find_to_change`, where there being no such scenario is an error too.
+pub(crate) fn household_of<'a>(
+    base: &Path,
+    at: impl Into<ScenarioRef<'a>>,
+) -> Result<(PathBuf, HouseholdFile), String> {
+    let at = at.into();
+    find_to_change(base, &at)?.ok_or_else(|| missing(&at))
+}
+
+fn missing(at: &ScenarioRef) -> String {
+    let opened_from = at
+        .session
+        .zip(at.household.as_ref())
+        .and_then(|(session, household)| session.file_of(household));
+    match opened_from {
+        Some(file) => format!(
+            "“{file}”, which this scenario was read from, is gone from the plans folder, can't \
+             be opened, or no longer holds it. Nothing was changed."
+        ),
+        None => format!("no scenario {:?} in any household", at.id),
+    }
+}
+
+/// Writes `file` back to where `household_of` found it.
+pub(crate) fn write_back(
+    at: &ScenarioRef,
+    path: &Path,
+    file: &HouseholdFile,
+) -> Result<(), String> {
+    save_household_file(path, file)?;
+    if let Some(session) = at.session {
+        session.wrote(path, file);
+    }
+    Ok(())
 }
 
 pub(crate) fn compose_scenario(file: &HouseholdFile, id: &str) -> Result<Plan, String> {
@@ -801,17 +885,27 @@ pub fn list_plans(base: &Path) -> Result<Vec<PlanSummary>, String> {
     Ok(summaries)
 }
 
-/// The household holding scenario `id` — the facts half, for the UI that
-/// says how old the balances are (#110).
-pub fn load_household(base: &Path, scenario_id: &str) -> Result<Household, String> {
-    Ok(household_of(base, scenario_id)?.1.household())
+/// The household holding a scenario — the facts half, for the UI that says
+/// how old the balances are (#110).
+pub fn load_household<'a>(
+    base: &Path,
+    at: impl Into<ScenarioRef<'a>>,
+) -> Result<Household, String> {
+    let at = at.into();
+    let (_, file) = find(base, &at)?.ok_or_else(|| missing(&at))?;
+    Ok(file.household())
 }
 
 /// Loads one scenario as a `Plan`: its household's facts composed with its
-/// own policy.
-pub fn load_plan(base: &Path, id: &str) -> Result<Plan, String> {
-    let (_, file) = household_of(base, id)?;
-    compose_scenario(&file, id)
+/// own policy. Whichever file holds it now is the one it is read from.
+pub fn load_plan<'a>(base: &Path, at: impl Into<ScenarioRef<'a>>) -> Result<Plan, String> {
+    let at = at.into();
+    let (path, file) = find(base, &at)?.ok_or_else(|| missing(&at))?;
+    let plan = compose_scenario(&file, &at.id)?;
+    if let Some(session) = at.session {
+        session.read(&path, &file);
+    }
+    Ok(plan)
 }
 
 /// The first stored scenario that opens, or `None` when there are none.
@@ -827,9 +921,28 @@ pub fn load_plan(base: &Path, id: &str) -> Result<Plan, String> {
 /// example household is now something the user asks for by name — see
 /// [`create_sample_plan`].
 pub fn load_first(base: &Path) -> Result<Option<Plan>, String> {
+    Ok(first_stored(base)?.map(|(_, plan)| plan))
+}
+
+/// `load_first`, with the id of the household it is in.
+pub(crate) fn first_stored(base: &Path) -> Result<Option<(HouseholdId, Plan)>, String> {
     Ok(households(base)?
         .iter()
-        .find_map(|(_, file)| first_plan(file)?.ok()))
+        .find_map(|(_, file)| Some((file.id.clone(), first_plan(file)?.ok()?))))
+}
+
+/// The scenario `settings.json` says was open last, with the id of its
+/// household. `None` when it is gone or doesn't open.
+///
+/// Settings saved before #302 give the scenario's id alone. When several
+/// households hold it the first is the one, because it is the only one that
+/// version could open.
+pub(crate) fn last_open(base: &Path, at: &ScenarioRef) -> Option<(HouseholdId, Plan)> {
+    let (_, file) = households(base).ok()?.into_iter().find(|(_, file)| {
+        at.household.as_ref().is_none_or(|id| *id == file.id) && file.scenario(&at.id).is_some()
+    })?;
+    let plan = compose_scenario(&file, &at.id).ok()?;
+    Some((file.id, plan))
 }
 
 /// Writes an edited plan back into its household.
@@ -842,18 +955,26 @@ pub fn load_first(base: &Path) -> Result<Option<Plan>, String> {
 /// at the federal maximum everywhere until someone edits it, an account
 /// deleted here is gone everywhere, and `compose` stays total without ever
 /// inventing a retirement date.
-pub fn save_plan(base: &Path, plan: &Plan) -> Result<(), String> {
+///
+/// `at` says which scenario of which household this is, whatever `plan.id` is.
+pub fn save_plan_at<'a>(
+    base: &Path,
+    at: impl Into<ScenarioRef<'a>>,
+    plan: &Plan,
+) -> Result<(), String> {
+    let at = at.into();
     if plan.schema_version != SCHEMA_VERSION {
         return Err(format!(
             "plan schema version {} does not match supported version {}",
             plan.schema_version, SCHEMA_VERSION
         ));
     }
-    if plan.id.trim().is_empty() {
+    if at.id.trim().is_empty() {
         return Err("plan is missing an id".to_string());
     }
-    let (path, mut file) = household_of(base, &plan.id)?;
-    let (household, scenario) = decompose(plan, &file.household());
+    let (path, mut file) = household_of(base, &at)?;
+    let (household, mut scenario) = decompose(plan, &file.household());
+    scenario.id = at.id.clone();
 
     for sibling in &mut file.scenarios {
         if sibling.id == scenario.id {
@@ -868,7 +989,13 @@ pub fn save_plan(base: &Path, plan: &Plan) -> Result<(), String> {
         .expect("household_of found this scenario");
     *slot = scenario;
 
-    save_household_file(&path, &HouseholdFile::new(household, file.scenarios))
+    write_back(&at, &path, &HouseholdFile::new(household, file.scenarios))
+}
+
+/// `save_plan_at`, for a plan whose own id is enough to go by.
+#[cfg(test)]
+pub fn save_plan(base: &Path, plan: &Plan) -> Result<(), String> {
+    save_plan_at(base, &plan.id, plan)
 }
 
 /// Brings `sibling` into line with the household `saved` just described:
@@ -989,17 +1116,22 @@ fn store_new_household(base: &Path, mut plan: Plan) -> Result<Plan, String> {
 /// Branches a scenario: the same household facts, a copy of this scenario's
 /// policy, a new name and a fresh id. No balances are copied, because there
 /// were never two copies of them to begin with.
-pub fn duplicate_plan(base: &Path, id: &str, new_name: &str) -> Result<Plan, String> {
-    let (path, mut file) = household_of(base, id)?;
+pub fn duplicate_plan<'a>(
+    base: &Path,
+    at: impl Into<ScenarioRef<'a>>,
+    new_name: &str,
+) -> Result<Plan, String> {
+    let at = at.into();
+    let (path, mut file) = household_of(base, &at)?;
     let mut copy = file
-        .scenario(id)
-        .ok_or_else(|| format!("no scenario {id:?}"))?
+        .scenario(&at.id)
+        .ok_or_else(|| format!("no scenario {:?}", at.id))?
         .clone();
     copy.id = generate_id(base, new_name);
     copy.name = new_name.to_string();
     let plan = compose(&file.household(), &copy).map_err(|e| e.to_string())?;
     file.scenarios.push(copy);
-    save_household_file(&path, &file)?;
+    write_back(&at, &path, &file)?;
     Ok(plan)
 }
 
@@ -1012,14 +1144,19 @@ pub fn duplicate_plan(base: &Path, id: &str, new_name: &str) -> Result<Plan, Str
 /// rather than being unlinked — the same never-actually-delete posture as the
 /// storage-relocation migration in `migrate.rs`, but landing outside the
 /// plans directory so deleted households don't linger among the live ones.
-pub fn delete_plan(base: &Path, id: &str) -> Result<(), String> {
-    let Ok((path, mut file)) = household_of(base, id) else {
+pub fn delete_plan<'a>(base: &Path, at: impl Into<ScenarioRef<'a>>) -> Result<(), String> {
+    let at = at.into();
+    let Some((path, mut file)) = find_to_change(base, &at)? else {
         return Ok(());
     };
-    snapshot_plan(base, id)?;
-    file.scenarios.retain(|s| s.id != id);
+    snapshot_file(base, &path, &file.id)?;
+    // Only the first: a file edited by hand can give two scenarios one id, and
+    // the first is the one that opens.
+    if let Some(i) = file.scenarios.iter().position(|s| s.id == at.id) {
+        file.scenarios.remove(i);
+    }
     if !file.scenarios.is_empty() {
-        return save_household_file(&path, &file);
+        return write_back(&at, &path, &file);
     }
 
     let dest = trash_path(base, &file.id, "yaml")?;
@@ -1028,14 +1165,10 @@ pub fn delete_plan(base: &Path, id: &str) -> Result<(), String> {
 
 /// Copies a household's current on-disk file into its bounded snapshot
 /// history, timestamped to now, then prunes down to
-/// `MAX_SNAPSHOTS_PER_HOUSEHOLD`, oldest first. Takes a *scenario* id,
-/// because that is what the caller has; a no-op if that scenario has no
-/// household on disk.
-pub fn snapshot_plan(base: &Path, scenario_id: &str) -> Result<(), String> {
-    let Ok((path, file)) = household_of(base, scenario_id) else {
-        return Ok(());
-    };
-    let dir = history_dir(base, &file.id);
+/// `MAX_SNAPSHOTS_PER_HOUSEHOLD`, oldest first. `path` is the file household
+/// `household_id` was read from.
+pub(crate) fn snapshot_file(base: &Path, path: &Path, household_id: &str) -> Result<(), String> {
+    let dir = history_dir(base, household_id);
     fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     // A stamp is only as fine as a millisecond: wait one out rather than
     // replace the snapshot that has it.
@@ -1044,8 +1177,18 @@ pub fn snapshot_plan(base: &Path, scenario_id: &str) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(1));
         dest = dir.join(format!("{}.yaml", iso_stamp_now()));
     }
-    fs::copy(&path, &dest).map_err(|e| format!("snapshotting {}: {e}", path.display()))?;
+    fs::copy(path, &dest).map_err(|e| format!("snapshotting {}: {e}", path.display()))?;
     prune_history(&dir, &dest)
+}
+
+/// `snapshot_file` for the household holding a scenario; a no-op if there is
+/// none on disk.
+#[cfg(test)]
+pub fn snapshot_plan(base: &Path, scenario_id: &str) -> Result<(), String> {
+    match find_to_change(base, &scenario_id.into())? {
+        Some((path, file)) => snapshot_file(base, &path, &file.id),
+        None => Ok(()),
+    }
 }
 
 /// Removes the oldest snapshots past the cap, by name. `taken`, the one just
@@ -1065,12 +1208,14 @@ fn prune_history(dir: &Path, taken: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The snapshot timestamps of the household holding `scenario_id`, newest
-/// first.
-pub fn list_snapshots(base: &Path, scenario_id: &str) -> Result<Vec<String>, String> {
-    match household_of(base, scenario_id) {
-        Ok((_, file)) => snapshot_stamps(base, &file.id),
-        Err(_) => Ok(Vec::new()),
+/// The snapshot timestamps of the household holding a scenario, newest first.
+pub fn list_snapshots<'a>(
+    base: &Path,
+    at: impl Into<ScenarioRef<'a>>,
+) -> Result<Vec<String>, String> {
+    match find(base, &at.into()) {
+        Ok(Some((_, file))) => snapshot_stamps(base, &file.id),
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -1088,15 +1233,20 @@ fn snapshot_stamps(base: &Path, household_id: &str) -> Result<Vec<String>, Strin
 ///
 /// Returns the scenario the caller was on, or the restored household's first
 /// if that scenario did not exist yet at `timestamp`.
-pub fn restore_snapshot(base: &Path, scenario_id: &str, timestamp: &str) -> Result<Plan, String> {
-    let (path, current) = household_of(base, scenario_id)?;
+pub fn restore_snapshot<'a>(
+    base: &Path,
+    at: impl Into<ScenarioRef<'a>>,
+    timestamp: &str,
+) -> Result<Plan, String> {
+    let at = at.into();
+    let (path, current) = household_of(base, &at)?;
     let snapshot_path = history_dir(base, &current.id).join(format!("{timestamp}.yaml"));
     let restored = load_household_file(&snapshot_path)?;
-    snapshot_plan(base, scenario_id)?;
-    save_household_file(&path, &restored)?;
+    snapshot_file(base, &path, &current.id)?;
+    write_back(&at, &path, &restored)?;
 
-    let id = match restored.scenario(scenario_id) {
-        Some(_) => scenario_id.to_string(),
+    let id = match restored.scenario(&at.id) {
+        Some(_) => at.id,
         None => restored
             .scenarios
             .first()
@@ -1145,15 +1295,87 @@ fn copy_dir_recursive(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// Writes a timestamped copy of the whole plans directory (snapshot history
-/// and trash included) into `dest_parent`. This is the off-machine backup
-/// story: point it at an external drive or a sync folder, by explicit user
-/// action — the app never syncs anything on its own. Returns the created
-/// folder's path.
+/// and trash included) and the tax figures into `dest_parent`. This is the
+/// off-machine backup story: point it at an external drive or a sync folder,
+/// by explicit user action — the app never syncs anything on its own. Returns
+/// the created folder's path.
+///
+/// The folder is laid out as a storage folder, `plans/` with the tax figures
+/// beside it, so that choosing it under "Change location…" opens it (#300).
+///
+/// It has the backup's name only once everything is in it. Until then it is
+/// "… (unfinished)" and holds `UNFINISHED_MARKER`, which is what it keeps if
+/// the app is killed or the drive goes. An export that fails removes it.
 pub fn export_plans(base: &Path, dest_parent: &Path) -> Result<PathBuf, String> {
-    let source = plans_dir(base);
-    let dest = dest_parent.join(format!("Retirement Planner Backup {}", iso_stamp_now()));
-    copy_dir_recursive(&source, &dest)?;
-    Ok(dest)
+    export_discarding(base, dest_parent, discard_unfinished)
+}
+
+/// In a backup from before the first file is copied until the last one is.
+/// Folders get renamed, so `change_storage_dir` goes by this and not by the
+/// folder's name.
+pub(crate) const UNFINISHED_MARKER: &str = "UNFINISHED BACKUP.txt";
+
+const UNFINISHED_NOTE: &str = "This backup was not finished, so plans or their history may be \
+missing from it.\nExport again rather than restoring from this folder.\n";
+
+/// `export_plans`, with what removes a failed export left to the caller, for
+/// a test to stand in one that can't.
+pub(crate) fn export_discarding(
+    base: &Path,
+    dest_parent: &Path,
+    discard: impl FnOnce(&Path),
+) -> Result<PathBuf, String> {
+    let name = format!("Retirement Planner Backup {}", iso_stamp_now());
+    let dest = dest_parent.join(&name);
+    let unfinished = dest_parent.join(format!("{name} (unfinished)"));
+    // Not `create_dir_all`: only a folder made here may be removed.
+    fs::create_dir(&unfinished).map_err(|e| format!("creating {}: {e}", unfinished.display()))?;
+
+    let marker = unfinished.join(UNFINISHED_MARKER);
+    let mark = || {
+        fs::write(&marker, UNFINISHED_NOTE)
+            .map_err(|e| format!("writing {}: {e}", marker.display()))
+    };
+    let written = mark()
+        .and_then(|()| copy_dir_recursive(&plans_dir(base), &plans_dir(&unfinished)))
+        .and_then(|()| tax_figures::copy(base, &unfinished))
+        .and_then(|_| {
+            fs::remove_file(&marker).map_err(|e| format!("removing {}: {e}", marker.display()))
+        })
+        .and_then(|()| {
+            fs::rename(&unfinished, &dest)
+                .map_err(|e| format!("renaming {}: {e}", unfinished.display()))
+        });
+    let Err(e) = written else {
+        return Ok(dest);
+    };
+
+    // Back again, in case it was the renaming that failed.
+    let _ = mark();
+    discard(&unfinished);
+    // A drive that has gone takes the folder out of sight, not off the drive.
+    let removed = dest_parent.exists()
+        && matches!(fs::symlink_metadata(&unfinished), Err(e) if e.kind() == ErrorKind::NotFound);
+    Err(if removed {
+        format!("The backup wasn't finished, and nothing was left behind: {e}")
+    } else {
+        format!(
+            "The backup wasn't finished: {e}. Don't restore from what is left of it, in {}.",
+            unfinished.display()
+        )
+    })
+}
+
+/// Removes an export that stopped partway, as far as that can be done. The
+/// marker goes last, so whatever stays is still refused.
+fn discard_unfinished(dir: &Path) {
+    let gone = |removed: std::io::Result<()>| match removed {
+        Ok(()) => true,
+        Err(e) => e.kind() == ErrorKind::NotFound,
+    };
+    if gone(fs::remove_dir_all(plans_dir(dir))) && gone(fs::remove_file(tax_figures::path(dir))) {
+        let _ = fs::remove_dir_all(dir);
+    }
 }
 
 /// One-shot-per-launch tidy of the plans directory: relocates any leftover
@@ -1204,12 +1426,15 @@ pub fn cleanup(base: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use engine::model::{
         ContributionRule, DrawdownPhase, DrawdownPolicy, PhaseRule, PhaseStart, StreamBoundary,
         YearMonth,
     };
 
     use super::*;
+    use crate::opened::{key, Session};
 
     struct TempBase(PathBuf);
 
@@ -2361,14 +2586,65 @@ mod tests {
         let dest = export_plans(&base.0, &dest_parent.0).unwrap();
 
         assert!(dest.starts_with(&dest_parent.0));
-        assert!(dest.join("base-plan.yaml").exists());
-        assert!(dest
+        assert!(plans_dir(&dest).join("base-plan.yaml").exists());
+        assert!(plans_dir(&dest)
             .join(".history")
             .join("base-plan")
             .read_dir()
             .unwrap()
             .next()
             .is_some());
+    }
+
+    /// Part of a backup under the usual name would be restored from as if it
+    /// were all of it (#300).
+    #[cfg(unix)]
+    #[test]
+    fn an_export_that_fails_partway_leaves_nothing_behind() {
+        let base = TempBase::new("export-partway-source");
+        seed(&base.0);
+        // A link to nowhere can't be copied.
+        std::os::unix::fs::symlink("gone", plans_dir(&base.0).join("stuck.yaml")).unwrap();
+        let drive = TempBase::new("export-partway-dest");
+
+        let error = export_plans(&base.0, &drive.0).unwrap_err();
+
+        assert!(error.contains("wasn't finished"), "{error}");
+        assert_eq!(fs::read_dir(&drive.0).unwrap().count(), 0, "{error}");
+    }
+
+    #[test]
+    fn a_finished_export_carries_no_warning() {
+        let base = TempBase::new("export-finished-source");
+        seed(&base.0);
+        let drive = TempBase::new("export-finished-dest");
+
+        let dest = export_plans(&base.0, &drive.0).unwrap();
+
+        assert!(!dest.join(UNFINISHED_MARKER).exists());
+        assert!(!dest.to_string_lossy().contains("unfinished"));
+        assert_eq!(fs::read_dir(&drive.0).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_cannot_be_removed_of_a_failed_export_stays_marked() {
+        use std::os::unix::fs::PermissionsExt;
+        let drive = TempBase::new("export-stuck-dest");
+        let left = drive.0.join("Backup (unfinished)");
+        let held = plans_dir(&left).join(".history");
+        fs::create_dir_all(&held).unwrap();
+        fs::write(held.join("a.yaml"), "a").unwrap();
+        fs::write(left.join(UNFINISHED_MARKER), UNFINISHED_NOTE).unwrap();
+        // Nothing can be taken out of a folder that can't be written to.
+        let was = fs::metadata(&held).unwrap().permissions();
+        fs::set_permissions(&held, fs::Permissions::from_mode(0o500)).unwrap();
+
+        discard_unfinished(&left);
+
+        fs::set_permissions(&held, was).unwrap();
+        assert!(held.join("a.yaml").exists());
+        assert!(left.join(UNFINISHED_MARKER).exists());
     }
 
     // ---- files that can't be read (#242) ----
@@ -2813,6 +3089,326 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&[Damaged, NewerVersion, NoAccess]).unwrap(),
             r#"["damaged","newer_version","no_access"]"#
+        );
+    }
+
+    // ---- two households whose scenarios share their ids (#302) ----
+
+    const BROKERAGE: &str = "taxable-brokerage";
+
+    /// Puts an invented household in the folder as if copied from another
+    /// computer: named `id`, with the scenarios `base-plan` and `retire-early`
+    /// like every other one made here, and told apart by its brokerage balance.
+    fn arrive(base: &Path, id: &str, brokerage: f64) -> PathBuf {
+        arrive_as(base, id, &format!("{id}.yaml"), brokerage)
+    }
+
+    fn arrive_as(base: &Path, id: &str, name: &str, brokerage: f64) -> PathBuf {
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let n = MADE.fetch_add(1, Ordering::Relaxed);
+        let elsewhere = TempBase::new(&format!("elsewhere-{n}"));
+        let mut plan = seed(&elsewhere.0);
+        assert_eq!(plan.id, "base-plan");
+        plan.accounts
+            .iter_mut()
+            .find(|a| a.id == BROKERAGE)
+            .unwrap()
+            .balance = brokerage;
+        save_plan(&elsewhere.0, &plan).unwrap();
+        let branched = duplicate_plan(&elsewhere.0, "base-plan", "Retire early").unwrap();
+        assert_eq!(branched.id, "retire-early");
+        let mut file = load_household_file(&household_path(&elsewhere.0, "base-plan")).unwrap();
+        file.id = id.to_string();
+        file.name = format!("Household {id}");
+        let path = plans_dir(base).join(name);
+        save_household_file(&path, &file).unwrap();
+        path
+    }
+
+    fn brokerage(plan: &Plan) -> f64 {
+        account(plan, BROKERAGE).balance
+    }
+
+    /// Opens a scenario as the frontend does: loads it, and says it is open.
+    fn open(base: &Path, session: &Session, household: &str, scenario: &str) -> Plan {
+        let plan = load_plan(base, session.at(&key(household, scenario))).unwrap();
+        session.opened(household);
+        plan
+    }
+
+    fn save(base: &Path, session: &Session, household: &str, plan: &Plan) -> Result<(), String> {
+        save_plan_at(base, session.at(&key(household, &plan.id)), plan)
+    }
+
+    #[test]
+    fn two_households_sharing_every_scenario_id_are_each_opened_edited_and_deleted() {
+        let base = TempBase::new("302-both");
+        let session = Session::default();
+        let parents = arrive(&base.0, "parents", 777_000.0);
+        let smiths = arrive(&base.0, "smiths", 120_000.0);
+        let ids: Vec<(HouseholdId, PlanId)> = list_plans(&base.0)
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.household_id, row.id))
+            .collect();
+        let expected = [
+            ("parents", "base-plan"),
+            ("parents", "retire-early"),
+            ("smiths", "base-plan"),
+            ("smiths", "retire-early"),
+        ];
+        assert_eq!(ids, expected.map(|(h, s)| (h.to_string(), s.to_string())));
+
+        for (household, own, other, held) in [
+            ("parents", &parents, &smiths, 777_000.0),
+            ("smiths", &smiths, &parents, 120_000.0),
+        ] {
+            let untouched = fs::read(other).unwrap();
+
+            for scenario in ["base-plan", "retire-early"] {
+                let mut plan = open(&base.0, &session, household, scenario);
+                assert_eq!((plan.id.as_str(), brokerage(&plan)), (scenario, held));
+                let at = session.at(&key(household, scenario));
+                assert_eq!(load_household(&base.0, &at).unwrap().id, household);
+
+                plan.assumptions.inflation = 0.041;
+                save(&base.0, &session, household, &plan).unwrap();
+                let again = open(&base.0, &session, household, scenario);
+                assert_eq!(again.assumptions.inflation, 0.041);
+            }
+
+            let at = session.at(&key(household, "retire-early"));
+            let copy = duplicate_plan(&base.0, &at, "Third").unwrap();
+            delete_plan(&base.0, session.at(&key(household, &copy.id))).unwrap();
+            delete_plan(&base.0, &at).unwrap();
+            let left = load_household_file(own).unwrap();
+            assert_eq!(left.id, household);
+            assert_eq!(left.scenarios.len(), 1);
+
+            // Its history is its own, and so is what comes back from it.
+            let stamps = list_snapshots(&base.0, session.at(&key(household, "base-plan"))).unwrap();
+            assert_eq!(stamps.len(), 2);
+            let at = session.at(&key(household, "base-plan"));
+            let restored = restore_snapshot(&base.0, &at, &stamps[0]).unwrap();
+            assert_eq!(brokerage(&restored), held);
+            assert_eq!(load_household_file(own).unwrap().scenarios.len(), 2);
+
+            assert_eq!(
+                fs::read(other).unwrap(),
+                untouched,
+                "{household} changed the other"
+            );
+        }
+
+        // The last scenario takes its own household's file along, no other.
+        let untouched = fs::read(&smiths).unwrap();
+        for scenario in ["base-plan", "retire-early"] {
+            delete_plan(&base.0, session.at(&key("parents", scenario))).unwrap();
+        }
+        assert!(!parents.exists());
+        assert_eq!(fs::read(&smiths).unwrap(), untouched);
+    }
+
+    #[test]
+    fn a_household_arriving_while_a_plan_is_open_is_never_written_to() {
+        let base = TempBase::new("302-arrives");
+        let session = Session::default();
+        let ours = arrive(&base.0, "smiths", 120_000.0);
+        let mut plan = open(&base.0, &session, "smiths", "base-plan");
+
+        // Sorts first, which is what made it the one that was saved into.
+        let theirs = arrive(&base.0, "parents", 777_000.0);
+        let as_it_came = fs::read(&theirs).unwrap();
+        plan.assumptions.inflation = 0.041;
+        save(&base.0, &session, "smiths", &plan).unwrap();
+        let at = session.at(&key("smiths", "retire-early"));
+        duplicate_plan(&base.0, &at, "Another").unwrap();
+        delete_plan(&base.0, &at).unwrap();
+
+        assert_eq!(fs::read(&theirs).unwrap(), as_it_came);
+        assert!(!theirs.with_extension("yaml.bak").exists());
+        let ours = load_household_file(&ours).unwrap();
+        assert_eq!(
+            ours.scenario("base-plan").unwrap().assumptions.inflation,
+            0.041
+        );
+    }
+
+    #[test]
+    fn a_scenario_id_alone_changes_nothing_when_two_households_hold_it() {
+        let base = TempBase::new("302-bare");
+        let files = [
+            arrive(&base.0, "parents", 777_000.0),
+            arrive(&base.0, "smiths", 120_000.0),
+        ];
+        let plan = load_plan(&base.0, &key("smiths", "base-plan")).unwrap();
+        let before = files.each_ref().map(|f| fs::read(f).unwrap());
+
+        for refused in [
+            load_plan(&base.0, "base-plan").map(|_| ()),
+            save_plan(&base.0, &plan),
+            delete_plan(&base.0, "base-plan"),
+            duplicate_plan(&base.0, "base-plan", "Copy").map(|_| ()),
+        ] {
+            let why = refused.unwrap_err();
+            assert!(
+                why.contains("parents.yaml") && why.contains("smiths.yaml"),
+                "{why}"
+            );
+        }
+
+        assert_eq!(files.each_ref().map(|f| fs::read(f).unwrap()), before);
+    }
+
+    #[test]
+    fn a_copy_that_takes_over_from_a_renamed_file_is_not_saved_into() {
+        let base = TempBase::new("302-takes-over");
+        let session = Session::default();
+        let renamed = arrive_as(&base.0, "smiths", "our plan.yaml", 120_000.0);
+        let mut plan = open(&base.0, &session, "smiths", "base-plan");
+
+        // The same household id, in the file name the app prefers.
+        let original = arrive(&base.0, "smiths", 777_000.0);
+        let before = [&renamed, &original].map(|f| fs::read(f).unwrap());
+        plan.assumptions.inflation = 0.041;
+        // Loading the household's other scenario, as the Scenarios screen
+        // does, reads the new file, and doesn't make it the open plan's.
+        let at = session.at(&key("smiths", "retire-early"));
+        assert_eq!(brokerage(&load_plan(&base.0, &at).unwrap()), 777_000.0);
+
+        for refused in [
+            save(&base.0, &session, "smiths", &plan),
+            delete_plan(&base.0, &at),
+            duplicate_plan(&base.0, &at, "Copy").map(|_| ()),
+        ] {
+            let why = refused.unwrap_err();
+            assert!(
+                why.contains("our plan.yaml") && why.contains("smiths.yaml"),
+                "{why}"
+            );
+        }
+        assert_eq!([&renamed, &original].map(|f| fs::read(f).unwrap()), before);
+
+        // Moved out of the way, the save goes where it should.
+        fs::remove_file(&original).unwrap();
+        save(&base.0, &session, "smiths", &plan).unwrap();
+        assert_eq!(
+            brokerage(&open(&base.0, &session, "smiths", "base-plan")),
+            120_000.0
+        );
+        // Opened again instead, the new file is the plan's own.
+        arrive(&base.0, "smiths", 777_000.0);
+        let theirs = open(&base.0, &session, "smiths", "base-plan");
+        save(&base.0, &session, "smiths", &theirs).unwrap();
+    }
+
+    #[test]
+    fn a_file_renamed_while_open_is_still_the_plans_own() {
+        let base = TempBase::new("302-renamed");
+        let session = Session::default();
+        let was = arrive(&base.0, "smiths", 120_000.0);
+        let mut plan = open(&base.0, &session, "smiths", "base-plan");
+        plan.assumptions.inflation = 0.041;
+        save(&base.0, &session, "smiths", &plan).unwrap();
+
+        let now = was.with_file_name("our plan.yaml");
+        fs::rename(&was, &now).unwrap();
+        for inflation in [0.042, 0.043] {
+            plan.assumptions.inflation = inflation;
+            save(&base.0, &session, "smiths", &plan).unwrap();
+        }
+
+        assert!(!was.exists());
+        let saved = load_household_file(&now).unwrap();
+        assert_eq!(
+            saved.scenario("base-plan").unwrap().assumptions.inflation,
+            0.043
+        );
+    }
+
+    #[test]
+    fn another_file_in_place_of_a_removed_one_is_not_saved_into() {
+        let base = TempBase::new("302-removed");
+        let session = Session::default();
+        let ours = arrive(&base.0, "smiths", 120_000.0);
+        let plan = open(&base.0, &session, "smiths", "base-plan");
+
+        fs::remove_file(&ours).unwrap();
+        let why = save(&base.0, &session, "smiths", &plan).unwrap_err();
+        assert!(why.contains("“smiths.yaml”"), "{why}");
+        assert!(!ours.exists(), "a removed file isn't written again");
+
+        let theirs = arrive_as(&base.0, "smiths", "smiths 2.yaml", 777_000.0);
+        let before = fs::read(&theirs).unwrap();
+        let why = save(&base.0, &session, "smiths", &plan).unwrap_err();
+        assert!(why.contains("“smiths 2.yaml”"), "{why}");
+        assert_eq!(fs::read(&theirs).unwrap(), before);
+    }
+
+    #[test]
+    fn a_file_replaced_by_one_about_other_people_is_not_saved_into() {
+        let base = TempBase::new("302-replaced");
+        let session = Session::default();
+        let path = arrive(&base.0, "smiths", 120_000.0);
+        let plan = open(&base.0, &session, "smiths", "base-plan");
+
+        // Both ids and the name are as they were. Only the people tell.
+        arrive(&base.0, "smiths", 777_000.0);
+        let mut theirs = load_household_file(&path).unwrap();
+        theirs.people[0].birth.year -= 20;
+        save_household_file(&path, &theirs).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let why = save(&base.0, &session, "smiths", &plan).unwrap_err();
+        assert!(why.contains("other people"), "{why}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn changing_who_is_in_the_household_does_not_make_it_another() {
+        let base = TempBase::new("302-people");
+        let session = Session::default();
+        arrive(&base.0, "smiths", 120_000.0);
+        let mut plan = open(&base.0, &session, "smiths", "base-plan");
+
+        for _ in 0..2 {
+            plan.people[0].birth.year -= 1;
+            save(&base.0, &session, "smiths", &plan).unwrap();
+        }
+    }
+
+    #[test]
+    fn only_the_first_of_two_scenarios_with_one_id_is_deleted() {
+        let base = TempBase::new("302-within");
+        let path = arrive(&base.0, "smiths", 120_000.0);
+        let mut file = load_household_file(&path).unwrap();
+        file.scenarios[1].id = "base-plan".to_string();
+        save_household_file(&path, &file).unwrap();
+
+        delete_plan(&base.0, &key("smiths", "base-plan")).unwrap();
+
+        let left = load_household_file(&path).unwrap().scenarios;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].name, "Retire early");
+    }
+
+    #[test]
+    fn a_file_never_holds_a_key() {
+        let base = TempBase::new("302-no-key");
+        let session = Session::default();
+        let path = arrive(&base.0, "smiths", 120_000.0);
+        let before = fs::read(&path).unwrap();
+        let at = session.at(&key("smiths", "base-plan"));
+
+        // As the frontend sends it back.
+        let plan = at.keyed(load_plan(&base.0, &at).unwrap());
+        assert_eq!(plan.id, "smiths/base-plan");
+        save_plan_at(&base.0, &at, &plan).unwrap();
+
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            before,
+            "an untouched plan saves as it was"
         );
     }
 }

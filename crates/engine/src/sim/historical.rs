@@ -247,7 +247,7 @@ pub fn backtest(
         succeeded,
         depleted,
         in_progress,
-        success_rate: (decided > 0).then(|| succeeded as f64 / decided as f64),
+        success_rate: (decided > 0).then_some(succeeded as f64 / decided as f64),
         historical_real_return: real_return(history, stock_share),
         cohorts,
     }

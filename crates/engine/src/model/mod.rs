@@ -3,6 +3,7 @@ mod assumptions;
 mod drawdown;
 mod household;
 mod legacy;
+mod number;
 mod person;
 mod plan;
 mod price_level;
@@ -29,8 +30,8 @@ pub use person::{Person, PersonId};
 pub use plan::{PeriodLength, Plan, PlanId, SimConfig, SCHEMA_VERSION};
 pub use price_level::{PriceLevel, PricePath};
 pub use social_security::{
-    adjustment_factor, FullRetirementAge, SocialSecurityBenefit, SocialSecurityBenefitId,
-    WIDOW_BENEFIT_EARLIEST_AGE,
+    adjustment_factor, widow_benefit, FullRetirementAge, SocialSecurityBenefit,
+    SocialSecurityBenefitId, WIDOW_BENEFIT_EARLIEST_AGE,
 };
 pub use strategy::StrategyRates;
 pub use stream::{

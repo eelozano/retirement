@@ -130,6 +130,16 @@ describe("early access", () => {
       month: 7,
     });
   });
+
+  it("counts a phase dated before plan start from plan start", () => {
+    const plan = household();
+    plan.sim_config.start = { year: 2035, month: 1 };
+    // The phase's own date is before her 59½, but by the time it draws she
+    // is past it.
+    expect(
+      penaltyWarning(plan, { Account: "her-401k" }, { year: 2030, month: 1 }),
+    ).toBeNull();
+  });
 });
 
 describe("bridgePolicy", () => {

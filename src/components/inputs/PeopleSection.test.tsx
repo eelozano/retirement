@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { usePlanStore } from "../../store/planStore";
@@ -105,6 +105,31 @@ describe("PeopleSection", () => {
       screen.getByRole("checkbox", { name: /cost-of-living adjustment/ }),
     );
     expect(usePlanStore.getState().plan?.streams[0].growth).toEqual({ Fixed: 0.025 });
+  });
+
+  // A blank figure arrives as `null` (#228), and must not be read as 0.
+  it("leaves a pension's blank check and COLA blank, on a COLA that stays ticked", async () => {
+    render(<PeopleSection />);
+    await userEvent.click(screen.getByRole("button", { name: "Add pension" }));
+    act(() => {
+      usePlanStore.getState().updatePlan((d) => {
+        d.streams[0].annual_amount = null as unknown as number;
+        d.streams[0].growth = { Fixed: null as unknown as number };
+      });
+    });
+
+    const cola = screen.getByRole("checkbox", { name: /cost-of-living adjustment/ });
+    expect(cola).toBeChecked();
+    for (const label of ["Monthly benefit ($)", "COLA (%)"]) {
+      const field = screen.getByLabelText(label);
+      expect(field).toHaveValue(null);
+      await userEvent.click(field);
+      await userEvent.tab();
+    }
+
+    const stream = usePlanStore.getState().plan?.streams[0];
+    expect(stream?.annual_amount).toBeNull();
+    expect(stream?.growth).toEqual({ Fixed: null });
   });
 
   it("ends a stream at an age, editable as an age rather than a month", async () => {

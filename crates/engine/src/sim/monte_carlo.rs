@@ -422,7 +422,7 @@ impl PathSummary {
                 _ => snapshots[r - 1].net_worth,
             };
             let gross: f64 = snapshots[r].withdrawals.values().sum();
-            (start > 0.0).then(|| gross / start)
+            (start > 0.0).then_some(gross / start)
         });
 
         Self {

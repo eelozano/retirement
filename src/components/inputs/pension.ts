@@ -1,3 +1,4 @@
+import { perMonth } from "../../lib/format";
 import type { CashFlowStream } from "../../types/generated/CashFlowStream";
 import type { GrowthRule } from "../../types/generated/GrowthRule";
 import type { Plan } from "../../types/generated/Plan";
@@ -11,7 +12,7 @@ import { boundaryPhrase } from "./streamBoundary";
 
 /** The monthly check, to the cent, for an amount stored per year. */
 export function monthlyBenefit(stream: CashFlowStream): number {
-  return Math.round((stream.annual_amount / 12) * 100) / 100;
+  return perMonth(stream.annual_amount);
 }
 
 /**
@@ -21,8 +22,9 @@ export function monthlyBenefit(stream: CashFlowStream): number {
  */
 export function colaRate(growth: GrowthRule, inflation: number): number | null {
   if (growth === "None") return null;
-  if (growth === "Inflation") return inflation;
-  return growth.Fixed;
+  // A blank rate is still a COLA: `null` here would untick the box and hide
+  // the field that asks for the number.
+  return (growth === "Inflation" ? inflation : growth.Fixed) ?? Number.NaN;
 }
 
 /**

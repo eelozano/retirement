@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::opened::{bare_key, key, ScenarioRef};
+
 const SETTINGS_FILE: &str = "settings.json";
 const BACKUP_FILE: &str = "settings.json.bak";
 
@@ -53,6 +55,11 @@ struct SettingsFile {
     /// `load_plan` falls back to" (the first stored plan, or none at all).
     #[serde(default)]
     active_plan_id: Option<String>,
+    /// Id of that scenario's household. `None` in settings saved before #302,
+    /// which gave the scenario's id alone. Kept apart from it so that an older
+    /// version still finds the scenario by the field it knows.
+    #[serde(default)]
+    active_household_id: Option<String>,
     /// Monte Carlo paths per run. `None` means `DEFAULT_MONTE_CARLO_PATHS`,
     /// which is also what every settings.json written before this field
     /// existed deserializes to.
@@ -188,14 +195,23 @@ pub fn set_plans_dir(config_dir: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// The scenario to show on launch, if one has been chosen; `None` defers to
-/// `load_plan`'s default (the first stored plan, or none at all).
+/// `load_plan`'s default (the first stored plan, or none at all). A key, which
+/// is the scenario's id alone when that is all the settings hold.
 pub fn active_plan_id(config_dir: &Path) -> Option<String> {
-    read(config_dir).ok().and_then(|s| s.active_plan_id)
+    let settings = read(config_dir).ok()?;
+    let id = settings.active_plan_id?;
+    Some(match settings.active_household_id {
+        Some(household) => key(&household, &id),
+        None => bare_key(&id),
+    })
 }
 
+/// Records the scenario `id`, a key, as the one to show on launch.
 pub fn set_active_plan_id(config_dir: &Path, id: &str) -> Result<(), String> {
     let mut settings = read(config_dir)?;
-    settings.active_plan_id = Some(id.to_string());
+    let active = ScenarioRef::from(id);
+    settings.active_plan_id = Some(active.id);
+    settings.active_household_id = active.household;
     write(config_dir, &settings)
 }
 
@@ -536,5 +552,30 @@ mod tests {
         fs::create_dir_all(&chosen).unwrap();
         assert_eq!(ask().unwrap(), chosen);
         assert!(!plans_dir_missing(&config.0, &chosen).unwrap());
+    }
+
+    #[test]
+    fn the_active_plan_is_remembered_with_its_household() {
+        let config = TempDir::new("active-household");
+        set_active_plan_id(&config.0, "smiths/base-plan").unwrap();
+        assert_eq!(
+            active_plan_id(&config.0).as_deref(),
+            Some("smiths/base-plan")
+        );
+
+        // An older version reads the field it knows, and finds an id there.
+        let saved = read(&config.0).unwrap();
+        assert_eq!(saved.active_plan_id.as_deref(), Some("base-plan"));
+        assert_eq!(saved.active_household_id.as_deref(), Some("smiths"));
+    }
+
+    #[test]
+    fn settings_from_an_older_version_give_the_scenario_alone() {
+        let config = TempDir::new("active-older");
+        fs::create_dir_all(&config.0).unwrap();
+        let older =
+            r#"{ "plans_dir": null, "active_plan_id": "base-plan", "monte_carlo_paths": null }"#;
+        fs::write(settings_path(&config.0), older).unwrap();
+        assert_eq!(active_plan_id(&config.0).as_deref(), Some("base-plan"));
     }
 }

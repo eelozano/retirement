@@ -11,7 +11,7 @@ you choose. No cloud, no accounts, no telemetry, no network calls.
 
 ## What it looks like
 
-![The Plan screen: a probability-of-success tile reading 82% of 5,000 paths, a
+![The Plan screen: a probability-of-success tile reading 81% of 5,000 paths, a
 fund-depletion tile reading Never, a notice that the balances are as of Jan
 2026, and a stacked area chart of net worth and account balances through 2072,
 with a year inspector pinned to 2042.](docs/screenshots/plan.png)
@@ -76,8 +76,8 @@ Nothing is written until you save it as a scenario of its own.
 ![The What-if screen with sliders for retirement dates, spending, returns,
 volatility, inflation, life expectancy and Social Security, comparing the
 Base plan to a hypothetical where Alex retires two years earlier and spending
-is cut to 92%: $240.9K less at plan end, and an 84% probability of success
-against the plan's 82%.](docs/screenshots/what-if.png)
+is cut to 92%: $48.2K more at plan end, and an 84% probability of success
+against the plan's 81%.](docs/screenshots/what-if.png)
 
 **Cash flow.** Money in above the line and money out below it, year by year,
 then where it actually went in the year you pick, as a Sankey — salaries and
@@ -597,13 +597,19 @@ dir. If the new folder has no plans, yours are copied there, along with their
 snapshots, the copies kept before each balance refresh, and the tax figures
 unless it already has its own. If it already has plans, the app opens those and
 copies nothing. Either way the old folder keeps its files, and no existing file
-is overwritten.
+is overwritten. A folder with plan files directly in it, rather than in `plans/`,
+is refused, and the app says what to do with it (see [Backups](#backups)).
 
 If you used a version before this one, your existing plans are converted to
 households on first launch. Nothing is deleted: the old files move to
 `plans/.v1/` untouched, and if two of your scenarios disagreed about a fact,
 the app writes a `plans/migration-<date>.txt` listing what it kept and what it
 dropped.
+
+Plan files from two computers can share a folder, even when their scenarios
+have the same names. If another file takes the place of the one your open plan
+came from, the app stops saving and says which file it is, rather than writing
+over it.
 
 The files are plain YAML, deliberately readable and hand-editable outside the
 app. They are stored outside the repository on purpose — never commit them.
@@ -615,8 +621,14 @@ next to the repo.
 Saves are atomic (write a temp file, then rename), and the previous version of
 each household file is kept alongside it as `.yaml.bak`. Because every edit
 autosaves, that slot is overwritten within seconds — it's crash protection,
-not a backup. Deleting a scenario leaves the household where it is; deleting
-its last one moves the file into `plans/.trash/` rather than unlinking it.
+not a backup. Deleting a scenario asks first, takes a snapshot, and leaves the
+household where it is; deleting its last one moves the file into `plans/.trash/`
+rather than unlinking it. Quitting saves your last edit first. An edit that
+can't be saved, because the plan would no longer project, is never dropped
+without asking.
+
+A plan file that can't be read is named on screen, with an offer to restore its
+newest snapshot. The damaged file goes to `plans/.trash/`, not away.
 
 Each balance carries the month it was read, so a household refreshed in
 December and left alone until March says so on screen rather than projecting
@@ -648,6 +660,46 @@ on its own.
 The plans directory is still an ordinary folder of small text files
 underneath all of this, so copying it by hand works too, and Time Machine
 already versions it.
+
+#### Restoring a backup
+
+A backup is a folder named `Retirement Planner Backup <time>`, holding `plans/`
+and `tax-figures.yaml`, the same layout the app keeps its own files in.
+
+While it is being written it is named `… (unfinished)` and holds a file called
+`UNFINISHED BACKUP.txt`. An export that fails removes it. One left behind, say
+because the drive was unplugged, may be missing plans: export again. The app
+won't open a folder holding that file, whatever the folder is called, unless you
+delete the file first.
+
+1. To keep the backup as it is, copy it, for example into Documents. Opening a
+   folder makes it the one the app saves to, so edits change what is in it.
+2. Choose that copy under **Settings → Plan storage → Change location…**.
+
+The app opens its plans, with their snapshots and its tax figures, and copies
+nothing into it. The folder you were using keeps its files.
+
+**A backup made by an earlier version** has the plan files directly in it, with
+no `plans` folder. The app won't open it as it is; it changes nothing and gives
+these steps:
+
+1. Make a new, empty folder.
+2. Copy the backup folder into it, and rename the copy to `plans`.
+3. Move `tax-figures.yaml`, if there is one, from `plans` up into the new folder.
+4. Choose the new folder under **Change location…**.
+
+If none of its plan files opens (damaged, or gone), do this before step 4: in
+`plans`, press Command-Shift-Period to see hidden files and open `.history`. For
+each household you want, copy the newest file from its folder into `plans` and
+name it after that folder, ending in `.yaml`.
+
+The app also refuses a folder like this when something in it can't be read, or
+was saved by a newer version, and says which.
+
+If an earlier version was already pointed at such a backup while you had other
+plans open, it copied those into a `plans` folder inside the backup, and
+choosing the backup opens them rather than the backup's. The steps above still
+restore the backup's own plans, which are the files directly in it.
 
 ## Stack
 

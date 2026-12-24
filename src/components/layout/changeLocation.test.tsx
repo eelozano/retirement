@@ -93,9 +93,10 @@ describe("Change location…", () => {
   it("shows the new folder's plan and saves an edit only there", async () => {
     const user = await changeLocation();
 
-    expect(await screen.findByText(/This folder already had plans/)).toHaveTextContent(
-      `The plans you were using are still in ${OLD}.`,
-    );
+    const notice = await screen.findByText(/This folder already had plans/);
+    expect(notice).toHaveTextContent(`The plans you were using are still in ${OLD}.`);
+    // It may be a backup just opened, which edits now change (#300).
+    expect(notice).toHaveTextContent("Edits are now saved here");
     expect(await screen.findByText(NEW)).toBeInTheDocument();
     expect(await screen.findByText(`${NEW}/tax-figures.yaml`)).toBeInTheDocument();
     expect(planName()).toHaveValue("Plan in the new folder");

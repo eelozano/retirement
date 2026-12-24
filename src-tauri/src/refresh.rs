@@ -50,6 +50,7 @@ use engine::model::{
 };
 use serde::Deserialize;
 
+use crate::opened::ScenarioRef;
 use crate::storage::{self, refreshes_dir};
 
 /// What the Refresh screen sends back: the month, the balances read off
@@ -76,6 +77,25 @@ pub struct RefreshRequest {
     /// Only the rates the user changed. An untouched figure is kept as
     /// typed, which is the default and needs no entry.
     pub rates: Vec<RateChange>,
+}
+
+impl RefreshRequest {
+    /// The same request with every scenario named by its own id, as a
+    /// household file names them, instead of by the key the frontend has. A
+    /// sibling of another household is left out: a refresh changes one.
+    pub fn within(mut self, at: &ScenarioRef) -> Self {
+        self.scenario_id = at.id.clone();
+        for rate in &mut self.rates {
+            rate.sibling_ids = rate
+                .sibling_ids
+                .iter()
+                .map(ScenarioRef::from)
+                .filter(|sibling| sibling.household == at.household)
+                .map(|sibling| sibling.id)
+                .collect();
+        }
+        self
+    }
 }
 
 /// A balance as read off a statement this sitting.
@@ -229,12 +249,17 @@ fn describe(target: &RateTarget) -> String {
 ///
 /// Returns the active scenario as a `Plan`, composed from the refreshed
 /// household, so the caller can open it without a second round-trip.
-pub fn refresh_household(
+///
+/// `at` is the open scenario and its household. The ids in `request` are then
+/// that household's own; see [`RefreshRequest::within`].
+pub fn refresh_household_at<'a>(
     base: &Path,
+    at: impl Into<ScenarioRef<'a>>,
     request: &RefreshRequest,
     now: YearMonth,
 ) -> Result<Plan, String> {
-    let (path, mut file) = storage::household_of(base, &request.scenario_id)?;
+    let at = at.into();
+    let (path, mut file) = storage::household_of(base, &at)?;
     let previous_as_of = file.as_of;
 
     if request.as_of < previous_as_of {
@@ -328,7 +353,7 @@ pub fn refresh_household(
     // captures the same pre-refresh state under the same once-per-session
     // gate every other edit obeys.
     keep_pre_refresh_copy(base, &path, &file.id, previous_as_of)?;
-    storage::save_household_file(&path, &file)?;
+    storage::write_back(&at, &path, &file)?;
     Ok(plan)
 }
 
@@ -454,6 +479,15 @@ mod tests {
     use engine::model::{compose, Contribution, GrowthRule, OneTimeContribution, Plan, StepUp};
 
     use super::*;
+
+    /// With one household on disk, the scenario's own id is enough.
+    fn refresh_household(
+        base: &Path,
+        request: &RefreshRequest,
+        now: YearMonth,
+    ) -> Result<Plan, String> {
+        refresh_household_at(base, &request.scenario_id, request, now)
+    }
     use std::path::PathBuf;
 
     struct TempBase(PathBuf);
@@ -1161,5 +1195,45 @@ mod tests {
             .unwrap()
             .contributions[0]
             .clone()
+    }
+
+    #[test]
+    fn a_refresh_reaches_only_its_own_household() {
+        let base = TempBase::new("two-households");
+        store(&base.0, household_plan());
+        let original = storage::household_path(&base.0, "base-plan");
+        for id in ["parents", "smiths"] {
+            let mut file = storage::load_household_file(&original).unwrap();
+            file.id = id.to_string();
+            storage::save_household_file(&storage::household_path(&base.0, id), &file).unwrap();
+        }
+        fs::remove_file(&original).unwrap();
+        let sibling = storage::duplicate_plan(&base.0, "smiths/base-plan", "Retire early").unwrap();
+        storage::duplicate_plan(&base.0, "parents/base-plan", "Retire early").unwrap();
+        assert_eq!(sibling.id, "retire-early");
+        let parents = storage::household_path(&base.0, "parents");
+        let untouched = fs::read(&parents).unwrap();
+
+        // As the screen sends it: every id a key, one of another household.
+        let read = YearMonth::new(2028, 1);
+        let mut request = sitting("smiths/base-plan", read);
+        request.rates = vec![stream_rate(
+            "alex-salary",
+            123_456.0,
+            &["smiths/retire-early", "parents/retire-early"],
+        )];
+        let at = ScenarioRef::from("smiths/base-plan");
+        let request = request.within(&at);
+        assert_eq!(request.rates[0].sibling_ids, ["retire-early"]);
+        refresh_household_at(&base.0, &at, &request, LATER).unwrap();
+
+        for scenario in ["smiths/base-plan", "smiths/retire-early"] {
+            let plan = storage::load_plan(&base.0, scenario).unwrap();
+            assert_eq!(plan.sim_config.start, read);
+            assert_eq!(stream_amount(&plan, "alex-salary"), 123_456.0);
+        }
+        assert_eq!(fs::read(&parents).unwrap(), untouched);
+        assert!(refreshes_dir(&base.0, "smiths").exists());
+        assert!(!refreshes_dir(&base.0, "parents").exists());
     }
 }

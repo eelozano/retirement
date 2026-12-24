@@ -135,6 +135,13 @@ export function savePlan(plan: Plan): Promise<void> {
   return invoke<void>("save_plan", { plan });
 }
 
+// Every scenario id here, going out or coming back, is a key: the household's
+// id and the scenario's together, made in `src-tauri/src/opened.rs`. Two
+// households can hold the same scenario id (#302), so only the pair says which
+// scenario is meant. That covers `Plan.id`, `PlanSummary.id`, and the
+// `scenario_id` and `sibling_ids` of a refresh. Treat it as opaque: compare it,
+// and send it back. `household_id` and `Household.id` are plain ids.
+
 /** One row of the scenario switcher. A command-only response shape
  * (src-tauri/src/commands.rs), hand-declared like StorageInfo.
  *
@@ -144,6 +151,7 @@ export function savePlan(plan: Plan): Promise<void> {
  * side. `sample` is the household's, so a row can be badged as an example
  * without loading the scenario behind it. */
 export interface PlanSummary {
+  /** The scenario's key; see above. */
   id: string;
   name: string;
   household_id: string;

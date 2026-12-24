@@ -131,7 +131,8 @@ const DRC_PER_MONTH: f64 = 2.0 / 3.0 / 100.0;
 /// benefit at Full Retirement Age (from their SSA statement), plus the age
 /// they plan to start claiming. `simulate()` resolves this into a plain
 /// Income `CashFlowStream` — see `to_stream` — rather than special-casing it
-/// in the sim loop.
+/// in the sim loop. A person may have several: they are read as parts of
+/// that person's one earnings record, and add up (`widow_benefit`).
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct SocialSecurityBenefit {
@@ -139,6 +140,8 @@ pub struct SocialSecurityBenefit {
     pub owner: PersonId,
     /// Estimated annual benefit at full retirement age (the PIA), in
     /// today's dollars, as reported on the user's SSA statement.
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub benefit_at_fra: f64,
     /// `None` takes SSA's published age for the owner's birth year, which is
     /// the normal case: the table is fixed law and the birth month is
@@ -194,71 +197,13 @@ impl SocialSecurityBenefit {
         self.benefit_at_fra * self.adjustment_factor(person)
     }
 
-    /// The annual widow(er)'s benefit `survivor` draws on this benefit's
-    /// record when `owner` dies in `death` and the survivor's benefit starts
-    /// in `entitlement` — in today's dollars, like `annual_benefit`. Zero
-    /// before the survivor is 60.
+    /// Materializes this benefit into a plain Income stream, in plan-start
+    /// dollars and growing from the plan start whenever it is claimed.
     ///
-    /// SSA's three rules, in the order SSA applies them:
-    ///
-    /// 1. **The original benefit** (POMS RS 00615.301, .706). The decedent's
-    ///    PIA, or, if they claimed after FRA or died past FRA without
-    ///    claiming, their benefit with the delayed credits earned through
-    ///    the month of death. An early claim does not reduce it; rule 3
-    ///    handles that.
-    /// 2. **The age reduction** (Handbook §724). Up to 28.5% off, spread
-    ///    over the months from 60 to the survivor's *survivor* FRA, by the
-    ///    month the benefit starts.
-    /// 3. **RIB-LIM** (POMS RS 00615.320). If the decedent claimed before
-    ///    FRA, the result is capped at the larger of their reduced benefit
-    ///    and 82.5% of PIA.
-    ///
-    /// The decedent counts as having claimed only if their claiming month
-    /// came before the death: a benefit claimed at the age they die at was
-    /// never paid, and they leave their PIA plus any credits.
-    pub fn widow_benefit(
-        &self,
-        owner: &Person,
-        death: YearMonth,
-        survivor: &Person,
-        entitlement: YearMonth,
-    ) -> f64 {
-        let age = survivor.birth.months_until(entitlement);
-        let earliest = 12 * WIDOW_BENEFIT_EARLIEST_AGE as i64;
-        if age < earliest {
-            return 0.0;
-        }
-
-        let fra = self.full_retirement_age_for(owner).total_months() as i64;
-        let claimed = owner.month_at_age(self.claiming_age) < death;
-        let claimed_early = claimed && 12 * (self.claiming_age as i64) < fra;
-        let credit_months = if claimed {
-            12 * self.claiming_age as i64 - fra
-        } else {
-            // Credits stop accruing at 70, claimed or not.
-            owner.birth.months_until(death).min(12 * 70) - fra
-        }
-        .max(0);
-        let original = self.benefit_at_fra * (1.0 + credit_months as f64 * DRC_PER_MONTH);
-
-        let survivor_fra =
-            FullRetirementAge::survivor_for_birth_year(survivor.birth.year).total_months() as i64;
-        let early = (survivor_fra - age).max(0);
-        let reduction = WIDOW_MAX_REDUCTION * early as f64 / (survivor_fra - earliest) as f64;
-        let reduced = original * (1.0 - reduction);
-
-        if claimed_early {
-            let limit = self
-                .annual_benefit(owner)
-                .max(RIB_LIM_FLOOR * self.benefit_at_fra);
-            reduced.min(limit)
-        } else {
-            reduced
-        }
-    }
-
-    /// Materializes this benefit into a plain Income stream so the sim loop
-    /// never needs to know Social Security exists.
+    /// `growth` carries the cost-of-living rate as typed. A run at the
+    /// plan's own inflation uses it as is; a historical replay reads it
+    /// against that inflation and follows its own era's prices instead
+    /// (`PriceLevel::cola_growth`, #229).
     pub fn to_stream(&self, person: &Person, plan_default_cola: f64) -> CashFlowStream {
         CashFlowStream {
             id: format!("ss-{}", self.id),
@@ -273,6 +218,104 @@ impl SocialSecurityBenefit {
             kind: StreamKind::General,
         }
     }
+}
+
+/// The annual widow(er)'s benefit `survivor` draws on `owner`'s record when
+/// `owner` dies in `death` and the survivor's benefit starts in
+/// `entitlement` — in today's dollars, like `annual_benefit`. Zero before
+/// the survivor is 60.
+///
+/// `entries` are all of `owner`'s, read as parts of the one earnings record
+/// a person has (#225). The benefit is their **sum**; it is returned as each
+/// entry's part of it, in the same order, because each part goes on growing
+/// at its own entry's cost-of-living rate.
+///
+/// SSA's three rules, in the order SSA applies them:
+///
+/// 1. **The original benefit** (POMS RS 00615.301, .706). The decedent's
+///    PIA, or, if they claimed after FRA or died past FRA without
+///    claiming, their benefit with the delayed credits earned through
+///    the month of death. An early claim does not reduce it; rule 3
+///    handles that.
+/// 2. **The age reduction** (Handbook §724). Up to 28.5% off, spread
+///    over the months from 60 to the survivor's *survivor* FRA, by the
+///    month the benefit starts. One share off every entry, so once off the
+///    total.
+/// 3. **RIB-LIM** (POMS RS 00615.320, 20 CFR 404.338(c)). If the decedent
+///    claimed before FRA, the result is capped at the larger of their
+///    reduced benefit and 82.5% of PIA. Both are totals over the entries
+///    they had claimed, so the floor is applied once: entry by entry, it
+///    would lift an early one on top of a full one and leave a survivor
+///    more than the decedent ever drew.
+///
+/// An entry counts as claimed only if its claiming month came before the
+/// death: a benefit claimed at the age they die at was never paid, and it
+/// leaves its PIA plus any credits, outside rule 3.
+pub fn widow_benefit(
+    entries: &[&SocialSecurityBenefit],
+    owner: &Person,
+    death: YearMonth,
+    survivor: &Person,
+    entitlement: YearMonth,
+) -> Vec<f64> {
+    let age = survivor.birth.months_until(entitlement);
+    let earliest = 12 * WIDOW_BENEFIT_EARLIEST_AGE as i64;
+    if age < earliest {
+        return vec![0.0; entries.len()];
+    }
+    let survivor_fra =
+        FullRetirementAge::survivor_for_birth_year(survivor.birth.year).total_months() as i64;
+    let early = (survivor_fra - age).max(0);
+    let reduction = WIDOW_MAX_REDUCTION * early as f64 / (survivor_fra - earliest) as f64;
+
+    let fra = |ss: &SocialSecurityBenefit| ss.full_retirement_age_for(owner).total_months() as i64;
+    let claimed = |ss: &SocialSecurityBenefit| owner.month_at_age(ss.claiming_age) < death;
+    let reduced = |ss: &SocialSecurityBenefit| {
+        let credit_months = if claimed(ss) {
+            12 * ss.claiming_age as i64 - fra(ss)
+        } else {
+            // Credits stop accruing at 70, claimed or not.
+            owner.birth.months_until(death).min(12 * 70) - fra(ss)
+        }
+        .max(0);
+        let original = ss.benefit_at_fra * (1.0 + credit_months as f64 * DRC_PER_MONTH);
+        original * (1.0 - reduction)
+    };
+
+    // Rule 3's three figures for what had been claimed: the widow(er)'s
+    // benefit so far, the decedent's own checks, and the floor. The one that
+    // stands is a sum over entries, so each entry's part of it is its own
+    // term.
+    let own_check = |ss: &SocialSecurityBenefit| ss.annual_benefit(owner);
+    let floor = |ss: &SocialSecurityBenefit| RIB_LIM_FLOOR * ss.benefit_at_fra;
+    let claimed_total = |figure: &dyn Fn(&SocialSecurityBenefit) -> f64| -> f64 {
+        entries
+            .iter()
+            .filter(|ss| claimed(ss))
+            .map(|ss| figure(ss))
+            .sum()
+    };
+    let claimed_early = entries
+        .iter()
+        .any(|ss| claimed(ss) && 12 * (ss.claiming_age as i64) < fra(ss));
+    let limit: &dyn Fn(&SocialSecurityBenefit) -> f64 =
+        if claimed_total(&own_check) > claimed_total(&floor) {
+            &own_check
+        } else {
+            &floor
+        };
+    let limited = claimed_early && claimed_total(&reduced) > claimed_total(limit);
+
+    entries
+        .iter()
+        .map(|ss| {
+            if limited && claimed(ss) {
+                limit(ss)
+            } else {
+                reduced(ss)
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

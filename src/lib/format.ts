@@ -40,9 +40,19 @@ export function currencyCompact(value: number): string {
   return compactCurrency.format(value);
 }
 
-/** Stored decimal rate (0.025) → display percent string ("2.5"). */
+// A `.nan` or an empty value in a plan file arrives here as `null`, which
+// arithmetic reads as 0. Shown as 0, a field would store it on the way past
+// and clear the message saying a number is needed (#228).
+
+/** Stored decimal rate (0.025) → display percent string ("2.5"), or empty
+ * when there is no number. */
 export function rateToPercent(rate: number): string {
-  return String(Math.round(rate * 10000) / 100);
+  return Number.isFinite(rate) ? String(Math.round(rate * 10000) / 100) : "";
+}
+
+/** A yearly figure per month, to the cent, or `NaN` when there is no number. */
+export function perMonth(annual: number): number {
+  return Number.isFinite(annual) ? Math.round((annual / 12) * 100) / 100 : Number.NaN;
 }
 
 /** Display percent (2.5) → stored decimal rate (0.025). */

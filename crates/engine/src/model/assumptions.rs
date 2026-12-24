@@ -78,8 +78,8 @@ pub struct Assumptions {
     pub plan_end_age: u8,
     /// When leftover household cash each period (income and required
     /// distributions, minus contributions, taxes, and expenses) starts being
-    /// swept into the first account of kind `Taxable`. `None` — the default
-    /// — never sweeps; `Some(PlanStart)` always does.
+    /// swept into the account `reinvest_into` settles on. `None` — the
+    /// default — never sweeps; `Some(PlanStart)` always does.
     ///
     /// A boundary rather than a flag because surplus is two different
     /// quantities either side of retirement (#50), and one answer cannot be
@@ -145,17 +145,18 @@ pub struct Assumptions {
     pub social_security_reduction: Option<SocialSecurityReduction>,
     /// Which account receives reinvested cash: swept surplus (above), and
     /// the after-tax remainder of a required minimum distribution,
-    /// unconditionally (#49). `None` — the default — is today's behaviour:
-    /// the first account of kind `Taxable` in plan order. Existing plans
-    /// must be unaffected, which rules out any other default for a plan
-    /// with more than one taxable account (#58).
+    /// unconditionally (#49). `None` — the default — is the first account of
+    /// kind `Taxable` or `Savings` in plan order. Existing plans must be
+    /// unaffected, which rules out any other default for a plan with more
+    /// than one such account (#58).
     ///
-    /// `Plan::validate` rejects a destination that does not exist or is not
-    /// `AccountKind::Taxable` — `cost_basis` only means anything on a
-    /// taxable account, so a wrong-kind destination must never reach
-    /// `simulate`. The engine still falls back to the first `Taxable`
-    /// account for a plan that skips validation (e.g. a test fixture),
-    /// rather than panicking or silently dropping the money.
+    /// `Plan::validate` rejects a destination that does not exist or is
+    /// neither `AccountKind::Taxable` nor `AccountKind::Savings`. Those two
+    /// have no contribution limit and hold after-tax money; any other kind
+    /// would break its limit or turn taxed cash into pre-tax dollars. The
+    /// engine still falls back to the default for a plan that skips
+    /// validation (e.g. a test fixture), rather than panicking or silently
+    /// dropping the money.
     ///
     /// `#[serde(default)]` so plans saved before this field existed load as
     /// `None`, projecting identically to today.
@@ -195,6 +196,8 @@ pub struct Assumptions {
 pub struct SocialSecurityReduction {
     pub from: YearMonth,
     /// Share of scheduled benefits still paid, 0.0..=1.0 (0.77 = a 23% cut).
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub payable_fraction: f64,
 }
 
@@ -223,6 +226,7 @@ fn no_survivor_step_down() -> f64 {
 /// rather than its own blended forward.
 #[derive(Deserialize)]
 struct AssumptionsWire {
+    #[serde(with = "crate::model::number::or_nan")]
     inflation: f64,
     /// Per-strategy figures, present in anything a current build wrote.
     #[serde(default)]
@@ -252,9 +256,12 @@ struct AssumptionsWire {
     /// stale copy of the old key.
     #[serde(default)]
     sweep_surplus_to_taxable: bool,
-    #[serde(default = "no_survivor_step_down")]
+    #[serde(
+        default = "no_survivor_step_down",
+        with = "crate::model::number::or_nan"
+    )]
     survivor_expense_factor: f64,
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::or_nan")]
     social_security_cola: f64,
     #[serde(default)]
     social_security_reduction: Option<SocialSecurityReduction>,
@@ -262,7 +269,7 @@ struct AssumptionsWire {
     reinvest_into: Option<AccountId>,
     #[serde(default)]
     drawdown: DrawdownPolicy,
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::or_nan")]
     dividend_yield: f64,
 }
 
@@ -280,12 +287,15 @@ struct AssumptionsWire {
 /// filling the new two changes no saved plan's projection.
 #[derive(Deserialize)]
 struct StrategyRatesWire {
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::present_or_nan")]
     very_aggressive: Option<f64>,
+    #[serde(with = "crate::model::number::or_nan")]
     aggressive: f64,
+    #[serde(with = "crate::model::number::or_nan")]
     moderate: f64,
+    #[serde(with = "crate::model::number::or_nan")]
     conservative: f64,
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::present_or_nan")]
     very_conservative: Option<f64>,
 }
 

@@ -3,7 +3,7 @@
 - **What is tested:** every screen and feature of Retirement Planner, on a real build of the desktop app. Written against `develop` at `ea31efb`.
 - **How:** someone clicks and types in the app, then checks the screen and the files on disk. Most tests can be done by Claude driving the app. The rest need a person.
 - **Data:** invented households only.
-- **Status:** none of these tests has been run yet. The steps and expected results come from the code, the docs and hand calculation.
+- **Status:** the full set was first run on 2026-12-23, on `ea31efb`: 86 passed, 12 met known issues, 8 failed (each filed as an issue) and 7 need a person. The steps and expected results come from the code, the docs and hand calculation.
 
 | Set | New tests here | Existing tests (T1 to T26) | Total |
 |---|---|---|---|
@@ -52,7 +52,7 @@ Then: [the 26 existing tests](#where-the-26-existing-tests-belong), [known probl
 
 - Figures in [section 18](#18-are-the-figures-right) were worked out by hand. A difference means the app may be wrong.
 - Other demo figures come from the results committed in `fixtures/demo/`. A difference means the app and the tested engine disagree, or the file is out of date.
-- The README screenshots were taken before #219 changed the tax on employer contributions. Their dollar figures no longer match `develop`, so don't compare against them.
+- The README screenshots were taken for v1.6. A later engine change can leave their figures behind, so don't compare against them.
 
 ## Safety
 
@@ -104,7 +104,7 @@ Each section names one of these. The commands are [at the end](#setup-commands).
 | 2.8 | Set Jordan's life expectancy to 80 | Jordan's pension stops in September 2061. From 2062 the survivor's half is paid: $9,000 a year | F | Auto |
 | 2.9 | Choose "Add person". Then look for a way to remove them | "New person" appears, and can be chosen as an owner. There is no remove button. Settings → Snapshot history restores the household without them. Record this as "works as built": it isn't an open issue | F | Auto |
 | 2.10 | Remove "Household spending (retired)", then open Spending | A card says about how much this plan says you live on, with a button to start retirement spending at that amount. The button adds the expense and the card goes away | F | Auto |
-| 2.11 | Set both life expectancies below today's ages | The plan should be refused with a reason. **Known #228:** today it is accepted, with no years projected and 100% success | F | Auto |
+| 2.11 | Set both life expectancies below today's ages | A message names the last person and the life expectancy that leaves no years to project. No screen shows figures, and nothing is saved until it is corrected | F | Auto |
 
 ## 3. Inputs: accounts and contributions
 
@@ -203,7 +203,7 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 | 7.1 | Open Cash flow and read the three tiles | Withdrawals overtake income in 2043. The largest withdrawal is $302.9K, in 2072. Lifetime taxes are $2.2M, plus $2.2K of penalties. **Known #260:** on a plan funded only by required withdrawals, the first tile can say earnings cover the whole plan | F | Auto |
 | 7.2 | In "Where the money went", look at 2042, 2054 and one year of "Retire at 55 on a bridge" after 2053. Hover over a long label | Money in equals money out each time. 2054 mentions required withdrawals. The late bridge year shows "Unfunded shortfall". Long labels are shortened, and hovering shows the whole name | F | Auto |
 | 7.3 | Open Growth, on "Nominal" and then "Today's $" | Nominal: growth overtakes contributions in 2042, $13.7M of growth, $6.07 per dollar in. **Known #258:** today's dollars show $6.1M, $3.15 and 2044, because inflation is counted as growth. After the fix they show about $3.0M, $1.58 and 2057 | F | Auto |
-| 7.4 | Open History | 100% lasted: 0 of 109 start years ran out, and 46 are still in progress. The worst start year is 1962, ending with $2.1M. **Known #271:** the tiles don't say these are always today's dollars. **Known #276:** the Monte Carlo figure here can round differently from the Plan screen | R | Auto |
+| 7.4 | Open History | 100% lasted: 0 of 109 start years ran out, and 46 are still in progress. The worst start year is 1902, ending with $3.4M. **Known #271:** the tiles don't say these are always today's dollars. **Known #276:** the Monte Carlo figure here can round differently from the Plan screen | R | Auto |
 | 7.5 | Choose 1962, then use the ← and → buttons and the named years. Choose "Export CSV" | "Starting in 1962" shows that year's stocks at −2.6%, bonds at 6.2% and inflation at 1.3%. The CSV holds the same rows. **Known #273:** today each change jumps to the top of the page | F | Auto |
 | 7.6 | Choose start year 2000 | It is marked as still in progress, and counts as neither lasted nor ran out | F | Auto |
 
@@ -274,8 +274,8 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
 | 13.1 | Open Settings and choose "Reveal in Finder" | Finder opens at the test data folder. Settings shows the same path | F | Auto: needs access to Finder |
-| 13.2 | Edit something, then "Export all plans…" to a new folder. Cancel once first. Rebuild a data folder from the backup (see [setup commands](#setup-commands)) and open it | Cancelling writes nothing. The backup is named "Retirement Planner Backup" with the time. It has the plans, the snapshots and the tax figures. The rebuilt folder opens with the same scenarios and figures | R | Auto |
-| 13.3 | From Empty, choose that backup folder directly in Settings | It should open the backup, as the welcome screen suggests. **Suspected problem, no issue yet:** from the code, it says the folder has no plans. The app looks inside a `plans` folder, which the backup doesn't have | F | Auto |
+| 13.2 | Edit something, then "Export all plans…" to a new folder. Cancel once first | Cancelling writes nothing. The backup is named "Retirement Planner Backup" with the time. It holds `plans`, with the plans and snapshots, and `tax-figures.yaml` beside it | R | Auto |
+| 13.3 | From Empty, choose that backup folder directly in Settings. Then, from Empty again, choose an older backup made from it (see [setup commands](#setup-commands)) | The backup opens with the same scenarios and figures, and Settings says edits are now saved there. The older one is refused with steps to restore it, and nothing in it changes. Following the steps opens the same scenarios and figures | F | Auto |
 | 13.4 | "Edit figures…": raise the joint standard deduction from $32,200 to $42,200 and save. Then "Reset to built-in 2026" and save | 2026 taxes fall by $2,200, to $39,118 (10,000 × 22%), and then return to $41,318. The previous file is kept as `tax-figures.yaml.bak`. **Known #247:** an open comparison or What-if keeps its old answers | R | Auto |
 | 13.5 | Put two brackets out of order and save. Then quit, add a stray line to `tax-figures.yaml` by hand and reopen | The save is refused with "Not saved:" and a reason. The damaged file is named in Settings, the built-in figures are used, and the file isn't changed. **Known #280:** dragging to select text and releasing outside closes the editor and loses the edits | F | Auto |
 
@@ -310,7 +310,7 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
 | 16.1 | Visit every screen in light and dark appearance. Switch while the app is open | It follows the Mac at once. All text is readable, and every chart color can be told apart | R | Person: it changes the Mac's own setting, and color is a judgment |
-| 16.2 | Resize to 1280 × 800, 1100 × 750, 800 × 600 and full screen. Visit every screen. Collapse the sidebar, then quit and reopen | Nothing overlaps or is cut off out of reach. What-if's sliders move above the results when it is narrow. The sidebar stays collapsed | F | Auto |
+| 16.2 | Resize to 1280 × 800, 1240 × 800, 1100 × 750 and full screen, then drag the window's corner as small as it goes. Visit every screen. Look at What-if with the sidebar open and collapsed. Collapse the sidebar, then quit while the window is small and reopen | The window stops at 1000 × 600. Nothing overlaps or is cut off out of reach. Under about 1253 wide (1101 with the sidebar collapsed) What-if's sliders are all above the results, at full height and with no scroll bar of their own. The app reopens at 1280 × 800, and the sidebar stays collapsed | F | Auto |
 | 16.3 | Give the scenario, a person, an account and a stream 80-character names. Set one balance to $999,999,999 | Names shorten or wrap without pushing buttons off screen. Figures aren't cut off. Check the sidebar, legend, money diagram, comparison and report | F | Auto |
 | 16.4 | Turn on System Settings → Accessibility → "Reduce motion" and use the app | Animations stop, and everything still works | F | Person: it changes the Mac's own setting |
 
@@ -547,16 +547,16 @@ The six in **bold** are part of the short release set.
 
 ## Known problems
 
-All 51 open review issues, and where this plan meets them.
+The open review issues when this plan was written, less those fixed since, and where this plan meets them.
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #202, #218, #228, #231, #232, #247, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
+| A test here runs into it | #202, #218, #231, #232, #247, #248, #250, #251, #253, #254, #255, #258, #259, #260, #261, #262, #263, #264, #265, #266, #267, #268, #269, #270, #271, #272, #273, #274, #276, #277, #278, #280, #281 |
 | T18 runs into it | #227: changing an account's type can stop other scenarios projecting |
-| Test it with its own fix, using the steps in the issue | #224, #225, #229, #233, #234, #235, #236, #252, #275 |
+| Test it with its own fix, using the steps in the issue | #233, #234, #235, #236, #252, #275 |
 | Nothing to test by hand: documentation, code structure, speed or automated tests | #195, #221, #222, #230, #237, #256, #257 |
 
-Fixes for these will move demo figures on purpose: #218, #229 and #258. Update the expected figures here in the same pull request.
+Fixes for these will move demo figures on purpose: #218 and #258. Update the expected figures here in the same pull request.
 
 ## Not covered
 
@@ -617,4 +617,8 @@ rm -rf /tmp/retirement-test
 cp fixtures/demo/demo-household.yaml /tmp/retirement-test/plans/
 ```
 
-**Rebuild from a backup, for 13.2:** use Empty. Copy the backup's contents, including hidden folders, into `/tmp/retirement-test/plans`. Then move `tax-figures.yaml` from there up into `/tmp/retirement-test`.
+**An older backup, for 13.3:** laid out as versions up to 1.5 exported it, with the plan files at the top. Set `BACKUP` to the folder 13.2 made, then:
+
+```bash
+mkdir /tmp/retirement-older-backup && cp -R "$BACKUP/plans/." "$BACKUP/tax-figures.yaml" /tmp/retirement-older-backup/
+```
