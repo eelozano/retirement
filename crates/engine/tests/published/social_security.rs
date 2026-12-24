@@ -1,12 +1,15 @@
 //! Social Security claiming rules against the regulations SSA applies them
 //! under: 20 CFR 404.409 (full retirement age), 404.410(a) (reduction for
-//! claiming early) and 404.313 (delayed retirement credits).
+//! claiming early), 404.313 (delayed retirement credits) and 404.338
+//! (widow(er)'s benefits).
 //!
 //! The expected factors are worked on paper from the regulation's rates and
 //! written as exact fractions, so a reader can check the arithmetic in the
 //! comment rather than trust a rounded decimal.
 
-use engine::model::{adjustment_factor, FullRetirementAge};
+use engine::model::{
+    adjustment_factor, widow_benefit, FullRetirementAge, Person, SocialSecurityBenefit, YearMonth,
+};
 
 /// 404.409(a): full retirement age for old-age benefits by birth date. The
 /// regulation's cohorts run 1/2 to 1/1, so a person born on 1 January
@@ -133,4 +136,65 @@ fn claiming_factors_for_a_mid_year_fra() {
     let fra = FullRetirementAge::new(66, 6).total_months();
     assert_factor(fra, 62, 0.725);
     assert_factor(fra, 70, 1.28);
+}
+
+/// 404.338: a widow(er)'s benefit is the insured person's PIA (a), raised by
+/// the delayed credits they earned (b), or, if they claimed early, limited
+/// to "the amount the insured person would be receiving if alive, or 82 1/2
+/// percent of his or her primary insurance amount, whichever is larger" (c).
+///
+/// The regulation speaks of one person's one amount. A plan may hold it as
+/// several entries, so each case is a $30,000 PIA in one and in two (#225):
+///
+/// - claimed at 67: the PIA, $30,000
+/// - claimed at 70: 124% of it, $37,200
+/// - claimed at 62: receiving 70%, $21,000; 82.5% is $24,750, the larger
+/// - claimed at 65: receiving 13/15, $26,000, now the larger
+///
+/// Both were born in 1962 and the insured person dies at 82, so the survivor
+/// is past full retirement age and nothing comes off for their own.
+#[test]
+fn a_widows_benefit_matches_20_cfr_404_338_however_the_record_is_entered() {
+    let person = |id: &str, life_expectancy_age| Person {
+        id: id.to_string(),
+        name: id.to_string(),
+        birth: YearMonth::new(1962, 3),
+        retirement: YearMonth::new(2025, 1),
+        life_expectancy_age,
+    };
+    let (insured, widow) = (person("insured", 82), person("widow", 92));
+    let death = YearMonth::new(2044, 3);
+    for (claiming_age, expected) in [
+        (67, 30_000.0),
+        (70, 37_200.0),
+        (62, 24_750.0),
+        (65, 26_000.0),
+    ] {
+        for pias in [
+            vec![30_000.0],
+            vec![15_000.0, 15_000.0],
+            vec![22_000.0, 8_000.0],
+        ] {
+            let entries: Vec<_> = pias
+                .iter()
+                .enumerate()
+                .map(|(i, pia)| SocialSecurityBenefit {
+                    id: i.to_string(),
+                    owner: "insured".to_string(),
+                    benefit_at_fra: *pia,
+                    full_retirement_age: None,
+                    claiming_age,
+                    cola_override: None,
+                })
+                .collect();
+            let entries: Vec<_> = entries.iter().collect();
+            let paid: f64 = widow_benefit(&entries, &insured, death, &widow, death)
+                .iter()
+                .sum();
+            assert!(
+                (paid - expected).abs() < 1e-9,
+                "claimed at {claiming_age}, entered as {pias:?}: expected {expected}, got {paid}"
+            );
+        }
+    }
 }
