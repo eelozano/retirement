@@ -24,8 +24,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{
-    AccountId, AccountKind, PersonId, Plan, PlanType, PriceLevel, StreamDirection, StreamId,
-    TaxFigures, YearMonth,
+    AccountId, AccountKind, GrowthRule, PersonId, Plan, PlanType, PriceLevel, StreamDirection,
+    StreamId, TaxFigures, YearMonth,
 };
 use crate::strategies::{
     AccountState, DrawdownStrategy, IncomeBreakdown, PeriodIndex, ReturnModel, TaxModel,
@@ -409,7 +409,15 @@ fn accrue_streams(run: &RunContext, ctx: &PeriodContext, period: &mut PeriodStat
         // no growth, not negative growth.
         let from = run.plan.sim_config.start.months_until(resolved.growth_from) as f64 / 12.0;
         let years = resolved.growth_from.months_until(ctx.start).max(0) as f64 / 12.0;
-        let growth = growth_factor(stream.growth, ctx.prices, from, years);
+        let growth = match (resolved.source, stream.growth) {
+            // A cost-of-living adjustment follows the run's prices, which in
+            // a replay are not the plan's own. Any other fixed rate, a
+            // pension's included, is the rate its owner typed.
+            (StreamSource::SocialSecurity, GrowthRule::Fixed(cola)) => {
+                ctx.prices.cola_growth(cola, from, years)
+            }
+            (_, rule) => growth_factor(rule, ctx.prices, from, years),
+        };
         let amount = stream.annual_amount * growth * active * ctx.fraction;
         match stream.direction {
             StreamDirection::Income => {

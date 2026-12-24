@@ -257,8 +257,13 @@ impl SocialSecurityBenefit {
         }
     }
 
-    /// Materializes this benefit into a plain Income stream so the sim loop
-    /// never needs to know Social Security exists.
+    /// Materializes this benefit into a plain Income stream, in plan-start
+    /// dollars and growing from the plan start whenever it is claimed.
+    ///
+    /// `growth` carries the cost-of-living rate as typed. A run at the
+    /// plan's own inflation uses it as is; a historical replay reads it
+    /// against that inflation and follows its own era's prices instead
+    /// (`PriceLevel::cola_growth`, #229).
     pub fn to_stream(&self, person: &Person, plan_default_cola: f64) -> CashFlowStream {
         CashFlowStream {
             id: format!("ss-{}", self.id),
