@@ -2322,10 +2322,6 @@ mod tests {
             {
                 continue;
             }
-            // Read in `social_security.rs`, which takes no `null` yet.
-            if field == "benefit_at_fra" {
-                continue;
-            }
             let mut blanked = plan.clone();
             *blanked.pointer_mut(&pointer).expect("just found") = serde_json::Value::Null;
             let read: crate::model::Plan = serde_json::from_value(blanked)
