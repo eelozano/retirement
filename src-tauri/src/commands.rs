@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use engine::model::{Household, Plan, TaxFigures};
@@ -51,6 +51,13 @@ impl SnapshotState {
         self.0.lock().unwrap().clear();
     }
 }
+
+/// Held while a household file is read, changed and written back, by the two
+/// commands that can do that at the same time (#249). Every other command that
+/// writes one is only sent once the last save has ended (`leavePlan` in
+/// `planStore.ts`).
+#[derive(Default)]
+pub struct HouseholdWrites(Mutex<()>);
 
 /// The Monte Carlo run currently in flight, if any: its id and the handle
 /// that stops it. One slot, not a map — the app has one window and one
@@ -312,14 +319,19 @@ pub fn create_sample_plan(app: tauri::AppHandle) -> Result<Plan, String> {
 /// autosaves on a debounce after every edit, so gating on session-once
 /// keeps each history entry meaning "how the plan looked when I sat down"
 /// rather than one entry per keystroke.
-#[tauri::command]
+///
+/// Off the main thread, where a disk that stops answering would freeze the
+/// app and even Cmd+Q with it (#249). The frontend sends one save at a time.
+#[tauri::command(async)]
 pub fn save_plan(
     app: tauri::AppHandle,
     state: tauri::State<SnapshotState>,
+    writes: tauri::State<HouseholdWrites>,
     plan: Plan,
 ) -> Result<(), String> {
     require_valid(&plan)?;
     let base = plans_base_dir(&app)?;
+    let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
     state.snapshot_before_change(&base, &plan.id)?;
     storage::save_plan(&base, &plan)
 }
@@ -404,8 +416,15 @@ pub fn duplicate_plan(app: tauri::AppHandle, id: String, new_name: String) -> Re
 /// last scenario moves its whole file to `.trash`, and deleting any other
 /// leaves the household's facts where they are. Both snapshot the household
 /// first, outside `SnapshotState`'s once-per-session gate.
-#[tauri::command]
-pub fn delete_plan(app: tauri::AppHandle, id: String) -> Result<(), String> {
+///
+/// Off the main thread because it may have to wait for a save.
+#[tauri::command(async)]
+pub fn delete_plan(
+    app: tauri::AppHandle,
+    writes: tauri::State<HouseholdWrites>,
+    id: String,
+) -> Result<(), String> {
+    let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
     storage::delete_plan(&plans_base_dir(&app)?, &id)
 }
 

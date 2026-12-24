@@ -349,3 +349,18 @@ export function exportTextFile(
 export function exportReportPdf(suggestedName: string): Promise<string | null> {
   return invoke<string | null>("export_report_pdf", { suggestedName });
 }
+
+/** Calls `onQuit` whenever something asks the app to quit. Until this is
+ * called the app quits without asking; after it, the app waits for
+ * `answerQuit`, for up to five seconds (`src-tauri/src/quit.rs`). */
+export function watchQuit(onQuit: () => void): Promise<void> {
+  const channel = new Channel<null>();
+  channel.onmessage = onQuit;
+  return invoke<void>("watch_quit", { onQuit: channel });
+}
+
+/** Quits, or says the app is staying open for now, which stops the limit.
+ * True after an earlier false still quits. */
+export function answerQuit(quit: boolean): Promise<void> {
+  return invoke<void>("answer_quit", { quit });
+}
