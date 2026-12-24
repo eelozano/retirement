@@ -8,6 +8,7 @@ import { usePlanStore } from "../../store/planStore";
 import type { FilingStatus } from "../../types/generated/FilingStatus";
 import type { Plan } from "../../types/generated/Plan";
 import type { StateCode } from "../../types/generated/StateCode";
+import { unofferedAccount } from "./accountContribution";
 import { BoundaryDetail } from "./BoundaryDetail";
 import {
   CheckboxField,
@@ -143,9 +144,17 @@ const DEFAULT_DESTINATION = "Default";
 const REINVEST_OPTIONS = (plan: Plan) => {
   const taxable = plan.accounts.filter((a) => a.kind === "Taxable");
   const firstName = taxable[0]?.name || "the first taxable account";
+  // The engine pays into a savings account too. One is not offered, but it is
+  // named when a plan file chose it.
+  const savings = plan.accounts.filter(
+    (a) => a.kind === "Savings" && a.id === plan.assumptions.reinvest_into,
+  );
   return [
     { value: DEFAULT_DESTINATION, label: `First taxable account (${firstName})` },
-    ...taxable.map((a) => ({ value: a.id, label: a.name || "Untitled account" })),
+    ...[...taxable, ...savings].map((a) => ({
+      value: a.id,
+      label: a.name || "Untitled account",
+    })),
   ];
 };
 
@@ -259,6 +268,7 @@ export function AssumptionsSection() {
           tooltip="Where swept surplus and the after-tax remainder of a required minimum distribution land. Left at the default, it's the first taxable account in plan order — whichever happens to be listed first. With more than one taxable account, naming one directly keeps that from being an accident: which account it is changes how the money grows and what later withdrawals cost in tax."
           value={reinvestChoice}
           options={REINVEST_OPTIONS(plan)}
+          otherLabel={unofferedAccount(plan, reinvestChoice)}
           onChange={(choice) =>
             updatePlan((d) => {
               d.assumptions.reinvest_into =

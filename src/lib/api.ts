@@ -131,8 +131,39 @@ export function loadPlanNamed(id: string): Promise<Plan> {
   return invoke<Plan>("load_plan_named", { id });
 }
 
-export function savePlan(plan: Plan): Promise<void> {
-  return invoke<void>("save_plan", { plan });
+/** The same thing done to one or more scenarios, given by name. Mirrors
+ * `ScenarioChange` in `src-tauri/src/account_changes.rs`. */
+export interface ScenarioChange {
+  what: string;
+  scenarios: string[];
+}
+
+/** What an edit to an account did to settings that depend on it. Mirrors
+ * `AccountEffects` in `src-tauri/src/account_changes.rs`. */
+export interface AccountEffects {
+  changed: ScenarioChange[];
+  /** What keeps a scenario from projecting until the user has dealt with it. */
+  left: ScenarioChange[];
+}
+
+/** Resolves to what the save changed in this and the other scenarios, which is
+ * nothing unless an account was added, removed, retyped or re-owned. */
+export function savePlan(plan: Plan): Promise<AccountEffects> {
+  return invoke<AccountEffects>("save_plan", { plan });
+}
+
+/** The open plan after an edit to its accounts, with the settings that depend
+ * on them brought into line, and what that changed. Mirrors `SettledPlan` in
+ * `src-tauri/src/account_changes.rs`. */
+export interface SettledPlan {
+  plan: Plan;
+  changed: string[];
+}
+
+/** The engine's `settle_accounts`, for the plan on screen. `before` is the plan
+ * as last saved. The save does the same to every other scenario. */
+export function settleAccounts(plan: Plan, before: Plan): Promise<SettledPlan> {
+  return invoke<SettledPlan>("settle_accounts", { plan, before });
 }
 
 // Every scenario id here, going out or coming back, is a key: the household's

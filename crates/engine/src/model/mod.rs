@@ -1,4 +1,5 @@
 mod account;
+mod account_changes;
 mod assumptions;
 mod drawdown;
 mod household;
@@ -19,6 +20,7 @@ pub use account::{
     Account, AccountId, AccountKind, AllocationRef, Contribution, ContributionId, ContributionRule,
     EmployerMatch, MatchDestination, MatchTier, OneTimeContribution, PlanType, StepUp,
 };
+pub use account_changes::{settle_accounts, AccountsBefore, Settled};
 pub use assumptions::{Assumptions, SocialSecurityReduction};
 pub use drawdown::{DrawdownPhase, DrawdownPolicy, PhaseRule, PhaseStart, StackEntry, StackSource};
 pub use household::{

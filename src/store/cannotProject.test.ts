@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../fixtures/demo/screens/demo-base.json";
-import { planSummary } from "../test/fixtures";
+import { NO_EFFECTS, planSummary } from "../test/fixtures";
 import type { Plan } from "../types/generated/Plan";
 import type { Presets } from "../types/generated/Presets";
 import type { Projection } from "../types/generated/Projection";
@@ -67,6 +67,7 @@ beforeEach(async () => {
   vi.mocked(api.savePlan).mockImplementation(async (plan) => {
     if (broken.has(plan.id)) throw REASON;
     disk.set(plan.id, plan);
+    return NO_EFFECTS;
   });
   vi.mocked(api.listPlans).mockImplementation(async () =>
     [...disk.values()].map((p) => planSummary(p.id, p.name)),

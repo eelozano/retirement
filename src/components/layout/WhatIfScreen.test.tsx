@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { planSummary } from "../../test/fixtures";
+import { NO_EFFECTS, planSummary } from "../../test/fixtures";
 import type { Plan } from "../../types/generated/Plan";
 import type { Projection } from "../../types/generated/Projection";
 
@@ -225,7 +225,7 @@ describe("save as scenario", () => {
   it("is the one path to disk, and lands on a copy", async () => {
     const copy = { ...structuredClone(plan), id: "spend-less", name: "Spend less" };
     vi.mocked(api.duplicatePlan).mockResolvedValue(copy);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     vi.mocked(api.listPlans).mockResolvedValue([
       planSummary("base-plan", "Base plan"),
       planSummary("spend-less", "Spend less"),

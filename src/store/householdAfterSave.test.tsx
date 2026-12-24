@@ -2,7 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../fixtures/demo/screens/demo-base.json";
 import { RefreshScreen } from "../components/layout/RefreshScreen";
-import { planSummary } from "../test/fixtures";
+import { NO_EFFECTS, planSummary } from "../test/fixtures";
 import type { Household } from "../types/generated/Household";
 import type { Plan } from "../types/generated/Plan";
 import type { Presets } from "../types/generated/Presets";
@@ -117,6 +117,7 @@ beforeEach(async () => {
   vi.mocked(api.savePlan).mockImplementation(async (plan) => {
     plans.set(plan.id, plan);
     households.set(plan.id, written(households.get(plan.id) as Household, plan));
+    return NO_EFFECTS;
   });
   vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
   vi.mocked(api.runProjection).mockResolvedValue(demo.projection);

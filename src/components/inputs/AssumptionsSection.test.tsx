@@ -160,6 +160,51 @@ describe("Investment strategies", () => {
   });
 });
 
+describe("Reinvest leftover cash into (#227)", () => {
+  function reinvestInto(id: string, accounts: { id: string; kind: string }[]) {
+    usePlanStore.setState((s) => {
+      const draft = structuredClone(s.plan) as Plan;
+      draft.accounts = accounts.map((a) => ({
+        ...a,
+        name: `The ${a.id}`,
+      })) as unknown as Plan["accounts"];
+      draft.assumptions.reinvest_into = id;
+      return { plan: draft };
+    });
+  }
+  const select = () =>
+    screen.getByLabelText("Reinvest leftover cash into") as HTMLSelectElement;
+  const shown = () => select().selectedOptions[0]?.text;
+
+  it("shows an account that can't take the money as such, and can be put back to the default", async () => {
+    reinvestInto("roth", [
+      { id: "brokerage", kind: "Taxable" },
+      { id: "roth", kind: "Roth" },
+    ]);
+    render(<AssumptionsSection />);
+    expect(shown()).toBe("The roth (can't receive this money)");
+
+    await userEvent.selectOptions(select(), "Default");
+    expect(usePlanStore.getState().plan?.assumptions.reinvest_into).toBeNull();
+    expect(shown()).toBe("First taxable account (The brokerage)");
+  });
+
+  it("says when the account is gone", () => {
+    reinvestInto("gone", [{ id: "brokerage", kind: "Taxable" }]);
+    render(<AssumptionsSection />);
+    expect(shown()).toBe("An account that was removed");
+  });
+
+  it("names a savings account the plan file chose, which the engine does pay into", () => {
+    reinvestInto("savings", [
+      { id: "brokerage", kind: "Taxable" },
+      { id: "savings", kind: "Savings" },
+    ]);
+    render(<AssumptionsSection />);
+    expect(shown()).toBe("The savings");
+  });
+});
+
 describe("Taxable dividend yield", () => {
   it("starts at zero and stores what is typed as a rate", async () => {
     render(<AssumptionsSection />);

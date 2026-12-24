@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { diagnostics, planSummary } from "../test/fixtures";
+import { diagnostics, NO_EFFECTS, planSummary } from "../test/fixtures";
 import type { MonteCarloConfig } from "../types/generated/MonteCarloConfig";
 import type { MonteCarloResult } from "../types/generated/MonteCarloResult";
 import type { Plan } from "../types/generated/Plan";
@@ -155,7 +155,7 @@ describe("switchScenario", () => {
 
     usePlanStore.setState({ plan: base, projection, scenarios: [] });
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     vi.mocked(api.loadPlanNamed).mockResolvedValue(sellHome);
     vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
 
@@ -214,7 +214,7 @@ describe("promoteToScenario", () => {
 
     usePlanStore.setState({ plan: base, projection, scenarios: [] });
     vi.mocked(api.duplicatePlan).mockResolvedValue(copy);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     vi.mocked(api.listPlans).mockResolvedValue([
       planSummary("base-plan", "Base plan"),
       planSummary("spend-less", "Spend less"),
@@ -246,7 +246,7 @@ describe("promoteToScenario", () => {
 
     usePlanStore.setState({ plan: base, projection, scenarios: [] });
     vi.mocked(api.duplicatePlan).mockResolvedValue(copy);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     vi.mocked(api.listPlans).mockResolvedValue([]);
     vi.mocked(api.runProjection).mockResolvedValue(projection);
     vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
@@ -313,7 +313,7 @@ describe("refreshHousehold", () => {
 
     usePlanStore.setState({ plan: before, projection, scenarios: [] });
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
     vi.mocked(api.refreshHousehold).mockResolvedValue(after);
 
@@ -437,7 +437,7 @@ describe("Monte Carlo decoupling", () => {
       monteCarloPaths: 5000,
     });
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     runMonteCarlo.mockReturnValue(run.promise);
 
     usePlanStore.getState().updatePlan((draft) => {
@@ -473,7 +473,7 @@ describe("Monte Carlo decoupling", () => {
       monteCarloPaths: 5000,
     });
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     runMonteCarlo.mockReturnValue(run.promise);
 
     usePlanStore.getState().updatePlan((draft) => {
@@ -554,7 +554,7 @@ const limits = { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 5000 };
 describe("Monte Carlo run control", () => {
   beforeEach(() => {
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);
   });
 
@@ -875,6 +875,7 @@ describe("changeStorageDir", () => {
     vi.mocked(api.savePlan).mockImplementation(async (plan) => {
       wrote.push(`${inUse}: ${plan.name}`);
       folders[inUse] = plan;
+      return NO_EFFECTS;
     });
     vi.mocked(api.setStorageDir).mockImplementation(async (path) => {
       if (path === inUse) return "unchanged";
@@ -935,7 +936,7 @@ describe("changeStorageDir", () => {
   it("waits for a save already on its way before switching", async () => {
     twoFolders();
     await usePlanStore.getState().init();
-    const saving = deferred<void>();
+    const saving = deferred<api.AccountEffects>();
     vi.mocked(api.savePlan).mockReturnValueOnce(saving.promise);
     rename("Edited before");
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
@@ -944,7 +945,7 @@ describe("changeStorageDir", () => {
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
     expect(api.setStorageDir).not.toHaveBeenCalled();
 
-    saving.resolve();
+    saving.resolve(NO_EFFECTS);
     await change;
     expect(api.setStorageDir).toHaveBeenCalledWith("/new");
     expect(api.savePlan).toHaveBeenCalledTimes(1);

@@ -5,8 +5,8 @@ use ts_rs::TS;
 
 use super::{
     Account, AccountKind, AllocationRef, ContributionRule, DrawdownPhase, DrawdownPolicy,
-    GrowthRule, MatchDestination, PhaseRule, PhaseStart, Plan, PlanType, StackSource,
-    StreamBoundary, StreamDirection, StreamKind, YearMonth,
+    EmployerMatch, GrowthRule, MatchDestination, PhaseRule, PhaseStart, Plan, PlanType,
+    StackSource, StreamBoundary, StreamDirection, StreamKind, YearMonth,
 };
 
 /// Bounds on any date in a plan. `YearMonth::new` asserts the month range,
@@ -529,29 +529,8 @@ fn validate_contributions<'a>(
                 boundary,
             );
         }
-        // Money into an employer's plan comes out of a paycheck from
-        // that employer, so an entry cannot outlive the owner's
-        // retirement. IRAs and HSAs are deliberately left alone: a
-        // spousal IRA on the working spouse's compensation and an HSA
-        // under HDHP coverage are both real after one's own retirement.
-        let needs_employer = matches!(
-            account.plan_type,
-            PlanType::EmployerPlan | PlanType::Plan457b | PlanType::SimpleIra | PlanType::SepIra
-        );
-        if let (true, Some(owner)) = (needs_employer, owner) {
-            let retirement = owner.retirement.month_index();
-            let past_retirement = match &entry.end {
-                StreamBoundary::PlanStart => false,
-                StreamBoundary::PlanEnd | StreamBoundary::AtDeath(_) => true,
-                StreamBoundary::Date(date) => date.month_index() > retirement,
-                StreamBoundary::AtRetirement(other) => plan
-                    .person(other)
-                    .is_some_and(|p| p.retirement.month_index() > retirement),
-                StreamBoundary::AtAge(other, age) => plan
-                    .person(other)
-                    .is_some_and(|p| p.month_at_age(*age).month_index() > retirement),
-            };
-            if past_retirement {
+        if let Some(owner) = owner {
+            if outlives_the_job(plan, account, &entry.end) {
                 errors.push(err(
                     &field("end"),
                     &format!(
@@ -564,6 +543,42 @@ fn validate_contributions<'a>(
     }
 }
 
+/// Whether a contribution to `account` ending at `end` would go on after its
+/// owner retires, on an account where it can't.
+///
+/// Money into an employer's plan comes out of a paycheck from that employer,
+/// so an entry cannot outlive the owner's retirement. IRAs and HSAs are
+/// deliberately left alone: a spousal IRA on the working spouse's compensation
+/// and an HSA under HDHP coverage are both real after one's own retirement.
+pub(super) fn outlives_the_job(plan: &Plan, account: &Account, end: &StreamBoundary) -> bool {
+    let needs_employer = matches!(
+        account.plan_type,
+        PlanType::EmployerPlan | PlanType::Plan457b | PlanType::SimpleIra | PlanType::SepIra
+    );
+    let Some(owner) = plan.person(&account.owner).filter(|_| needs_employer) else {
+        return false;
+    };
+    let retirement = owner.retirement.month_index();
+    match end {
+        StreamBoundary::PlanStart => false,
+        StreamBoundary::PlanEnd | StreamBoundary::AtDeath(_) => true,
+        StreamBoundary::Date(date) => date.month_index() > retirement,
+        StreamBoundary::AtRetirement(other) => plan
+            .person(other)
+            .is_some_and(|p| p.retirement.month_index() > retirement),
+        StreamBoundary::AtAge(other, age) => plan
+            .person(other)
+            .is_some_and(|p| p.month_at_age(*age).month_index() > retirement),
+    }
+}
+
+/// Whether money from outside the plan can go into `account`: only a brokerage
+/// or a savings account, which cap nothing. The same two can take reinvested
+/// cash.
+pub(super) fn takes_outside_money(account: &Account) -> bool {
+    matches!(account.kind, AccountKind::Taxable | AccountKind::Savings)
+}
+
 fn validate_one_time_contributions<'a>(
     plan: &Plan,
     i: usize,
@@ -574,7 +589,6 @@ fn validate_one_time_contributions<'a>(
     // One-time contributions: money from outside the plan. Every account
     // but a brokerage or a savings account caps what can go in each year,
     // and a lump sum held to that cap would silently lose the rest.
-    let takes_outside_money = matches!(account.kind, AccountKind::Taxable | AccountKind::Savings);
     for (j, entry) in account.one_time_contributions.iter().enumerate() {
         let field = |leaf: &str| format!("accounts[{i}].one_time_contributions[{j}].{leaf}");
         // Named in the message when it has a name: "House sale" says
@@ -597,7 +611,7 @@ fn validate_one_time_contributions<'a>(
                 ),
             ));
         }
-        if !takes_outside_money {
+        if !takes_outside_money(account) {
             errors.push(err(
                 &format!("accounts[{i}].one_time_contributions[{j}]"),
                 &format!(
@@ -724,47 +738,47 @@ fn validate_employer_match(
                 ));
             }
         }
-        // A named receiving account (#175) has to be somewhere the
-        // employer could actually pay: one of the same person's employer
-        // plans, of the kind the money goes in as. The kind is the tax
-        // treatment, so a mismatch would quietly turn pre-tax dollars
-        // into Roth ones or the reverse.
-        if let Some(id) = &employer.deposit_into {
-            let field = format!("{field}.deposit_into");
-            let (wanted, label) = match employer.destination {
-                MatchDestination::PreTax => (AccountKind::TraditionalPreTax, "pre-tax"),
-                MatchDestination::Roth => (AccountKind::Roth, "Roth"),
-            };
-            match plan.accounts.iter().find(|a| &a.id == id) {
-                None => errors.push(err(
-                    &field,
-                    &format!(
-                        "\"{}\" pays its employer contributions into an account this plan doesn't have.",
-                        account.name
-                    ),
-                )),
-                Some(target)
-                    if target.owner != account.owner
-                        || target.plan_type != PlanType::EmployerPlan =>
-                {
-                    errors.push(err(
-                        &field,
-                        &format!(
-                            "\"{}\" can't receive the employer contributions from \"{}\" — it has to be one of the same person's employer plans.",
-                            target.name, account.name
-                        ),
-                    ))
-                }
-                Some(target) if target.kind != wanted => errors.push(err(
-                    &field,
-                    &format!(
-                        "\"{}\" puts its employer money in as {label}, but \"{}\" isn't a {label} account.",
-                        account.name, target.name,
-                    ),
-                )),
-                Some(_) => {}
-            }
+        if let Some(problem) = deposit_problem(plan, account, employer) {
+            errors.push(err(&format!("{field}.deposit_into"), &problem));
         }
+    }
+}
+
+/// Why the account `employer` names can't take the money it adds for
+/// `account`, if it names one.
+///
+/// A named receiving account (#175) has to be somewhere the employer could
+/// actually pay: one of the same person's employer plans, of the kind the
+/// money goes in as. The kind is the tax treatment, so a mismatch would
+/// quietly turn pre-tax dollars into Roth ones or the reverse.
+pub(super) fn deposit_problem(
+    plan: &Plan,
+    account: &Account,
+    employer: &EmployerMatch,
+) -> Option<String> {
+    let id = employer.deposit_into.as_ref()?;
+    let (wanted, label) = match employer.destination {
+        MatchDestination::PreTax => (AccountKind::TraditionalPreTax, "pre-tax"),
+        MatchDestination::Roth => (AccountKind::Roth, "Roth"),
+    };
+    match plan.accounts.iter().find(|a| &a.id == id) {
+        None => Some(format!(
+            "\"{}\" pays its employer contributions into an account this plan doesn't have.",
+            account.name
+        )),
+        Some(target)
+            if target.owner != account.owner || target.plan_type != PlanType::EmployerPlan =>
+        {
+            Some(format!(
+                "\"{}\" can't receive the employer contributions from \"{}\" — it has to be one of the same person's employer plans.",
+                target.name, account.name
+            ))
+        }
+        Some(target) if target.kind != wanted => Some(format!(
+            "\"{}\" puts its employer money in as {label}, but \"{}\" isn't a {label} account.",
+            account.name, target.name,
+        )),
+        Some(_) => None,
     }
 }
 
@@ -1065,29 +1079,8 @@ fn validate_assumptions(plan: &Plan, errors: &mut Vec<ValidationError>) {
             ));
         }
     }
-    if let Some(id) = &plan.assumptions.reinvest_into {
-        match plan.accounts.iter().find(|a| &a.id == id) {
-            None => errors.push(err(
-                "assumptions.reinvest_into",
-                "The reinvestment destination doesn't match any account on this plan.",
-            )),
-            // Taxable and Savings are the two kinds with no statutory cap
-            // and no pre-tax character to protect: reinvesting into any
-            // other kind would either violate its contribution limit or
-            // quietly convert already-taxed cash into pre-tax dollars.
-            Some(account)
-                if !matches!(account.kind, AccountKind::Taxable | AccountKind::Savings) =>
-            {
-                errors.push(err(
-                    "assumptions.reinvest_into",
-                    &format!(
-                        "\"{}\" isn't a taxable or savings account, so it can't receive reinvested cash.",
-                        account.name
-                    ),
-                ))
-            }
-            Some(_) => {}
-        }
+    if let Some(problem) = reinvest_problem(plan) {
+        errors.push(err("assumptions.reinvest_into", &problem));
     }
     if let Some(from) = &plan.assumptions.sweep_surplus_from {
         check_when(
@@ -1098,6 +1091,26 @@ fn validate_assumptions(plan: &Plan, errors: &mut Vec<ValidationError>) {
             "The \"Invest leftover cash from\" date",
             from,
         );
+    }
+}
+
+/// Why the account named for reinvested cash can't take it, if one is named.
+///
+/// Taxable and Savings are the two kinds with no statutory cap and no pre-tax
+/// character to protect: reinvesting into any other kind would either violate
+/// its contribution limit or quietly convert already-taxed cash into pre-tax
+/// dollars.
+pub(super) fn reinvest_problem(plan: &Plan) -> Option<String> {
+    let id = plan.assumptions.reinvest_into.as_ref()?;
+    match plan.accounts.iter().find(|a| &a.id == id) {
+        None => {
+            Some("The reinvestment destination doesn't match any account on this plan.".to_string())
+        }
+        Some(account) if !takes_outside_money(account) => Some(format!(
+            "\"{}\" isn't a taxable or savings account, so it can't receive reinvested cash.",
+            account.name
+        )),
+        Some(_) => None,
     }
 }
 

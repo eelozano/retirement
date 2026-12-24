@@ -17,6 +17,7 @@ use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::account_changes::{settle_open, AccountEffects, SettledPlan};
 use crate::opened::{key, ScenarioRef, Session};
 use crate::{migrate, refresh, settings, storage, tax_figures};
 
@@ -375,6 +376,8 @@ pub fn create_sample_plan(
 ///
 /// Off the main thread, where a disk that stops answering would freeze the
 /// app and even Cmd+Q with it (#249). The frontend sends one save at a time.
+///
+/// Returns what an edit to an account changed in other settings, by scenario.
 #[tauri::command(async)]
 pub fn save_plan(
     app: tauri::AppHandle,
@@ -382,13 +385,21 @@ pub fn save_plan(
     session: tauri::State<Session>,
     writes: tauri::State<HouseholdWrites>,
     plan: Plan,
-) -> Result<(), String> {
+) -> Result<AccountEffects, String> {
     require_valid(&plan)?;
     let base = plans_base_dir(&app)?;
     let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
     let at = session.at(&plan.id);
     state.snapshot_before_change(&base, &at)?;
     storage::save_plan_at(&base, &at, &plan)
+}
+
+/// Brings the open plan's own settings into line with an edit to its
+/// accounts, before it is projected and saved. `before` is the plan as last
+/// saved. See `engine::model::settle_accounts`.
+#[tauri::command]
+pub fn settle_accounts(plan: Plan, before: Plan) -> SettledPlan {
+    settle_open(plan, &before)
 }
 
 /// One row of the scenario switcher: the scenario, and the household whose

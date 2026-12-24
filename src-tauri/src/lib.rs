@@ -1,3 +1,4 @@
+mod account_changes;
 mod commands;
 mod migrate;
 mod opened;
@@ -40,6 +41,7 @@ pub fn run() {
             commands::create_sample_plan,
             commands::load_plan_named,
             commands::save_plan,
+            commands::settle_accounts,
             commands::list_plans,
             commands::list_ignored_files,
             commands::list_unreadable_files,
