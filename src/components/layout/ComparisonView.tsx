@@ -29,6 +29,8 @@ export function ComparisonView() {
   const activePlan = usePlanStore((s) => s.plan);
   const realDollars = usePlanStore((s) => s.realDollars);
   const monteCarloPaths = usePlanStore((s) => s.monteCarloPaths);
+  const taxFigures = usePlanStore((s) => s.taxFiguresRevision);
+  const household = usePlanStore((s) => s.householdRevision);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [results, setResults] = useState<ScenarioResult[]>([]);
@@ -37,25 +39,28 @@ export function ComparisonView() {
 
   const [showBand, setShowBand] = useState(false);
 
-  // The active plan's own revision: its object identity, which the store
-  // replaces on every edit. Others cannot change while this screen is up.
+  // A number for each plan object, to tell one version of the active plan from
+  // the next: the store replaces the object on every edit.
   const revisions = useRef(new WeakMap<Plan, number>());
   const nextRevision = useRef(0);
-  let activeRevision = 0;
-  if (activePlan) {
-    let revision = revisions.current.get(activePlan);
+  const revisionOf = (plan: Plan) => {
+    let revision = revisions.current.get(plan);
     if (revision === undefined) {
       revision = ++nextRevision.current;
-      revisions.current.set(activePlan, revision);
+      revisions.current.set(plan, revision);
     }
-    activeRevision = revision;
-  }
+    return revision;
+  };
   const activeId = activePlan?.id;
-  // What a scenario's Monte Carlo answer is found by. Only the active plan can
-  // be edited; every other scenario is read from disk and cannot change while
-  // this screen is up, so revision 0 stands for "unchanging" rather than being
-  // tracked per plan.
-  const keyFor = (id: string) => `${id}:${id === activeId ? activeRevision : 0}`;
+  // What a scenario's Monte Carlo answer is found by. It goes by the plan that
+  // was loaded, which is the one the run is given, not by what the store holds
+  // now: the two differ until the reload lands. The others are read from disk,
+  // where a new scenario can take a deleted one's id, so they go by their
+  // contents.
+  const keyFor = (r: ScenarioResult) =>
+    r.id === activeId
+      ? `${r.id}:${revisionOf(r.plan)}`
+      : `${r.id}:${JSON.stringify(r.plan)}`;
 
   // Default to the active scenario plus as many others as fit the cap —
   // set once when scenarios first arrive, not on every list refresh, so a
@@ -81,6 +86,7 @@ export function ComparisonView() {
     [comparedKey],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: nothing here reads `taxFigures` or `household`, but every projection is worked out under the figures, and the other scenarios are read again when their file is rewritten.
   useEffect(() => {
     if (!activePlan || compared.length === 0) return;
     let cancelled = false;
@@ -117,7 +123,7 @@ export function ComparisonView() {
     return () => {
       cancelled = true;
     };
-  }, [activePlan, compared]);
+  }, [activePlan, compared, taxFigures, household]);
 
   const projectable = results.filter((r) => r.projection);
 
@@ -126,10 +132,13 @@ export function ComparisonView() {
   // behind seconds of sampling. Answers are kept per scenario, so ticking a
   // fifth runs that one only.
   const batch = useMonteCarloBatch(
-    projectable.map((r) => ({ key: keyFor(r.id), plan: r.plan })),
+    projectable.map((r) => ({ key: keyFor(r), plan: r.plan })),
     !loading,
   );
-  const monteCarloFor = (id: string) => batch.result(keyFor(id));
+  const monteCarloFor = (id: string) => {
+    const scenario = projectable.find((r) => r.id === id);
+    return scenario ? batch.result(keyFor(scenario)) : null;
+  };
 
   if (!activePlan) return null;
 

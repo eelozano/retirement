@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { loadPlanNamed, type PlanSummary } from "../../lib/api";
 import { changeSummary, scenarioChanges } from "../../lib/scenarioDiff";
+import { usePlanStore } from "../../store/planStore";
 import type { Plan } from "../../types/generated/Plan";
 
 // What a scenario changes, under its name in the scenario list (#191): one
@@ -12,7 +13,8 @@ import type { Plan } from "../../types/generated/Plan";
  * Every listed scenario's plan, by id: the active one from the store, so an
  * edit shows up as it is typed, and the rest from disk. Reloaded when the
  * list or the active scenario changes — switching flushes the outgoing
- * scenario's pending save first, so what loads is what was last edited.
+ * scenario's pending save first, so what loads is what was last edited — and
+ * when the household file is rewritten (#247).
  * A scenario that fails to load is left out, and its row shows no summary.
  */
 export function useScenarioPlans(
@@ -21,7 +23,9 @@ export function useScenarioPlans(
 ): (id: string) => Plan | undefined {
   const [loaded, setLoaded] = useState<Record<string, Plan>>({});
   const activeId = active?.id ?? null;
+  const household = usePlanStore((s) => s.householdRevision);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: nothing here reads `household`, but it says the files have been rewritten.
   useEffect(() => {
     let cancelled = false;
     const others = scenarios.filter((s) => s.id !== activeId);
@@ -39,7 +43,7 @@ export function useScenarioPlans(
     return () => {
       cancelled = true;
     };
-  }, [scenarios, activeId]);
+  }, [scenarios, activeId, household]);
 
   return (id) => (active && id === activeId ? active : loaded[id]);
 }

@@ -178,6 +178,15 @@ interface PlanStore {
   monteCarloStale: boolean;
   /** The run in flight, or null. Progress ticks update it in place. */
   monteCarloRun: MonteCarloRun | null;
+  /** Goes up when the tax figures change. No plan changes with them, so
+   * whatever keeps an answer worked out from a plan has to go by this too
+   * (#247). */
+  taxFiguresRevision: number;
+  /** Goes up when a household file is rewritten in a way that reaches more
+   * than the plan on screen: a restore, a balance refresh, or a save that
+   * changed what the household's scenarios share. Whatever keeps something
+   * read from the other scenarios, or worked out from it, reads them again. */
+  householdRevision: number;
   /** What else went wrong, for the shell's banner. A plan that can't project
    * says so in `projectionError`. */
   error: string | null;
@@ -301,6 +310,27 @@ function accountsDiffer(a: Plan, b: Plan): boolean {
   const facts = (plan: Plan) =>
     JSON.stringify(plan.accounts.map((x) => [x.id, x.owner, x.kind, x.plan_type]));
   return facts(a) !== facts(b);
+}
+
+/** What a save writes for the whole household rather than for its scenario
+ * alone. Named by what is left out, so that a new field counts until it is
+ * known to be the scenario's own. */
+function householdFacts(plan: Plan): string {
+  return JSON.stringify([
+    plan.sample,
+    plan.sim_config.start,
+    plan.people.map(({ retirement, life_expectancy_age, ...fact }) => fact),
+    plan.accounts.map(
+      ({ contributions, one_time_contributions, employer_match, rule_of_55, ...fact }) =>
+        fact,
+    ),
+    plan.social_security.map(({ claiming_age, cola_override, ...fact }) => fact),
+  ]);
+}
+
+/** To set along with whatever follows a rewrite of a household file. */
+function rewritten(get: GetState): Pick<PlanStore, "householdRevision"> {
+  return { householdRevision: get().householdRevision + 1 };
 }
 
 /** `more` added to `soFar`: a change said before gets the new scenarios. */
@@ -455,7 +485,9 @@ function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> 
     try {
       await previous;
       const effects = await savePlan(plan);
-      if (stored?.id === plan.id) stored = plan;
+      const was = stored?.id === plan.id ? stored : null;
+      if (was) stored = plan;
+      if (!was || householdFacts(was) !== householdFacts(plan)) set(rewritten(get));
       tellEffects(set, get, effects);
       void dropWhatIsPutRight(set, get);
     } catch (e) {
@@ -492,6 +524,18 @@ async function project(
   } catch (e) {
     return { projection: null, projectionError: String(e) };
   }
+}
+
+/** What to set for a projection begun under the `figures` revision, once
+ * whatever was waited for with it is done. Nothing if the tax figures have
+ * changed since: `taxFiguresChanged` projects the plan again, and this must not
+ * land over that. */
+function projectedUnder(
+  get: GetState,
+  figures: number,
+  projected: Awaited<ReturnType<typeof project>>,
+): Partial<PlanStore> {
+  return get().taxFiguresRevision === figures ? { ...projected, projecting: false } : {};
 }
 
 /** Reads the household again after a save, which may have re-dated a balance
@@ -536,6 +580,7 @@ async function projectAndSave(
   // many paths the user has asked for. The previous success rate stays on
   // screen until the new one lands.
   if (!onDemand(get())) void startMonteCarlo(set, get, plan);
+  const figures = get().taxFiguresRevision;
   const [projected, unsaved] = await Promise.all([
     project(plan),
     saveState === "waiting" ? save(set, get, plan) : null,
@@ -543,7 +588,7 @@ async function projectAndSave(
   // Another edit, or another plan, has its own results on the way.
   if (get().plan !== plan) return;
   const kept = keepError ? get().error : null;
-  set({ ...projected, projecting: false, error: unsaved ?? kept });
+  set({ ...projectedUnder(get, figures, projected), error: unsaved ?? kept });
 }
 
 /** Resolves once something that should take milliseconds must be stuck. */
@@ -778,6 +823,7 @@ function onDemand(state: PlanStore): boolean {
 async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promise<void> {
   const n_paths = get().monteCarloPaths;
   if (n_paths === null) return;
+  const figures = get().taxFiguresRevision;
   const ending = await planRunner.start(
     [plan],
     { n_paths, seed: get().monteCarloSeed },
@@ -794,6 +840,13 @@ async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promis
     // race. Either way what is on screen is not what was asked for, so say so
     // rather than leave a figure looking current.
     set({ monteCarloStale: get().monteCarlo !== null, monteCarloRun: null });
+    return;
+  }
+
+  // It can finish before a cancel reaches it, with an answer for tax figures
+  // that are no longer in force.
+  if (get().taxFiguresRevision !== figures) {
+    set({ monteCarloRun: null });
     return;
   }
 
@@ -900,12 +953,13 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
     .catch(() => {});
   // Recorded even if it turns out not to project: the shell opens on such a
   // scenario, so the next launch can still fix it or switch away.
+  const figures = get().taxFiguresRevision;
   const [projected] = await Promise.all([
     project(plan),
     setActivePlan(plan.id).catch(() => {}),
   ]);
   // An edit or another switch made meanwhile brings its own results.
-  if (get().plan === plan) set({ ...projected, projecting: false });
+  if (get().plan === plan) set(projectedUnder(get, figures, projected));
 }
 
 export const usePlanStore = create<PlanStore>((set, get) => ({
@@ -924,6 +978,8 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   monteCarloSeed: INITIAL_MC_SEED,
   monteCarloStale: false,
   monteCarloRun: null,
+  taxFiguresRevision: 0,
+  householdRevision: 0,
   error: null,
   saveState: "saved",
   accountEffects: null,
@@ -1005,7 +1061,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       if (!itsOwn) {
         await besideThePlan(async () => {
           await restoreUnreadableFileApi(file, timestamp);
-          set({ error: null, scenarios: await listPlans() });
+          set({ error: null, scenarios: await listPlans(), ...rewritten(get) });
         });
         return;
       }
@@ -1017,7 +1073,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
         let restored: Plan | null = null;
         try {
           const scenarios = await listPlans();
-          set({ scenarios });
+          set({ scenarios, ...rewritten(get) });
           // One branched since the snapshot is not in it.
           const next =
             scenarios.find((s) => s.id === plan.id) ??
@@ -1114,16 +1170,25 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   },
 
   taxFiguresChanged: async () => {
-    const presets = await getPresets();
-    set({ presets });
-    const plan = get().plan;
-    if (!plan) return;
-    if (onDemand(get())) {
+    // Before anything is awaited: what is computed from here on has the new
+    // figures, and nothing from before may pass for current. The Plan run goes
+    // first so that the screens that wait for its slot see it taken.
+    set({ taxFiguresRevision: get().taxFiguresRevision + 1 });
+    const running = get().plan;
+    if (running && onDemand(get())) {
       set({ monteCarloStale: true });
       get().cancelMonteCarlo();
-    } else {
-      void startMonteCarlo(set, get, plan);
+    } else if (running) {
+      void startMonteCarlo(set, get, running);
     }
+    try {
+      set({ presets: await getPresets() });
+    } catch {
+      // The old presets stay. The plan is still projected, which whatever was
+      // projecting it under the old figures now leaves to this.
+    }
+    const plan = get().plan;
+    if (!plan) return;
     set({ projecting: true });
     const projected = await project(plan);
     // Dropped if an edit or a switch landed meanwhile; that run has the new
@@ -1244,7 +1309,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
           ...request,
           scenario_id: current.id,
         });
-        set({ error: null });
+        set({ error: null, ...rewritten(get) });
         // `activate` re-fetches the household, so the as-of cue and the
         // Accounts pane's per-account dates land on the new ledger.
         await openReplacement(set, get, late, refreshed);
@@ -1273,7 +1338,8 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
         // household restores its scenario *list* too, so one branched since
         // the snapshot is gone and one deleted since is back.
         // What edits to accounts had changed is as it was, too.
-        set({ scenarios: await listPlans(), accountEffects: null });
+        const scenarios = await listPlans();
+        set({ scenarios, accountEffects: null, ...rewritten(get) });
         await openReplacement(set, get, late, restored);
       });
     } catch (e) {

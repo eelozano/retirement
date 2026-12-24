@@ -166,6 +166,7 @@ export function WhatIfScreen() {
   const baseMonteCarloStale = usePlanStore((s) => s.monteCarloStale);
   const realDollars = usePlanStore((s) => s.realDollars);
   const monteCarloPaths = usePlanStore((s) => s.monteCarloPaths);
+  const taxFigures = usePlanStore((s) => s.taxFiguresRevision);
   const rerollSeed = usePlanStore((s) => s.rerollSeed);
   const runMonteCarloNow = usePlanStore((s) => s.runMonteCarloNow);
   const promoteToScenario = usePlanStore((s) => s.promoteToScenario);
@@ -239,6 +240,7 @@ export function WhatIfScreen() {
   // Deterministic first and on its own: it is milliseconds of work where the
   // Monte Carlo pair is seconds, and the table's four left-hand columns
   // should not wait behind the three on the right.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: nothing here reads `taxFigures`, but the draft is projected under them.
   useEffect(() => {
     if (!draftPlan) return;
     let cancelled = false;
@@ -266,7 +268,7 @@ export function WhatIfScreen() {
     return () => {
       cancelled = true;
     };
-  }, [draftPlan]);
+  }, [draftPlan, taxFigures]);
 
   // At rest the draft *is* the saved plan: both columns read the store's own
   // result, and the sandbox costs nothing until a knob moves.

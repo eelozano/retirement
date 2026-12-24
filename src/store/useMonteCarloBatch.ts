@@ -16,7 +16,8 @@ import { usePlanStore } from "./planStore";
 //
 // Path count, seed and limits come from the store, because they are the app's
 // one setting: every plan on a screen is measured at the same seed, so the
-// differences between them mean something.
+// differences between them mean something. So does the revision of the tax
+// figures, which every answer depends on and no plan shows.
 
 /** How many answers to keep. Going back to an earlier selection or slider
  * position should show the answer it already has, but a long session should
@@ -80,6 +81,7 @@ export function useMonteCarloBatch(
   const limits = usePlanStore((s) => s.monteCarloLimits);
   const seed = usePlanStore((s) => s.monteCarloSeed);
   const waiting = usePlanStore((s) => s.monteCarloRun !== null);
+  const taxFigures = usePlanStore((s) => s.taxFiguresRevision);
 
   const [runner] = useState(createMonteCarloRunner);
   const [remembered, setRemembered] = useState<ReadonlyMap<string, RunOutcome>>(
@@ -93,10 +95,10 @@ export function useMonteCarloBatch(
   const [runToken, setRunToken] = useState(0);
   const consumedToken = useRef(0);
 
-  // An answer is only reusable at the same seed and path count.
+  // An answer is only reusable at the same seed, path count and tax figures.
   const storedKey = useCallback(
-    (key: string) => `${key}:${seed}:${paths ?? 0}`,
-    [seed, paths],
+    (key: string) => `${key}:${seed}:${paths ?? 0}:${taxFigures}`,
+    [seed, paths, taxFigures],
   );
 
   // Screens rebuild their job lists on every render. The joined keys are what
