@@ -15,11 +15,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use engine::model::{decompose, empty_household, Household, HouseholdFile, Plan};
 
+use crate::storage::Problem;
 use crate::{settings, storage, tax_figures};
 
 /// Copy every `*.json` plan file from a legacy plans directory into
@@ -102,9 +104,10 @@ pub enum StorageChange {
 /// a plan, so there is something to stay with. Otherwise (#242), it is
 /// opened, and the app names the files and offers their snapshots.
 ///
-/// A folder with plan files directly in it and none in `plans/` is refused,
-/// with what to do about it (#300): copying into it would put the current
-/// plans inside what is likely a backup from an earlier version.
+/// Two kinds of folder are refused, with what to do about them (#300): a
+/// backup that was never finished, and one that holds plan files, or what may
+/// be, outside `plans/` with none in it. Copying into that would put the
+/// current plans inside what is likely a backup from an earlier version.
 ///
 /// The setting is written last. If anything fails before that, the app still
 /// points at the old folder and what the copy did is undone: left behind,
@@ -118,10 +121,23 @@ pub fn change_storage_dir(
     // The chosen folder may not exist yet, and a path has to exist to be
     // resolved.
     fs::create_dir_all(new_base).map_err(|e| format!("creating {}: {e}", new_base.display()))?;
+    let marker = new_base.join(storage::UNFINISHED_MARKER);
+    if marker
+        .try_exists()
+        .map_err(|e| format!("reading {}: {e}", marker.display()))?
+    {
+        return Err(format!(
+            "{} is a backup that wasn't finished, so plans may be missing from it. Nothing was \
+             changed. Choose another backup. To open what is in this one anyway, delete the file \
+             “{}” from it first.",
+            new_base.display(),
+            storage::UNFINISHED_MARKER
+        ));
+    }
     // Ahead of the folder already in use: an earlier version pointed at its
     // own backup stayed pointed at it.
-    if plans_outside_plans_folder(new_base) {
-        return Err(how_to_open(new_base));
+    if let Some(why) = refuse_outside_plans_folder(new_base) {
+        return Err(why);
     }
     if is_same_dir(old_base, new_base) {
         return Ok(StorageChange::Unchanged);
@@ -156,27 +172,105 @@ pub fn change_storage_dir(
     }
 }
 
-/// Whether `dir` has plan files directly in it and none in `plans/`, where
-/// the app looks. That is a backup as earlier versions wrote it (#300), or a
-/// `plans` folder itself.
+/// Why `dir` is refused for what it holds outside `plans/`, where the app
+/// looks, when `plans/` holds no plan file. Plan files directly in it are a
+/// backup as earlier versions wrote it (#300), or a `plans` folder itself.
 ///
 /// It goes by what is in the files, so other YAML doesn't count, and by the
 /// snapshots too, which still tell when the plan files are gone or damaged.
-fn plans_outside_plans_folder(dir: &Path) -> bool {
-    let is_plan =
-        |path: &PathBuf| storage::load_household_file(path).is_ok() || read_v1(path).is_some();
-    let holds_one = |dir: &Path| storage::yaml_files(dir).is_ok_and(|f| f.iter().any(is_plan));
-    let kept_one = |kind: &&str| {
-        let entries = fs::read_dir(dir.join(kind)).into_iter().flatten();
-        entries.flatten().any(|entry| holds_one(&entry.path()))
+/// What can't be told apart is refused as well: taking it for an empty folder
+/// would copy the current plans into it.
+fn refuse_outside_plans_folder(dir: &Path) -> Option<String> {
+    if !storage::household_file_paths(dir).is_ok_and(|files| files.is_empty()) {
+        return None;
+    }
+    let mut unsure = None;
+    let mut holds_plan = |files: Result<Vec<PathBuf>, String>| {
+        let mut found = false;
+        match files {
+            Err(why) => {
+                unsure.get_or_insert(why);
+            }
+            Ok(files) => {
+                for file in files.iter().filter(|f| !f.is_dir()) {
+                    match is_plan(file) {
+                        Ok(is) => found |= is,
+                        Err(why) => {
+                            unsure.get_or_insert(why);
+                        }
+                    }
+                }
+            }
+        }
+        found
     };
-    storage::household_file_paths(dir).is_ok_and(|files| files.is_empty())
-        && (holds_one(dir) || storage::KEPT_BY_ID.iter().any(kept_one))
+    let at_top = holds_plan(storage::yaml_files(dir));
+    let kept: Vec<&str> = storage::KEPT_BY_ID
+        .into_iter()
+        .filter(|kind| holds_plan(kept_files(&dir.join(kind))))
+        .collect();
+    // A file that can't be read may hold more than its snapshots do, so that
+    // is said before any steps for bringing one back.
+    match unsure {
+        Some(why) if !at_top => Some(format!(
+            "Not everything in {} can be read, so nothing was changed: {why}.",
+            dir.display()
+        )),
+        _ => (at_top || !kept.is_empty()).then(|| how_to_open(dir, at_top, &kept)),
+    }
 }
 
-/// What to do about a folder `plans_outside_plans_folder` picks out. Nothing
+/// Whether a YAML file outside `plans/` is a plan file, `Err` with why when
+/// that can't be told.
+fn is_plan(path: &Path) -> Result<bool, String> {
+    // A link to nowhere holds nothing.
+    if matches!(fs::metadata(path), Err(e) if e.kind() == ErrorKind::NotFound) {
+        return Ok(false);
+    }
+    match storage::parse_household_file(path) {
+        Ok(_) => Ok(true),
+        Err(why) => match why.problem {
+            Problem::Damaged => Ok(read_v1(path).is_some()),
+            Problem::NoAccess => Err(format!("{} can't be read ({})", path.display(), why.reason)),
+            // Other apps number their schemas too.
+            Problem::NewerVersion => {
+                let ours = fs::read_to_string(path)
+                    .is_ok_and(|yaml| yaml.lines().any(|line| line.starts_with("scenarios:")));
+                if ours {
+                    Err(format!(
+                        "{} was saved by a newer version of the app",
+                        path.display()
+                    ))
+                } else {
+                    Ok(false)
+                }
+            }
+        },
+    }
+}
+
+/// The YAML files in one of `storage::KEPT_BY_ID`: a folder per household.
+fn kept_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let failed = |e: std::io::Error| format!("reading {}: {e}", dir.display());
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(failed(e)),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(failed)?;
+        if entry.file_type().map_err(failed)?.is_dir() {
+            files.extend(storage::yaml_files(&entry.path())?);
+        }
+    }
+    Ok(files)
+}
+
+/// What to do about a folder with plans outside `plans/`: `at_top` when some
+/// are directly in it, and `kept` naming its folders that hold others. Nothing
 /// is moved for the user: a backup stays as it was written.
-fn how_to_open(dir: &Path) -> String {
+fn how_to_open(dir: &Path, at_top: bool, kept: &[&str]) -> String {
     let has_figures = tax_figures::path(dir).exists();
     let chosen = dir.display();
     let is_plans = dir
@@ -196,22 +290,40 @@ fn how_to_open(dir: &Path) -> String {
         );
     }
     let mut steps = vec![
-        "Make a new, empty folder.",
-        "Copy this folder into it, and rename the copy to “plans”.",
+        "Make a new, empty folder.".to_string(),
+        "Copy this folder into it, and rename the copy to “plans”.".to_string(),
     ];
     if has_figures {
-        steps.push("Move tax-figures.yaml from “plans” up into the new folder.");
+        steps.push("Move tax-figures.yaml from “plans” up into the new folder.".to_string());
     }
-    steps.push("Choose the new folder.");
+    if let Some(history) = kept.first().filter(|_| !at_top) {
+        steps.push(format!(
+            "No plan file here opens, so bring one back: in “plans”, press Command-Shift-Period \
+             to see hidden files and open {history}. For each household you want, copy the \
+             newest file from its folder into “plans” and name it after that folder, ending \
+             in .yaml."
+        ));
+    }
+    steps.push("Choose the new folder.".to_string());
     let steps: String = steps
         .iter()
         .enumerate()
         .map(|(i, step)| format!("\n{}. {step}", i + 1))
         .collect();
+    let hidden = match kept {
+        [] => String::new(),
+        [one] => format!("the hidden {one} folder"),
+        many => format!("the hidden {} folders", many.join(" and ")),
+    };
+    let to_move = match (at_top, hidden.is_empty()) {
+        (true, true) => "those files".to_string(),
+        (true, false) => format!("those files and {hidden}"),
+        (false, _) => hidden,
+    };
     format!(
-        "The plan files in {chosen} aren't in a folder named “plans”, which is where the app \
+        "The plans in {chosen} aren't in a folder named “plans”, which is where the app \
          looks. A backup from an earlier version of the app is like this. Nothing was \
-         changed. To restore it:{steps}"
+         changed. To restore it:{steps}\nTo keep plans here instead, move {to_move} out first."
     )
 }
 
@@ -1328,6 +1440,168 @@ mod tests {
             )),
             "{error}"
         );
+    }
+
+    /// Choosing `folder` while `path` can't be read is refused, and nothing
+    /// is written.
+    #[cfg(unix)]
+    fn assert_refused_unread(app: &Move, folder: &Path, path: &Path) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let before = (contents(&app.root.0), contents(folder), tree(folder));
+        let was = fs::metadata(path).unwrap().permissions();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let result = app.to(folder);
+
+        fs::set_permissions(path, was).unwrap();
+        let error = result.unwrap_err();
+        assert_eq!(
+            (contents(&app.root.0), contents(folder), tree(folder)),
+            before,
+            "{error}"
+        );
+        assert_eq!(app.in_use(), app.old);
+        error
+    }
+
+    /// A drive on its way out must not make a backup look like an empty
+    /// folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_may_be_a_backup_but_cannot_be_read_is_refused() {
+        let from = Move::new("backup-unread-from");
+        let app = Move::new("backup-unread");
+        let backup = earlier_backup_of(&from);
+        let history = backup.join(".history");
+        let file = backup.join("base-plan.yaml");
+
+        // With the snapshots beside it, and as the only thing to go by.
+        let error = assert_refused_unread(&app, &backup, &file);
+        assert!(error.contains("base-plan.yaml can't be read"), "{error}");
+        let kept = from.root.0.join("kept aside");
+        fs::rename(&history, &kept).unwrap();
+        let error = assert_refused_unread(&app, &backup, &file);
+        assert!(error.contains("base-plan.yaml can't be read"), "{error}");
+
+        // Only snapshots left, and they or their folder can't be read.
+        fs::rename(&kept, &history).unwrap();
+        fs::remove_file(&file).unwrap();
+        let household = history.join("base-plan");
+        let snapshot = storage::yaml_files(&household).unwrap().remove(0);
+        for path in [&snapshot, &household, &history] {
+            assert_refused_unread(&app, &backup, path);
+        }
+    }
+
+    #[test]
+    fn a_folder_of_plans_from_a_newer_version_is_refused() {
+        let from = Move::new("backup-newer-from");
+        let app = Move::new("backup-newer");
+        let backup = earlier_backup_of(&from);
+        fs::remove_dir_all(backup.join(".history")).unwrap();
+        let file = backup.join("base-plan.yaml");
+        let yaml = fs::read_to_string(&file).unwrap();
+        fs::write(
+            &file,
+            yaml.replacen("schema_version: 2", "schema_version: 3", 1),
+        )
+        .unwrap();
+
+        let error = assert_refused(&app, &backup);
+
+        assert!(error.contains("newer version"), "{error}");
+    }
+
+    #[test]
+    fn the_refusal_says_how_to_keep_plans_there_instead() {
+        let from = Move::new("backup-keep-from");
+        let app = Move::new("backup-keep");
+        let backup = earlier_backup_of(&from);
+        let error = assert_refused(&app, &backup);
+        assert!(error.contains("To keep plans here instead"), "{error}");
+        assert!(error.contains(".history"), "{error}");
+
+        fs::remove_file(backup.join("base-plan.yaml")).unwrap();
+        fs::remove_file(backup.join("base-plan.yaml.bak")).ok();
+        fs::remove_dir_all(backup.join(".history")).unwrap();
+
+        assert_eq!(app.to(&backup).unwrap(), StorageChange::Copied);
+    }
+
+    /// With no plan file that opens, the plain steps would leave a folder
+    /// the app either refuses or copies the current plans into.
+    #[test]
+    fn an_earlier_backup_with_only_snapshots_to_go_by_says_how_to_use_one() {
+        for damaged in [true, false] {
+            let from = Move::new("backup-lost-from");
+            let app = Move::new("backup-lost");
+            let backup = earlier_backup_of(&from);
+            let file = backup.join("base-plan.yaml");
+            if damaged {
+                fs::write(&file, "torn").unwrap();
+            } else {
+                fs::remove_file(&file).unwrap();
+            }
+
+            let error = assert_refused(&app, &backup);
+            assert!(error.contains("copy the newest file"), "{error}");
+
+            // As told.
+            let new = app.root.0.join("Restored");
+            for (path, bytes) in contents(&backup) {
+                let copy = storage::plans_dir(&new).join(path.strip_prefix(&backup).unwrap());
+                fs::create_dir_all(copy.parent().unwrap()).unwrap();
+                fs::write(copy, bytes).unwrap();
+            }
+            let plans = storage::plans_dir(&new);
+            fs::rename(plans.join(tax_figures::FILE_NAME), tax_figures::path(&new)).unwrap();
+            let newest = storage::yaml_files(&plans.join(".history/base-plan"))
+                .unwrap()
+                .pop()
+                .unwrap();
+            fs::copy(newest, plans.join("base-plan.yaml")).unwrap();
+
+            assert_restores(&app, &from, &new);
+        }
+    }
+
+    /// An export the app was killed in the middle of, or couldn't clear away:
+    /// renamed by hand or not, restoring from it could lose plans.
+    #[cfg(unix)]
+    #[test]
+    fn an_unfinished_backup_is_refused_whatever_it_is_called() {
+        let from = Move::new("backup-unfinished-from");
+        let stuck = storage::plans_dir(&from.old).join("stuck.yaml");
+        std::os::unix::fs::symlink("gone", &stuck).unwrap();
+        let drive = from.root.0.join("Drive");
+        fs::create_dir_all(&drive).unwrap();
+        storage::export_discarding(&from.old, &drive, |_| {}).unwrap_err();
+        let left = fs::read_dir(&drive)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert!(left.to_string_lossy().ends_with(" (unfinished)"));
+        let renamed = drive.join("Retirement Planner Backup");
+
+        for app in [
+            empty_app("backup-unfinished-empty"),
+            Move::new("backup-unfinished"),
+        ] {
+            let error = assert_refused(&app, &left);
+            assert!(error.contains("wasn't finished"), "{error}");
+            fs::rename(&left, &renamed).unwrap();
+            let error = assert_refused(&app, &renamed);
+            assert!(error.contains("wasn't finished"), "{error}");
+            fs::rename(&renamed, &left).unwrap();
+        }
+
+        // Stopped before a single plan file, it is still not an empty folder.
+        let bare = drive.join("Bare");
+        fs::create_dir_all(&bare).unwrap();
+        fs::write(bare.join(storage::UNFINISHED_MARKER), "").unwrap();
+        assert_refused(&Move::new("backup-bare"), &bare);
     }
 
     #[test]

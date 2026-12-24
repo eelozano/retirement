@@ -655,6 +655,12 @@ already versions it.
 A backup is a folder named `Retirement Planner Backup <time>`, holding `plans/`
 and `tax-figures.yaml`, the same layout the app keeps its own files in.
 
+While it is being written it is named `… (unfinished)` and holds a file called
+`UNFINISHED BACKUP.txt`. An export that fails removes it. One left behind, say
+because the drive was unplugged, may be missing plans: export again. The app
+won't open a folder holding that file, whatever the folder is called, unless you
+delete the file first.
+
 1. To keep the backup as it is, copy it, for example into Documents. Opening a
    folder makes it the one the app saves to, so edits change what is in it.
 2. Choose that copy under **Settings → Plan storage → Change location…**.
@@ -670,6 +676,14 @@ these steps:
 2. Copy the backup folder into it, and rename the copy to `plans`.
 3. Move `tax-figures.yaml`, if there is one, from `plans` up into the new folder.
 4. Choose the new folder under **Change location…**.
+
+If none of its plan files opens (damaged, or gone), do this before step 4: in
+`plans`, press Command-Shift-Period to see hidden files and open `.history`. For
+each household you want, copy the newest file from its folder into `plans` and
+name it after that folder, ending in `.yaml`.
+
+The app also refuses a folder like this when something in it can't be read, or
+was saved by a newer version, and says which.
 
 If an earlier version was already pointed at such a backup while you had other
 plans open, it copied those into a `plans` folder inside the backup, and
