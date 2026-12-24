@@ -2459,6 +2459,40 @@ button.remove:disabled {
    scrolling. Only the report modal should end up on the page — everything
    else in the app is still in the DOM behind it. */
 @media print {
+  /* Paper colors (#270). Left to itself, WebKit prints "economy" colors: it
+     washes out grey text and drops every background, taking the success bar
+     and the spending gauge with it. `exact` keeps what's on the page, so the
+     page has to be fit to print: plain white rather than the screen's tints,
+     and greys and status colors dark enough for small text (4.5:1, on the
+     pink warning box too). */
+  :root {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+
+    --page: #ffffff;
+    --surface-1: #ffffff;
+    --muted: var(--text-secondary);
+    --status-critical: #b53030;
+    --status-warn: #8f5b00;
+    --status-good: #17783f;
+  }
+  /* A stale figure is labelled in words; dimming it only makes it faint. */
+  .report .tile-stale .tile-hero,
+  .report .tile-stale .tile-aside,
+  .report .tile-stale .tile-bar {
+    opacity: 1;
+  }
+  .report .tile {
+    box-shadow: none;
+  }
+  /* The screen's two near-white fills are too pale to survive a printer. */
+  .report .why-fail-strip {
+    background: var(--grid);
+  }
+  .report .why-fail-band {
+    background: var(--axis);
+  }
+
   body * {
     visibility: hidden;
   }
@@ -2491,6 +2525,15 @@ button.remove:disabled {
     display: none;
   }
 
+  /* Block layout, because WebKit ignores `break-inside` on the children of a
+     flex column (#274). The margin stands in for the column's gap. */
+  .report {
+    display: block;
+  }
+  .report > * + * {
+    margin-top: var(--sp-6);
+  }
+
   /* Keep each section (and each chart within one) on a single page rather
      than letting the page boundary land in the middle of a figure — a
      table is the one exception, since it's meant to run for however many
@@ -2503,6 +2546,16 @@ button.remove:disabled {
   .report-section--table {
     break-inside: auto;
     page-break-inside: auto;
+  }
+  /* The table's section does break, so its heading could be left behind at
+     the foot of a page. WebKit has no `break-after: avoid` for this, so the
+     heading claims room for the first rows too: padding that can't be split
+     from it, taken back by the margin so the rows don't move. */
+  .report-section--table h2 {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    padding-bottom: 90px;
+    margin-bottom: calc(var(--sp-3) - 90px);
   }
 
   /* `.table-scroll`'s `overflow-x: auto` (App.css, table view twin) is
@@ -2521,6 +2574,10 @@ button.remove:disabled {
   .data-table th,
   .data-table td {
     padding: 2px 4px;
+  }
+  .data-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 
