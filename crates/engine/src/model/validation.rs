@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{
-    Account, AccountKind, ContributionRule, DrawdownPhase, DrawdownPolicy, MatchDestination,
-    PhaseRule, PhaseStart, Plan, PlanType, StackSource, StreamBoundary, StreamDirection,
-    StreamKind, YearMonth,
+    Account, AccountKind, AllocationRef, ContributionRule, DrawdownPhase, DrawdownPolicy,
+    GrowthRule, MatchDestination, PhaseRule, PhaseStart, Plan, PlanType, StackSource,
+    StreamBoundary, StreamDirection, StreamKind, YearMonth,
 };
 
 /// Bounds on any date in a plan. `YearMonth::new` asserts the month range,
@@ -55,6 +55,7 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
         plan.sim_config.start,
     );
     validate_people(plan, &mut errors);
+    check_someone_is_alive(plan, &mut errors);
     validate_accounts(plan, &mut errors);
     validate_streams(plan, &mut errors);
     validate_social_security(plan, &mut errors);
@@ -62,6 +63,8 @@ fn validate(plan: &Plan) -> Vec<ValidationError> {
     if let DrawdownPolicy::Phased(phases) = &plan.assumptions.drawdown {
         validate_phases(plan, phases, &mut errors);
     }
+    // Last, so a figure already refused in its own words isn't reported twice.
+    check_numbers(plan, &mut errors);
 
     errors
 }
@@ -70,6 +73,102 @@ fn err(field: &str, message: &str) -> ValidationError {
     ValidationError {
         field: field.to_string(),
         message: message.to_string(),
+    }
+}
+
+/// Every number that isn't one: `.nan` or `.inf` in a hand-edited file, or a
+/// value left empty there (see `model::number`). A range check can't see
+/// these — every comparison with NaN is false — and one of them turns net
+/// worth into NaN.
+///
+/// Found by walking the plan as it would be written out, so a new field is
+/// covered without being listed here.
+fn check_numbers(plan: &Plan, errors: &mut Vec<ValidationError>) {
+    // A YAML value, unlike a JSON one, can hold NaN and infinity.
+    let tree = match serde_yaml_ng::to_value(plan) {
+        Ok(tree) => tree,
+        Err(e) => {
+            errors.push(err("", &format!("This plan couldn't be checked: {e}")));
+            return;
+        }
+    };
+    let mut paths = Vec::new();
+    unusable_numbers(&tree, &mut String::new(), &mut paths);
+    for path in paths {
+        let said = errors.iter().any(|e| {
+            path.strip_prefix(e.field.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
+        });
+        if !said {
+            let (whose, figure) = owner_of(plan, &path);
+            errors.push(err(
+                &path,
+                &format!(
+                    "{whose}: \"{figure}\" isn't a usable number. Enter it again, or correct it \
+                     in the plan file."
+                ),
+            ));
+        }
+    }
+}
+
+/// Collects the dotted path of each NaN or infinity under `value`, spelled as
+/// `ValidationError::field` spells them.
+fn unusable_numbers(value: &serde_yaml_ng::Value, path: &mut String, found: &mut Vec<String>) {
+    use serde_yaml_ng::Value;
+    let parent = path.len();
+    match value {
+        Value::Number(n) if n.as_f64().is_some_and(|f| !f.is_finite()) => {
+            found.push(path.clone());
+        }
+        Value::Sequence(items) => {
+            for (i, item) in items.iter().enumerate() {
+                path.push_str(&format!("[{i}]"));
+                unusable_numbers(item, path, found);
+                path.truncate(parent);
+            }
+        }
+        Value::Mapping(map) => {
+            for (key, item) in map {
+                if parent > 0 {
+                    path.push('.');
+                }
+                path.push_str(key.as_str().unwrap_or_default());
+                unusable_numbers(item, path, found);
+                path.truncate(parent);
+            }
+        }
+        // An enum's variant: not part of the path, as in `contributions[0].rule`.
+        Value::Tagged(tagged) => unusable_numbers(&tagged.value, path, found),
+        _ => {}
+    }
+}
+
+/// Who a number at `path` belongs to, as the screen names them, and the rest
+/// of the path, which is what to look for in the plan file.
+fn owner_of<'a>(plan: &Plan, path: &'a str) -> (String, &'a str) {
+    let entry = |list: &str| -> Option<(usize, &'a str)> {
+        let (index, figure) = path
+            .strip_prefix(list)?
+            .strip_prefix('[')?
+            .split_once("].")?;
+        Some((index.parse().ok()?, figure))
+    };
+    if let Some((i, figure)) = entry("accounts") {
+        return (format!("\"{}\"", plan.accounts[i].name), figure);
+    }
+    if let Some((i, figure)) = entry("streams") {
+        return (format!("\"{}\"", plan.streams[i].name), figure);
+    }
+    if let Some((i, figure)) = entry("social_security") {
+        let name = plan
+            .person(&plan.social_security[i].owner)
+            .map_or("Someone", |p| p.name.as_str());
+        return (format!("{name}'s Social Security"), figure);
+    }
+    match path.strip_prefix("assumptions.") {
+        Some(figure) => ("The assumptions".to_string(), figure),
+        None => ("The plan".to_string(), path),
     }
 }
 
@@ -167,6 +266,64 @@ fn validate_people(plan: &Plan, errors: &mut Vec<ValidationError>) {
     }
 }
 
+/// The projection ends with the last death, so a plan nobody outlives its
+/// start has no years in it and reports that the money never ran out. A
+/// refresh moves the start forward by itself, so no edit is needed to get
+/// here.
+///
+/// Run straight after the people, and only once they and the plan start have
+/// passed: a mistyped year would otherwise be reported twice.
+fn check_someone_is_alive(plan: &Plan, errors: &mut Vec<ValidationError>) {
+    if !errors.is_empty() || plan.end_month() > plan.sim_config.start {
+        return;
+    }
+    let last = plan
+        .people
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, p)| p.month_at_age(p.life_expectancy_age));
+    if let Some((i, person)) = last {
+        errors.push(err(
+            &format!("people[{i}].life_expectancy_age"),
+            &format!(
+                "{name}, the last person on this plan, reaches their life expectancy of {age} by \
+                 the time the plan starts, so there are no years to project. Raise \"Life \
+                 expectancy (age)\" for {name} under Inputs → People.",
+                name = person.name,
+                age = person.life_expectancy_age,
+            ),
+        ));
+    }
+}
+
+/// A rate of -100% a year empties whatever it applies to, and below that a
+/// part-year of it is not a number. `what` names the rate with its owner,
+/// and `fix` says how to change one the screen doesn't show.
+fn check_rate(errors: &mut Vec<ValidationError>, field: &str, what: &str, fix: &str, rate: f64) {
+    if rate <= -1.0 {
+        errors.push(err(
+            field,
+            &format!(
+                "{what} {:.0}% a year — it has to be above -100%.{fix}",
+                rate * 100.0
+            ),
+        ));
+    }
+}
+
+fn check_growth(
+    errors: &mut Vec<ValidationError>,
+    field: &str,
+    what: &str,
+    control: &str,
+    growth: GrowthRule,
+) {
+    if let GrowthRule::Fixed(rate) = growth {
+        let fix = format!(" {control}, or correct \"growth\" in the plan file.");
+        check_rate(errors, field, what, &fix, rate);
+    }
+}
+
 fn validate_accounts(plan: &Plan, errors: &mut Vec<ValidationError>) {
     let mut seen_account_ids = HashSet::new();
     for (i, account) in plan.accounts.iter().enumerate() {
@@ -190,6 +347,28 @@ fn validate_accounts(plan: &Plan, errors: &mut Vec<ValidationError>) {
                 &format!("accounts[{i}].balance"),
                 &format!("\"{}\" balance can't be negative.", account.name),
             ));
+        }
+        // Basis is read on these two kinds only, so a stray figure left on
+        // any other changes nothing and is let be.
+        let basis = match account.kind {
+            AccountKind::Taxable => Some("cost basis"),
+            AccountKind::Roth => Some("contributions to date"),
+            _ => None,
+        };
+        if let (Some(basis), Some(..0.0)) = (basis, account.cost_basis) {
+            errors.push(err(
+                &format!("accounts[{i}].cost_basis"),
+                &format!("\"{}\" {basis} can't be negative.", account.name),
+            ));
+        }
+        if let AllocationRef::FixedRate(rate) = account.allocation {
+            check_rate(
+                errors,
+                &format!("accounts[{i}].allocation"),
+                &format!("\"{}\"'s fixed rate is", account.name),
+                "",
+                rate,
+            );
         }
         // The two axes have to agree on which statutory buckets are even
         // meaningful for a given tax treatment: an uncapped account (taxable
@@ -320,6 +499,15 @@ fn validate_contributions<'a>(
             }
             _ => {}
         }
+        if let ContributionRule::FlatAmount { growth, .. } = entry.rule {
+            check_growth(
+                errors,
+                &field("rule"),
+                &format!("\"{}\"'s contribution grows by", account.name),
+                "Set \"Grows with\" to Inflation",
+                growth,
+            );
+        }
         for (boundary, edge) in [(&entry.start, "start"), (&entry.end, "end")] {
             let what = format!("\"{}\"'s contribution {edge}", account.name);
             check_when(
@@ -417,6 +605,13 @@ fn validate_one_time_contributions<'a>(
                 ),
             ));
         }
+        check_growth(
+            errors,
+            &field("growth"),
+            &format!("{what} into \"{}\" grows by", account.name),
+            "Set \"Amount is in\" to \"Today's dollars\"",
+            entry.growth,
+        );
         match &entry.date {
             // The plan start moves forward each time the balances are
             // refreshed, past money the new balances already hold — so
@@ -602,6 +797,47 @@ fn validate_streams(plan: &Plan, errors: &mut Vec<ValidationError>) {
                     ),
                 ));
             }
+        }
+        if stream.annual_amount < 0.0 {
+            errors.push(err(
+                &format!("streams[{i}].annual_amount"),
+                &format!(
+                    "\"{}\" can't have a negative amount — enter zero or more.",
+                    stream.name
+                ),
+            ));
+        }
+        // A stream is listed under its owner, or under the household when it
+        // has none, so one naming anybody else is on no screen.
+        if stream
+            .owner
+            .as_deref()
+            .is_some_and(|o| plan.person(o).is_none())
+        {
+            errors.push(err(
+                &format!("streams[{i}].owner"),
+                &format!(
+                    "\"{}\" belongs to someone who isn't in the plan — correct its \"owner\" in \
+                     the plan file, or delete the entry there.",
+                    stream.name
+                ),
+            ));
+        }
+        let field = format!("streams[{i}].growth");
+        if stream.kind == StreamKind::Pension {
+            // A pension's card offers its rate directly, as "COLA".
+            if let GrowthRule::Fixed(rate) = stream.growth {
+                let what = format!("\"{}\"'s COLA is", stream.name);
+                check_rate(errors, &field, &what, "", rate);
+            }
+        } else {
+            check_growth(
+                errors,
+                &field,
+                &format!("\"{}\" grows by", stream.name),
+                "Set \"Grows with\" to Inflation",
+                stream.growth,
+            );
         }
         for (boundary, edge) in [(&stream.start, "start"), (&stream.end, "end")] {
             let what = format!("\"{}\"'s {edge}", stream.name);
@@ -1819,5 +2055,370 @@ mod tests {
         });
         let errors = errors_on(&plan, "assumptions.social_security_reduction.from");
         assert!(errors[0].contains("invalid month (13)"), "{errors:?}");
+    }
+
+    #[test]
+    fn refuses_a_plan_nobody_lives_to_see() {
+        let mut plan = seed_plan();
+        for person in &mut plan.people {
+            person.life_expectancy_age = 20;
+        }
+        let errors = plan.validate();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        // Jordan, born later, is the last of them.
+        assert_eq!(errors[0].field, "people[1].life_expectancy_age");
+        assert_eq!(
+            errors[0].message,
+            "Jordan, the last person on this plan, reaches their life expectancy of 20 by the \
+             time the plan starts, so there are no years to project. Raise \"Life expectancy \
+             (age)\" for Jordan under Inputs → People."
+        );
+    }
+
+    /// The horizon is exclusive: ending in the month the plan starts leaves no
+    /// period at all, and ending a month later leaves one.
+    #[test]
+    fn needs_one_month_of_someone_alive_after_the_start() {
+        let mut plan = seed_plan();
+        plan.sim_config.start = plan.end_month();
+        errors_on(&plan, "people[1].life_expectancy_age");
+        plan.sim_config.start = plan.end_month().add_months(-1);
+        assert_eq!(plan.validate(), vec![]);
+    }
+
+    /// One death before the start is a widow's plan, which projects.
+    #[test]
+    fn accepts_a_person_who_died_before_the_plan_starts() {
+        let mut plan = seed_plan();
+        plan.people[0].life_expectancy_age = 20;
+        assert_eq!(plan.validate(), vec![]);
+    }
+
+    #[test]
+    fn refuses_a_negative_stream_amount() {
+        for i in 0..seed_plan().streams.len() {
+            let mut plan = seed_plan();
+            plan.streams[i].annual_amount = -1.0;
+            let errors = errors_on(&plan, &format!("streams[{i}].annual_amount"));
+            assert!(
+                errors[0].ends_with("can't have a negative amount — enter zero or more."),
+                "{errors:?}"
+            );
+            plan.streams[i].annual_amount = 0.0;
+            assert_eq!(plan.validate(), vec![]);
+        }
+    }
+
+    /// Basis is read on a taxable and a Roth account, and nowhere else.
+    #[test]
+    fn refuses_a_negative_cost_basis_where_it_is_read() {
+        for (id, what) in [
+            ("taxable-brokerage", "cost basis"),
+            ("jordan-roth", "contributions to date"),
+        ] {
+            let mut plan = seed_plan();
+            let i = plan_index_of(&plan, id);
+            plan.accounts[i].cost_basis = Some(-1.0);
+            let errors = errors_on(&plan, &format!("accounts[{i}].cost_basis"));
+            assert!(errors[0].contains(what), "{errors:?}");
+            for fine in [Some(0.0), None] {
+                plan.accounts[i].cost_basis = fine;
+                assert_eq!(plan.validate(), vec![]);
+            }
+        }
+        let mut plan = seed_plan();
+        let i = plan_index_of(&plan, "alex-401k");
+        plan.accounts[i].cost_basis = Some(-1.0);
+        assert_eq!(plan.validate(), vec![]);
+    }
+
+    /// A rate of -100% or less empties the figure it applies to, and below
+    /// that a part-year of it is not a number.
+    #[test]
+    fn refuses_a_rate_of_minus_100_percent_or_less() {
+        use crate::model::{
+            AllocationRef, ContributionRule, GrowthRule, Plan, StreamBoundary, StreamKind,
+            YearMonth,
+        };
+        type Set = fn(&mut Plan, f64);
+        let (base, i) = plan_with_one_time(StreamBoundary::Date(YearMonth::new(2040, 6)));
+        let cases: [(String, &str, Set); 5] = [
+            (
+                format!("accounts[{i}].allocation"),
+                "fixed rate is -150% a year",
+                |p, rate| {
+                    let i = plan_index_of(p, "taxable-brokerage");
+                    p.accounts[i].allocation = AllocationRef::FixedRate(rate);
+                },
+            ),
+            (
+                "streams[0].growth".to_string(),
+                "Set \"Grows with\" to Inflation",
+                |p, rate| p.streams[0].growth = GrowthRule::Fixed(rate),
+            ),
+            (
+                "streams[0].growth".to_string(),
+                "COLA is -150% a year",
+                |p, rate| {
+                    p.streams[0].kind = StreamKind::Pension;
+                    p.streams[0].direction = super::StreamDirection::Income;
+                    p.streams[0].growth = GrowthRule::Fixed(rate);
+                },
+            ),
+            (
+                format!("accounts[{i}].contributions[0].rule"),
+                "contribution grows by -150% a year",
+                |p, rate| {
+                    let i = plan_index_of(p, "taxable-brokerage");
+                    p.accounts[i].contributions[0].rule = ContributionRule::FlatAmount {
+                        amount: 100.0,
+                        growth: GrowthRule::Fixed(rate),
+                    };
+                },
+            ),
+            (
+                format!("accounts[{i}].one_time_contributions[0].growth"),
+                "Set \"Amount is in\" to \"Today's dollars\"",
+                |p, rate| {
+                    let i = plan_index_of(p, "taxable-brokerage");
+                    p.accounts[i].one_time_contributions[0].growth = GrowthRule::Fixed(rate);
+                },
+            ),
+        ];
+        for (field, words, set) in cases {
+            for rate in [-1.0, -1.5] {
+                let mut plan = base.clone();
+                set(&mut plan, rate);
+                let errors = errors_on(&plan, &field);
+                assert!(errors[0].contains("above -100%"), "{field}: {errors:?}");
+                if rate == -1.5 {
+                    assert!(errors[0].contains(words), "{field}: {errors:?}");
+                }
+            }
+            let mut plan = base.clone();
+            set(&mut plan, -0.99);
+            assert_eq!(plan.validate(), vec![], "{field}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_stream_owned_by_someone_not_in_the_plan() {
+        let mut plan = seed_plan();
+        plan.streams[0].owner = Some("ghost".to_string());
+        let errors = errors_on(&plan, "streams[0].owner");
+        assert!(
+            errors[0].contains("\"owner\" in the plan file"),
+            "{errors:?}"
+        );
+        plan.streams[0].owner = None;
+        assert_eq!(plan.validate(), vec![]);
+    }
+
+    /// The seed plan with every optional number filled in.
+    fn plan_with_every_number() -> crate::model::Plan {
+        use crate::model::*;
+        let (mut plan, i) = plan_with_one_time(StreamBoundary::Date(YearMonth::new(2040, 6)));
+        let DrawdownPolicy::Phased(mut phases) =
+            phased(vec![entry(StackSource::Kind(AccountKind::Roth), 1_000.0)])
+                .assumptions
+                .drawdown
+        else {
+            unreachable!()
+        };
+        phases.push(DrawdownPhase {
+            id: "magi".to_string(),
+            name: "MAGI".to_string(),
+            start: PhaseStart::Boundary(StreamBoundary::AtRetirement("alex".to_string())),
+            rule: PhaseRule::MagiTarget { target: 80_000.0 },
+            stack: vec![],
+        });
+        plan.assumptions.drawdown = DrawdownPolicy::Phased(phases);
+        plan.assumptions.state_tax.brackets = vec![
+            TaxBracket {
+                up_to: Some(50_000.0),
+                rate: 0.04,
+            },
+            TaxBracket {
+                up_to: None,
+                rate: 0.05,
+            },
+        ];
+        plan.assumptions.social_security_reduction = Some(SocialSecurityReduction {
+            from: YearMonth::new(2034, 1),
+            payable_fraction: 0.77,
+        });
+        plan.social_security[0].cola_override = Some(0.02);
+        plan.streams[0].growth = GrowthRule::Fixed(0.03);
+        let owned = plan
+            .streams
+            .iter()
+            .position(|s| s.owner.is_some())
+            .expect("seed plan has an owned stream");
+        plan.streams[owned].survivor_percentage = Some(0.5);
+        plan.accounts[i].allocation = AllocationRef::FixedRate(0.04);
+        plan.accounts[i].contributions[0].rule = ContributionRule::FlatAmount {
+            amount: 6_000.0,
+            growth: GrowthRule::Fixed(0.02),
+        };
+        let k = plan_index_of(&plan, "alex-401k");
+        plan.accounts[k].contributions[0].rule = ContributionRule::PercentOfSalary {
+            percent: 0.1,
+            step_up: Some(StepUp {
+                points_per_year: 0.01,
+                cap: 0.15,
+            }),
+        };
+        plan.accounts[k].employer_match = Some(EmployerMatch {
+            nonelective_percent: 0.02,
+            tiers: vec![MatchTier {
+                employee_percent: 0.03,
+                match_percent: 1.0,
+            }],
+            destination: MatchDestination::PreTax,
+            deposit_into: None,
+        });
+        assert_eq!(plan.validate(), vec![]);
+        plan
+    }
+
+    /// The JSON pointer of every fractional number under `value`.
+    fn numbers(value: &serde_json::Value, at: &str, found: &mut Vec<String>) {
+        match value {
+            serde_json::Value::Number(n) if n.is_f64() => found.push(at.to_string()),
+            serde_json::Value::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    numbers(item, &format!("{at}/{i}"), found);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                for (key, item) in map {
+                    numbers(item, &format!("{at}/{key}"), found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The app sends a plan back to the backend as JSON, which writes NaN and
+    /// infinity as `null`. So every number is blanked in turn that way, and
+    /// each one has to come back as a message rather than as a plan that
+    /// won't read, or one that reads with something else in its place.
+    #[test]
+    fn every_number_that_is_blank_in_json_is_refused() {
+        let plan = serde_json::to_value(plan_with_every_number()).expect("serializes");
+        let mut found = Vec::new();
+        numbers(&plan, "", &mut found);
+        assert!(found.len() > 40, "{found:?}");
+        for pointer in found {
+            let field = pointer.rsplit('/').next().unwrap_or_default();
+            // Here `null` already means "not set".
+            if [
+                "cost_basis",
+                "survivor_percentage",
+                "cola_override",
+                "up_to",
+            ]
+            .contains(&field)
+            {
+                continue;
+            }
+            // Read in `social_security.rs`, which takes no `null` yet.
+            if field == "benefit_at_fra" {
+                continue;
+            }
+            let mut blanked = plan.clone();
+            *blanked.pointer_mut(&pointer).expect("just found") = serde_json::Value::Null;
+            let read: crate::model::Plan = serde_json::from_value(blanked)
+                .unwrap_or_else(|e| panic!("{pointer} did not read: {e}"));
+            assert!(!read.validate().is_empty(), "{pointer} was accepted");
+        }
+    }
+
+    #[test]
+    fn refuses_nan_and_infinity_wherever_they_are() {
+        use crate::model::Plan;
+        type Set = fn(&mut Plan, f64);
+        let cases: [(&str, &str, Set); 8] = [
+            ("streams[0].annual_amount", "Alex salary", |p, v| {
+                p.streams[0].annual_amount = v
+            }),
+            ("assumptions.inflation", "The assumptions", |p, v| {
+                p.assumptions.inflation = v
+            }),
+            (
+                "assumptions.strategy_returns.moderate",
+                "The assumptions",
+                |p, v| p.assumptions.strategy_returns.moderate = v,
+            ),
+            (
+                "assumptions.state_tax.standard_deduction",
+                "The assumptions",
+                |p, v| p.assumptions.state_tax.standard_deduction = v,
+            ),
+            (
+                "social_security[0].benefit_at_fra",
+                "Alex's Social Security",
+                |p, v| p.social_security[0].benefit_at_fra = v,
+            ),
+            ("accounts[0].balance", "Taxable Brokerage", |p, v| {
+                p.accounts[0].balance = v
+            }),
+            ("accounts[0].cost_basis", "Taxable Brokerage", |p, v| {
+                p.accounts[0].cost_basis = Some(v)
+            }),
+            ("streams[0].survivor_percentage", "Alex salary", |p, v| {
+                p.streams[0].survivor_percentage = Some(v)
+            }),
+        ];
+        for (field, who, set) in cases {
+            for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+                let mut plan = seed_plan();
+                set(&mut plan, value);
+                let errors = plan.validate();
+                assert!(
+                    errors.iter().any(|e| e.field.starts_with(field)),
+                    "{field} = {value}: {errors:?}"
+                );
+            }
+            let mut plan = seed_plan();
+            set(&mut plan, f64::INFINITY);
+            let errors = plan.validate();
+            assert!(
+                errors.iter().any(|e| e.message.contains(who)),
+                "{field}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn says_which_number_in_a_list_is_not_one() {
+        let mut plan = plan_with_every_number();
+        let k = plan_index_of(&plan, "alex-401k");
+        plan.accounts[k].employer_match.as_mut().unwrap().tiers[0].match_percent = f64::INFINITY;
+        let name = plan.accounts[k].name.clone();
+        assert_eq!(
+            errors_on(
+                &plan,
+                &format!("accounts[{k}].employer_match.tiers[0].match_percent")
+            ),
+            vec![format!(
+                "\"{name}\": \"employer_match.tiers[0].match_percent\" isn't a usable number. \
+                 Enter it again, or correct it in the plan file."
+            )]
+        );
+    }
+
+    /// How a hand-edited file says it, and an emptied value with it.
+    #[test]
+    fn a_plan_file_with_nan_inf_or_no_number_still_reads() {
+        let yaml = serde_yaml_ng::to_string(&seed_plan()).expect("seed plan writes");
+        let inflation = format!("inflation: {}", seed_plan().assumptions.inflation);
+        assert!(yaml.contains(&inflation), "{yaml}");
+        for written in [".nan", ".inf", "-.inf", ""] {
+            let edited = yaml.replace(&inflation, &format!("inflation: {written}"));
+            let plan: crate::model::Plan = serde_yaml_ng::from_str(&edited)
+                .unwrap_or_else(|e| panic!("{written:?} did not read: {e}"));
+            errors_on(&plan, "assumptions.inflation");
+        }
     }
 }

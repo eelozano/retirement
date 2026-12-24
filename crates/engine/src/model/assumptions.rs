@@ -195,6 +195,8 @@ pub struct Assumptions {
 pub struct SocialSecurityReduction {
     pub from: YearMonth,
     /// Share of scheduled benefits still paid, 0.0..=1.0 (0.77 = a 23% cut).
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub payable_fraction: f64,
 }
 
@@ -223,6 +225,7 @@ fn no_survivor_step_down() -> f64 {
 /// rather than its own blended forward.
 #[derive(Deserialize)]
 struct AssumptionsWire {
+    #[serde(with = "crate::model::number::or_nan")]
     inflation: f64,
     /// Per-strategy figures, present in anything a current build wrote.
     #[serde(default)]
@@ -252,9 +255,12 @@ struct AssumptionsWire {
     /// stale copy of the old key.
     #[serde(default)]
     sweep_surplus_to_taxable: bool,
-    #[serde(default = "no_survivor_step_down")]
+    #[serde(
+        default = "no_survivor_step_down",
+        with = "crate::model::number::or_nan"
+    )]
     survivor_expense_factor: f64,
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::or_nan")]
     social_security_cola: f64,
     #[serde(default)]
     social_security_reduction: Option<SocialSecurityReduction>,
@@ -262,7 +268,7 @@ struct AssumptionsWire {
     reinvest_into: Option<AccountId>,
     #[serde(default)]
     drawdown: DrawdownPolicy,
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::or_nan")]
     dividend_yield: f64,
 }
 
@@ -280,12 +286,15 @@ struct AssumptionsWire {
 /// filling the new two changes no saved plan's projection.
 #[derive(Deserialize)]
 struct StrategyRatesWire {
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::present_or_nan")]
     very_aggressive: Option<f64>,
+    #[serde(with = "crate::model::number::or_nan")]
     aggressive: f64,
+    #[serde(with = "crate::model::number::or_nan")]
     moderate: f64,
+    #[serde(with = "crate::model::number::or_nan")]
     conservative: f64,
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::present_or_nan")]
     very_conservative: Option<f64>,
 }
 

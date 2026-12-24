@@ -113,10 +113,14 @@ pub struct StepUp {
     /// Added to `percent` each whole year after the entry's resolved start
     /// (0.01 = one point a year). Years count from the *entry's* start, not
     /// the plan's: an entry opening in 2029 at 5% steps from 2029.
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub points_per_year: f64,
     /// Where it stops (0.15 = 15%). Validation requires it to be at or
     /// above `percent` — a cap below the starting percentage would be a
     /// silent no-op, and stepping *down* is not modelled.
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub cap: f64,
 }
 
@@ -136,6 +140,8 @@ pub enum ContributionRule {
     /// holds its real value without any indexing machinery — and it is the
     /// basis an employer match is expressed against.
     PercentOfSalary {
+        #[serde(with = "crate::model::number::or_nan")]
+        #[ts(as = "f64")]
         percent: f64,
         /// Auto-escalation, if the plan has one: `percent` rises by
         /// `points_per_year` each whole year until it reaches `cap`. `None`
@@ -155,6 +161,8 @@ pub enum ContributionRule {
     /// from the entry's own start — so `Inflation` holds the entry's real
     /// value at what the amount buys today, whenever the entry begins.
     FlatAmount {
+        #[serde(with = "crate::model::number::or_nan")]
+        #[ts(as = "f64")]
         amount: f64,
         #[serde(default)]
         growth: GrowthRule,
@@ -262,6 +270,8 @@ pub struct OneTimeContribution {
     /// payoff, selling costs, tax on the gain. With `GrowthRule::Inflation`
     /// it is in simulation-start dollars ("what we'd net if we sold today");
     /// with `GrowthRule::None` it is the exact nominal figure.
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub amount: f64,
     /// Grown from *plan* start to the start of the period it lands in — the
     /// convention `CashFlowStream::annual_amount` and `FlatAmount::growth`
@@ -314,9 +324,13 @@ pub struct MatchTier {
     /// How wide this tier is, as a fraction of salary (0.03 = "the first
     /// 3%"). Tiers apply in order, each consuming the employee's deferral
     /// percentage until it runs out.
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub employee_percent: f64,
     /// What fraction of the employee's deferral in this tier the employer
     /// adds (1.0 = "100% of", 0.5 = "50% of").
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub match_percent: f64,
 }
 
@@ -371,7 +385,8 @@ pub struct EmployerMatch {
     /// `#[serde(default)]` so a plan saved before #160 loads at 0.0 and
     /// projects identically, the `social_security` precedent. The default
     /// is field-local, so no `Wire` shape is needed for it.
-    #[serde(default)]
+    #[serde(default, with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub nonelective_percent: f64,
     /// Applied in order. Empty means the employer matches nothing — which
     /// is a complete plan when `nonelective_percent` is set.
@@ -448,10 +463,10 @@ enum AllocationRefWire {
     Moderate,
     Conservative,
     VeryConservative,
-    FixedRate(f64),
+    FixedRate(#[serde(with = "crate::model::number::or_nan")] f64),
     /// Pre-#129, when the variant was called `Cash` and only a `Savings`
     /// account could carry one. Same number, same meaning.
-    Cash(f64),
+    Cash(#[serde(with = "crate::model::number::or_nan")] f64),
     /// Pre-#129 hand-written asset-class weights. Migrated to the fixed rate
     /// they blended to rather than snapped to a named strategy, so a
     /// hand-edited allocation is never silently replaced by a preset nobody
@@ -546,6 +561,7 @@ struct AccountWire {
     owner: PersonId,
     kind: AccountKind,
     name: String,
+    #[serde(with = "crate::model::number::or_nan")]
     balance: f64,
     #[serde(default)]
     cost_basis: Option<f64>,

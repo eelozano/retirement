@@ -47,6 +47,8 @@ pub type HouseholdId = String;
 #[ts(export)]
 pub struct Observation {
     pub as_of: YearMonth,
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub balance: f64,
     /// Taxable and Roth accounts only — basis, or contributions to date;
     /// `None` everywhere else, exactly as on [`Account::cost_basis`].
@@ -101,6 +103,8 @@ impl HouseholdAccount {
 pub struct HouseholdBenefit {
     pub id: SocialSecurityBenefitId,
     pub owner: PersonId,
+    #[serde(with = "crate::model::number::or_nan")]
+    #[ts(as = "f64")]
     pub benefit_at_fra: f64,
     /// `None` takes SSA's published age for the owner's birth year; `Some`
     /// is the user's own override. See [`SocialSecurityBenefit`].

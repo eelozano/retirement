@@ -3,6 +3,7 @@ mod assumptions;
 mod drawdown;
 mod household;
 mod legacy;
+mod number;
 mod person;
 mod plan;
 mod price_level;
