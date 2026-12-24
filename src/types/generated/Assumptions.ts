@@ -83,8 +83,8 @@ plan_end_age: number,
 /**
  * When leftover household cash each period (income and required
  * distributions, minus contributions, taxes, and expenses) starts being
- * swept into the first account of kind `Taxable`. `None` — the default
- * — never sweeps; `Some(PlanStart)` always does.
+ * swept into the account `reinvest_into` settles on. `None` — the
+ * default — never sweeps; `Some(PlanStart)` always does.
  *
  * A boundary rather than a flag because surplus is two different
  * quantities either side of retirement (#50), and one answer cannot be
@@ -154,17 +154,18 @@ social_security_reduction: SocialSecurityReduction | null,
 /**
  * Which account receives reinvested cash: swept surplus (above), and
  * the after-tax remainder of a required minimum distribution,
- * unconditionally (#49). `None` — the default — is today's behaviour:
- * the first account of kind `Taxable` in plan order. Existing plans
- * must be unaffected, which rules out any other default for a plan
- * with more than one taxable account (#58).
+ * unconditionally (#49). `None` — the default — is the first account of
+ * kind `Taxable` or `Savings` in plan order. Existing plans must be
+ * unaffected, which rules out any other default for a plan with more
+ * than one such account (#58).
  *
- * `Plan::validate` rejects a destination that does not exist or is not
- * `AccountKind::Taxable` — `cost_basis` only means anything on a
- * taxable account, so a wrong-kind destination must never reach
- * `simulate`. The engine still falls back to the first `Taxable`
- * account for a plan that skips validation (e.g. a test fixture),
- * rather than panicking or silently dropping the money.
+ * `Plan::validate` rejects a destination that does not exist or is
+ * neither `AccountKind::Taxable` nor `AccountKind::Savings`. Those two
+ * have no contribution limit and hold after-tax money; any other kind
+ * would break its limit or turn taxed cash into pre-tax dollars. The
+ * engine still falls back to the default for a plan that skips
+ * validation (e.g. a test fixture), rather than panicking or silently
+ * dropping the money.
  *
  * `#[serde(default)]` so plans saved before this field existed load as
  * `None`, projecting identically to today.

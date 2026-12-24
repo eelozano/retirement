@@ -81,8 +81,8 @@ pub(super) struct RunContext<'a> {
     /// Index into `plan.accounts` (and `RunState::accounts`, built parallel
     /// to it) of the account that receives the sweep and any forced
     /// distribution remainder — resolved once from
-    /// `Assumptions::reinvest_into`, falling back to the first `Taxable`
-    /// account. `None` only when the plan has no `Taxable` account at all.
+    /// `Assumptions::reinvest_into`, falling back to the first `Taxable` or
+    /// `Savings` account. `None` only when the plan has neither.
     pub reinvest_into: Option<usize>,
     /// The month household spending steps down, and by what factor. `None`
     /// whenever it would be a no-op.
