@@ -238,11 +238,15 @@ pub(super) struct PeriodState {
     /// plan, which like the employer match never passes through household
     /// cash.
     pub one_time_contributions: f64,
-    /// The employee's own pre-tax deposits this period: what comes out of
-    /// salary before it is ordinary income. The employer's pre-tax money is
-    /// not here — it was never in salary, so it is neither income nor a
-    /// deduction from it.
+    /// The household's own pre-tax deposits this period: paycheck deferrals
+    /// and HSA contributions both. The employer's pre-tax money is not here
+    /// — it was never in salary, so it is neither income nor a deduction
+    /// from it.
     pub pretax_contributions: f64,
+    /// The part of `pretax_contributions` that went into HSAs. Deducted from
+    /// the household's whole income rather than from pay alone, so
+    /// `base_income` needs it on its own (#233).
+    pub hsa_contributions: f64,
     /// Employer money deposited into Roth accounts this period. Also never
     /// in salary, but income to the employee in the year it is allocated
     /// (IRS Notice 2024-2, Q&A L-2), so `base_income` adds it on top.
@@ -286,10 +290,16 @@ pub(super) struct PeriodState {
 
 impl PeriodState {
     /// The period's income as the tax model sees it, before any
-    /// discretionary drawdown. Pre-tax deferrals reduce ordinary income,
-    /// Roth employer money adds to it;
+    /// discretionary drawdown. Pre-tax deferrals and HSA contributions
+    /// reduce ordinary income, Roth employer money adds to it;
     /// Social Security is carried separately since it is only partially
     /// taxable.
+    ///
+    /// Ordinary income is **below zero** when HSA contributions exceed the
+    /// other ordinary income so far — a year lived on withdrawals. That is
+    /// the deduction still to be used: the drawdown adds to it, so the first
+    /// dollars withdrawn are sheltered (#233). What the year's income never
+    /// uses is lost, since the deduction does not carry to another year.
     ///
     /// This is the *single* definition of the period's income. The
     /// drawdown's gross-up in `settle` stacks on top of it rather than
@@ -301,7 +311,14 @@ impl PeriodState {
             // the clamp, not inside it: pre-tax deferrals offset earned
             // income, and a household deferring more than it earns must not
             // shelter unrelated income as a side effect.
-            ordinary: (self.income - self.ss_income - self.pretax_contributions).max(0.0)
+            //
+            // An HSA contribution may: its deduction asks for no earned
+            // income (IRS Pub 969). So the clamp stops at minus the HSA
+            // contributions, not at zero, which is `(pay - deferrals)
+            // clamped at zero, less HSA`. It is written this way so that a
+            // year whose pay covers both rounds exactly as it always did.
+            ordinary: (self.income - self.ss_income - self.pretax_contributions)
+                .max(-self.hsa_contributions)
                 + self.required_distributions
                 + self.taxable_interest
                 + self.roth_employer_contributions,
@@ -315,9 +332,11 @@ impl PeriodState {
 
     /// The year's modified adjusted gross income on the ACA definition,
     /// read off the income the period settled on — see
-    /// `IncomeBreakdown::aca_magi`.
+    /// `IncomeBreakdown::aca_magi`. An HSA deduction larger than the year's
+    /// income leaves that below zero, and it is reported as zero, as Form
+    /// 8962 line 3 enters it.
     fn magi(&self) -> f64 {
-        self.settled_income.aca_magi()
+        self.settled_income.aca_magi().max(0.0)
     }
 
     fn snapshot(self, ctx: &PeriodContext, accounts: &[AccountState]) -> PeriodSnapshot {
@@ -514,6 +533,13 @@ fn contribute(
             AccountKind::TraditionalPreTax | AccountKind::Hsa
         ) {
             period.pretax_contributions += allowed[idx];
+        }
+        // `matched[idx]` is always 0 here: the app has no employer money
+        // into an HSA. If it gains some, it belongs in neither figure, as
+        // with any pre-tax employer money — Pub 969 leaves it out of income
+        // and gives no deduction for it.
+        if account.kind == AccountKind::Hsa {
+            period.hsa_contributions += allowed[idx];
         }
         if account.kind == AccountKind::Roth {
             period.roth_employer_contributions += matched[idx];

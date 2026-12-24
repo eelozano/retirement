@@ -13,7 +13,10 @@ use crate::strategies::PeriodIndex;
 /// [`federally_taxable_social_security`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IncomeBreakdown {
-    /// Wages, pre-tax account withdrawals, (V2) interest.
+    /// Wages, pre-tax account withdrawals and interest, less pre-tax
+    /// deferrals and HSA contributions. Below zero when the HSA deduction is
+    /// larger than all of those: the unused part, which still comes off
+    /// gains, taxable Social Security, and whatever a withdrawal adds (#233).
     pub ordinary: f64,
     /// Realized capital gains from taxable-account withdrawals.
     pub capital_gains: f64,
@@ -35,6 +38,10 @@ impl IncomeBreakdown {
     ///
     /// The one definition: the snapshot's `magi` (#186) reads it off the
     /// settled income, and a MAGI-target drawdown phase (#187) steers by it.
+    ///
+    /// Below zero while an HSA deduction outweighs the income so far. Not
+    /// floored here, because that is room a MAGI target has yet to fill; the
+    /// snapshot reports the year's final figure as at least zero.
     pub fn aca_magi(&self) -> f64 {
         self.ordinary + self.capital_gains + self.social_security
     }
@@ -84,12 +91,16 @@ fn social_security_thresholds(status: FilingStatus) -> (f64, f64) {
 /// once provisional income (all other income + half the benefit)
 /// crosses the base threshold, up to 85% once it crosses the additional
 /// threshold.
+///
+/// `other_income` is net of adjustments and may be below zero: Pub 915
+/// Worksheet 1 takes them, an HSA deduction included, off the total with
+/// half the benefit already in it.
 fn federally_taxable_social_security(other_income: f64, benefit: f64, status: FilingStatus) -> f64 {
     if benefit <= 0.0 {
         return 0.0;
     }
     let (base, additional) = social_security_thresholds(status);
-    let provisional = other_income.max(0.0) + 0.5 * benefit;
+    let provisional = other_income + 0.5 * benefit;
 
     if provisional <= base {
         return 0.0;
@@ -368,13 +379,15 @@ impl PeriodTables {
             income.social_security,
             status,
         );
-        let federal_ordinary_income = (income.ordinary + taxable_ss).max(0.0);
+        let federal_ordinary_income = income.ordinary + taxable_ss;
 
         // The deduction comes off total income, gains included, exactly as
         // Form 1040 line 15 does; the Qualified Dividends and Capital Gain
         // Tax Worksheet then bounds the gain taxed by what is left. Whatever
         // deduction ordinary income cannot absorb therefore shelters gain,
-        // instead of being discarded.
+        // instead of being discarded. An HSA deduction that ordinary income
+        // cannot absorb does too: it leaves `federal_ordinary_income` below
+        // zero, and this one floor is the only one.
         let taxable_income = (federal_ordinary_income + gains - self.standard_deduction).max(0.0);
         let gains_taxed = gains.min(taxable_income);
         let taxable_ordinary = taxable_income - gains_taxed;

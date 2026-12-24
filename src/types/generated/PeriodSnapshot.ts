@@ -119,7 +119,9 @@ growth: number,
  * and HSA deferrals and counts RMDs, savings interest and pre-tax
  * withdrawals; capital gains are realized gains plus qualified
  * dividends; Social Security counts in *full*, not only its taxable
- * part. Roth withdrawals and returned basis add nothing.
+ * part. Roth withdrawals and returned basis add nothing. Never below
+ * zero, even when an HSA deduction exceeds the year's income (Form 8962
+ * line 3).
  *
  * Not IRMAA's MAGI, which leaves untaxed Social Security out and looks
  * back two years. Tax-exempt interest and excluded foreign income, the
