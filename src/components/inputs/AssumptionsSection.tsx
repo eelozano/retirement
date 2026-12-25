@@ -233,8 +233,15 @@ export function AssumptionsSection() {
           )}
           onChange={(state: StateCode) =>
             updatePlan((d) => {
-              // Prefill from the preset for this filing status; the brackets
-              // below stay fully editable afterward regardless of this pick.
+              // "Other / custom" keeps the figures already there: the person
+              // is adjusting them, and a preset's schedule would erase them
+              // (#255). Any other state prefills from its preset for this
+              // filing status. The brackets below stay fully editable either
+              // way.
+              if (state === "Other") {
+                d.assumptions.state_tax = { ...d.assumptions.state_tax, state };
+                return;
+              }
               const preset = presets?.state_tax_presets[state];
               d.assumptions.state_tax = preset
                 ? presetFor(preset, d.assumptions.filing_status)
