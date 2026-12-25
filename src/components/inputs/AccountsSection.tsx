@@ -37,6 +37,10 @@ const FIXED_RATE = "FixedRate";
 
 type AllocationChoice = StrategyVariant | typeof FIXED_RATE;
 
+function isDefaultSavingsRate(allocation: AllocationRef): boolean {
+  return typeof allocation === "object" && allocation.FixedRate === DEFAULT_SAVINGS_RATE;
+}
+
 /**
  * Which row of the picker an allocation is on. Total, unlike the version
  * before #129: with `Custom` gone, an allocation is either a strategy name
@@ -128,6 +132,8 @@ export function AccountsSection() {
   const presets = usePlanStore((s) => s.presets);
   const household = usePlanStore((s) => s.household);
   const updatePlan = usePlanStore((s) => s.updatePlan);
+  const beforeSavings = usePlanStore((s) => s.allocationBeforeSavings);
+  const setBeforeSavings = usePlanStore((s) => s.setAllocationBeforeSavings);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const editorRef = useRef<HTMLFieldSetElement>(null);
   // The editor sits below a table that can run long, so selecting a row (or
@@ -155,6 +161,57 @@ export function AccountsSection() {
       updatePlan((d) => {
         d.accounts[selectedIndex].cost_basis = before;
       });
+  };
+
+  // Typing over a fixed rate makes it the user's own, and it stays when the
+  // account leaves Savings. Giving up on the typing undoes that too.
+  const rememberRate = () => {
+    if (!selected) return () => {};
+    const { id, allocation } = selected;
+    const earlier = beforeSavings(id);
+    return () => {
+      setBeforeSavings(id, earlier);
+      updatePlan((d) => {
+        d.accounts[selectedIndex].allocation = allocation;
+      });
+    };
+  };
+
+  /** A change of type, with what it means for the account's allocation. */
+  const retype = (value: string) => {
+    const type = accountTypeByValue(value);
+    if (!type || !selected) return;
+    const toSavings = type.kind === "Savings" && selected.kind !== "Savings";
+    const fromSavings = type.kind !== "Savings" && selected.kind === "Savings";
+    // Worked out here and not in the edit, which may be made a second time on
+    // top of a newer plan.
+    const restored =
+      fromSavings && isDefaultSavingsRate(selected.allocation)
+        ? beforeSavings(selected.id)
+        : null;
+    if (toSavings) setBeforeSavings(selected.id, selected.allocation);
+    if (fromSavings) setBeforeSavings(selected.id, null);
+    updatePlan((d) => {
+      const account = d.accounts[selectedIndex];
+      const wasRoth = account.kind === "Roth";
+      account.kind = type.kind;
+      account.plan_type = type.planType;
+      // A taxable account's basis, or a Roth's contributions — the
+      // after-tax dollars in it. A Roth moving between an IRA and
+      // an employer plan keeps what was entered; anything else
+      // starts blank, which reads as all earnings.
+      if (type.kind === "Taxable") {
+        account.cost_basis ??= account.balance;
+      } else if (type.kind !== "Roth" || !wasRoth) {
+        account.cost_basis = null;
+      }
+      // A newly-typed Savings account starts on a savings rate rather
+      // than a market strategy, and gets its earlier allocation back on
+      // leaving if that rate still stands. A rate the user typed stays:
+      // a fixed rate is legal on any kind (#129).
+      if (toSavings) account.allocation = { FixedRate: DEFAULT_SAVINGS_RATE };
+      if (restored) account.allocation = restored;
+    });
   };
 
   // The household's own reading of this account's last balance, not the
@@ -286,34 +343,7 @@ export function AccountsSection() {
             value={accountTypeFor(selected.kind, selected.plan_type)?.value ?? ""}
             options={ACCOUNT_TYPE_OPTIONS}
             tooltip={accountTypeFor(selected.kind, selected.plan_type)?.description}
-            onChange={(value) =>
-              updatePlan((d) => {
-                const type = accountTypeByValue(value);
-                if (!type) return;
-                const account = d.accounts[selectedIndex];
-                const wasSavings = account.kind === "Savings";
-                const wasRoth = account.kind === "Roth";
-                account.kind = type.kind;
-                account.plan_type = type.planType;
-                // A taxable account's basis, or a Roth's contributions — the
-                // after-tax dollars in it. A Roth moving between an IRA and
-                // an employer plan keeps what was entered; anything else
-                // starts blank, which reads as all earnings.
-                if (type.kind === "Taxable") {
-                  account.cost_basis ??= account.balance;
-                } else if (type.kind !== "Roth" || !wasRoth) {
-                  account.cost_basis = null;
-                }
-                // A newly-typed Savings account starts on a savings rate
-                // rather than a market strategy. Leaving the Savings type no
-                // longer rewrites it: since #129 a fixed rate is legal on
-                // any kind, so replacing a rate the user typed with a preset
-                // nobody chose would be the wrong move.
-                if (type.kind === "Savings" && !wasSavings) {
-                  account.allocation = { FixedRate: DEFAULT_SAVINGS_RATE };
-                }
-              })
-            }
+            onChange={retype}
           />
           <SelectField
             label="Owner"
@@ -329,14 +359,15 @@ export function AccountsSection() {
             label="Allocation"
             value={allocationChoice(selected.allocation)}
             options={allocationOptions(plan.assumptions.strategy_returns)}
-            onChange={(choice) =>
+            onChange={(choice) => {
+              setBeforeSavings(selected.id, null);
               updatePlan((d) => {
                 d.accounts[selectedIndex].allocation =
                   choice === FIXED_RATE
                     ? { FixedRate: DEFAULT_SAVINGS_RATE }
                     : (choice as StrategyVariant);
-              })
-            }
+              });
+            }}
           />
           {typeof selected.allocation === "object" && (
             <PercentField
@@ -344,12 +375,14 @@ export function AccountsSection() {
               rate={selected.allocation.FixedRate}
               minPercent={0}
               maxPercent={30}
+              remember={rememberRate}
               tooltip="A rate this account grows at every year, instead of one of the plan's investment strategies — a bank savings or money-market rate, a CD ladder, or a mix the three strategies don't describe."
-              onChange={(rate) =>
+              onChange={(rate) => {
+                setBeforeSavings(selected.id, null);
                 updatePlan((d) => {
                   d.accounts[selectedIndex].allocation = { FixedRate: rate };
-                })
-              }
+                });
+              }}
             />
           )}
           <NumberField

@@ -317,6 +317,7 @@ export function PercentField(props: {
   /** A fact shown on hover/focus of an "i" badge next to the label, rather
    * than as a permanent line under the control — see `InfoTooltip`. */
   tooltip?: string;
+  remember?: Remember;
 }) {
   const label = `${props.label} (%)`;
   const id = useId();
@@ -335,6 +336,7 @@ export function PercentField(props: {
         max={props.maxPercent}
         step={0.1}
         onChange={props.onChange}
+        remember={props.remember}
       />
       {props.hint && <small className="field-hint">{props.hint}</small>}
     </label>

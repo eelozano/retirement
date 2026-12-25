@@ -39,6 +39,7 @@ import {
   withinAutoRun,
 } from "../lib/monteCarloRunner";
 import { sameResults } from "../lib/planResults";
+import type { AllocationRef } from "../types/generated/AllocationRef";
 import type { Household } from "../types/generated/Household";
 import type { MonteCarloResult } from "../types/generated/MonteCarloResult";
 import type { Plan } from "../types/generated/Plan";
@@ -198,6 +199,18 @@ interface PlanStore {
    * looking at. Collects until dismissed; null when there is nothing to say. */
   accountEffects: AccountEffects | null;
   dismissAccountEffects: () => void;
+
+  /** What each account was invested in before it was made a Savings account
+   * and put on the app's rate, for as long as the user leaves that rate alone
+   * (#308). Kept by household, never in the plan file, and gone when the app
+   * closes or the files are replaced. */
+  allocationsBeforeSavings: Record<string, AllocationRef>;
+  /** The open household's entry for an account, if it has one. */
+  allocationBeforeSavings: (accountId: string) => AllocationRef | null;
+  setAllocationBeforeSavings: (
+    accountId: string,
+    allocation: AllocationRef | null,
+  ) => void;
   /** Set while the user is being asked about edits that can't be saved. */
   unsavedPrompt: UnsavedPrompt | null;
   realDollars: boolean;
@@ -807,6 +820,13 @@ async function whyNotRead(error: unknown): Promise<LoadFailure> {
   return { reason: String(error), files: [], missingFolder };
 }
 
+/** Names an account across households, which can use the same account ids. */
+function accountKey(state: PlanStore, accountId: string): string {
+  const open = state.plan?.id;
+  const scenario = state.scenarios.find((s) => s.id === open);
+  return JSON.stringify([scenario?.household_id ?? open, accountId]);
+}
+
 /** Leaves no plan open. The next action still waits for this one to end, which
  * after a change of folder is when the new folder's plan has opened. */
 function closePlan(set: SetState) {
@@ -820,6 +840,8 @@ function closePlan(set: SetState) {
     monteCarlo: null,
     monteCarloStale: false,
     accountEffects: null,
+    // Whatever is opened next may use the same ids for other accounts.
+    allocationsBeforeSavings: {},
     error: null,
   });
 }
@@ -1075,13 +1097,19 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       if (!itsOwn) {
         await besideThePlan(async () => {
           await restoreUnreadableFileApi(file, timestamp);
-          set({ error: null, scenarios: await listPlans(), ...rewritten(get) });
+          set({
+            error: null,
+            scenarios: await listPlans(),
+            allocationsBeforeSavings: {},
+            ...rewritten(get),
+          });
         });
         return;
       }
       const action = "restore the snapshot";
       await leavePlan(set, get, action, "this scenario", async (late) => {
         await restoreUnreadableFileApi(file, timestamp);
+        set({ allocationsBeforeSavings: {} });
         // What is on screen is not what is on disk any more, and the next edit
         // would write it there. So one way or the other it has to go.
         let restored: Plan | null = null;
@@ -1174,6 +1202,19 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   },
 
   dismissAccountEffects: () => set({ accountEffects: null }),
+
+  allocationsBeforeSavings: {},
+
+  allocationBeforeSavings: (accountId) =>
+    get().allocationsBeforeSavings[accountKey(get(), accountId)] ?? null,
+
+  setAllocationBeforeSavings: (accountId, allocation) => {
+    const key = accountKey(get(), accountId);
+    const { [key]: _, ...others } = get().allocationsBeforeSavings;
+    set({
+      allocationsBeforeSavings: allocation ? { ...others, [key]: allocation } : others,
+    });
+  },
 
   setRealDollars: (real) => {
     set({ realDollars: real });
@@ -1359,7 +1400,12 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
         // the snapshot is gone and one deleted since is back.
         // What edits to accounts had changed is as it was, too.
         const scenarios = await listPlans();
-        set({ scenarios, accountEffects: null, ...rewritten(get) });
+        set({
+          scenarios,
+          accountEffects: null,
+          allocationsBeforeSavings: {},
+          ...rewritten(get),
+        });
         await openReplacement(set, get, late, restored);
       });
     } catch (e) {
