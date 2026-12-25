@@ -53,7 +53,7 @@ describe.each([
   ["today's dollars", true],
   ["nominal dollars", false],
 ])("in %s", (_, realDollars) => {
-  it.each(cases.filter((c) => c.name !== LEFTOVER))(
+  it.each(cases)(
     "$name: opening balance + put in + growth − withdrawals = net worth, every year",
     (c) => {
       let opening = c.starting_balance;
@@ -68,6 +68,46 @@ describe.each([
       });
     },
   );
+});
+
+describe("income left over and invested", () => {
+  const c = named(LEFTOVER);
+  // The engine invests what is left over from the first full year after the
+  // first retirement: every year with some, in this plan, from 2043.
+  const both = c.snapshots.filter((s) => s.required_distributions > 0 && s.surplus > 0);
+
+  it.each([true, false])(
+    "is put in only beyond the distribution that went back, with today's dollars %s",
+    (realDollars) => {
+      const rows = rowsOf(c, realDollars);
+      let beyond = 0;
+      let within = 0;
+      c.snapshots.forEach((s, i) => {
+        if (s.period_start.year < 2043) return;
+        const fresh = Math.max(0, s.surplus - s.required_distributions);
+        const d = realDollars ? s.deflator : 1;
+        const recorded = s.contributions + s.employer_match + s.one_time_contributions;
+        expect(rows[i].added, `${rows[i].year}`).toBeCloseTo((recorded + fresh) / d, 1);
+        if (both.includes(s)) {
+          if (fresh > 0) beyond += 1;
+          else within += 1;
+        }
+      });
+      // Both kinds of year occur, or this would prove one side only.
+      expect(beyond).toBeGreaterThan(0);
+      expect(within).toBeGreaterThan(0);
+    },
+  );
+
+  it("counts for nothing in the demo scenarios, whose leftover is all distributions", () => {
+    for (const c of cases.slice(0, 7)) {
+      for (const s of c.snapshots) {
+        if (s.period_start.year >= 2045) {
+          expect(s.surplus).toBeLessThanOrEqual(s.required_distributions + 0.01);
+        }
+      }
+    }
+  });
 });
 
 describe("growth above inflation", () => {

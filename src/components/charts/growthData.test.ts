@@ -181,15 +181,23 @@ describe("growthRows", () => {
     });
   });
 
-  it("carries net worth, which the totals do not reconstruct once money is drawn", () => {
-    // 500 in, 100 grown, 900 net worth: 300 has left the accounts, and only
-    // the net worth line shows it.
+  it("carries net worth, which the totals only reach once what was withdrawn is taken off", () => {
+    // 500 in, 100 grown, 300 drawn: 300 is left.
     const rows = growthRows(
-      projection([snapshot({ contributions: 200, growth: 100, net_worth: 900 })]),
+      projection([
+        snapshot({
+          contributions: 200,
+          growth: 100,
+          withdrawals: { a: 300 },
+          net_worth: 300,
+        }),
+      ]),
       plan(account("a", 300)),
       false,
     );
-    expect(rows[0].totalAdded + rows[0].totalGrowth - rows[0].netWorth).toBe(-300);
+    expect(rows[0].totalAdded + rows[0].totalGrowth).toBe(600);
+    expect(rows[0].totalAdded + rows[0].totalGrowth - rows[0].totalWithdrawn).toBe(300);
+    expect(rows[0].netWorth).toBe(300);
   });
 });
 

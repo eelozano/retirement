@@ -12,7 +12,7 @@ import { InfoTooltip } from "../inputs/fields";
 // dollars it is growth above inflation (#258).
 
 const ADDS_UP =
-  "Starting balance + put in + growth − withdrawals = net worth, in every year. Required distributions that went straight back into an account aren't counted as withdrawn here, because the money only moved. The tax on them is. The year details and Cash flow show the full withdrawal.";
+  "Starting balance + put in + growth − withdrawals = net worth, in every year. Income left over in retirement that the plan invests counts as put in. Required distributions that went straight back into an account aren't counted as withdrawn here, because the money only moved. The tax on them is. The year details and Cash flow show the full withdrawal.";
 
 export function GrowthScreen() {
   const plan = usePlanStore((s) => s.plan);

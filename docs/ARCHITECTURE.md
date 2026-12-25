@@ -1388,6 +1388,8 @@ That is where the gap between the two factors goes. The engine moves a period's 
 
 **Withdrawals in that sum are net of what went straight back.** A required distribution the household didn't need leaves a pre-tax account and is invested again in the same period. It was neither spent nor newly put in, so the Growth screen counts it as neither; counting it as put in would count the same dollar twice, and make a plan that spends less look worse. Tax paid on it did leave, and counts. The year inspector, Cash flow and the CSV show the gross withdrawal, because there it is money the household had in hand. The snapshot has no field for what went back, but everything else that moves a balance is recorded, so `growthData.ts` reads it as what the recorded figures leave unexplained of the change in net worth, up to the period's `required_distributions`.
 
+**Leftover income the plan invests is money put in**, in both views: income above spending, swept in after `sweep_surplus_from`, that was never in an account. It is the rest of that same unexplained change. In a year with both, the distribution goes back first and only what is beyond it is new, which is the order `settle` reinvests them in.
+
 `growthIdentity.test.ts` checks the sum in both views, over `fixtures/demo/growth-cases.json`: every demo scenario, and invented plans with partial years, early deaths, an HSA paid from withdrawals and accounts that run dry.
 
 ### Monte Carlo (`sim/monte_carlo.rs`)

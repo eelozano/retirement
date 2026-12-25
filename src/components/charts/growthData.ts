@@ -41,8 +41,8 @@ import type { Projection } from "../../types/generated/Projection";
 
 export interface GrowthRow {
   year: number;
-  /** Contributions, employer match and one-time contributions this year, in the
-   * displayed basis. */
+  /** Contributions, employer match, one-time contributions and leftover income
+   * the plan invested this year, in the displayed basis. */
   added: number;
   /** Growth this year: above inflation in today's dollars, all of it in
    * nominal ones. Below zero when prices rose faster. */
@@ -70,15 +70,28 @@ export function startingBalance(plan: Plan): number {
 }
 
 /**
- * How much of this period's required distribution went back into an account,
- * nominal. The engine doesn't report it, but it is the only thing it leaves
- * out: whatever else moved a balance is on the snapshot, so what the recorded
- * figures don't explain of the change in net worth is money it reinvested.
+ * What this period invested out of the household's cash, nominal, split into a
+ * required distribution going back and income that was never in an account.
+ * The engine doesn't report it, but it is the only thing it leaves out:
+ * whatever else moved a balance is on the snapshot, so it is what the recorded
+ * figures don't explain of the change in net worth.
+ *
+ * In a year with both, the distribution is what went back first, up to all of
+ * it, and only the rest is new. The household's cash is one pool, so either
+ * order could be argued; this is the engine's own (`settle` in
+ * `sim/period.rs`), and it never calls money new that was in an account.
  */
-function putBack(s: PeriodSnapshot, openingNetWorth: number): number {
+function reinvested(
+  s: PeriodSnapshot,
+  openingNetWorth: number,
+): { back: number; fresh: number } {
   const recorded = moneyIn(s) + s.growth - grossWithdrawals(s);
-  const reinvested = s.net_worth - openingNetWorth - recorded;
-  return Math.max(0, Math.min(reinvested, s.required_distributions));
+  const unexplained = s.net_worth - openingNetWorth - recorded;
+  // Under half a cent is arithmetic residue.
+  if (unexplained < 0.005) return { back: 0, fresh: 0 };
+  const back = Math.min(unexplained, s.required_distributions);
+  const fresh = unexplained - back;
+  return { back, fresh: fresh < 0.005 ? 0 : fresh };
 }
 
 const moneyIn = (s: PeriodSnapshot) =>
@@ -102,9 +115,10 @@ export function growthRows(
   let totalWithdrawn = 0;
   return projection.snapshots.map((s) => {
     const d = flowDivisor(s, realDollars);
-    const added = moneyIn(s) / d;
+    const { back, fresh } = reinvested(s, openingNetWorth);
+    const added = (moneyIn(s) + fresh) / d;
     const growth = growthShown(s, realDollars);
-    const withdrawn = (grossWithdrawals(s) - putBack(s, openingNetWorth)) / d;
+    const withdrawn = (grossWithdrawals(s) - back) / d;
     openingNetWorth = s.net_worth;
     totalAdded += added;
     totalGrowth += growth;
