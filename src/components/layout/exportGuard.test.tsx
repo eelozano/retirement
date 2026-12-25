@@ -39,12 +39,21 @@ const REASON = "Inflation has to be under 100%.";
 const BAD_INFLATION = 5;
 const CANNOT_PROJECT = "can't be projected, so there is nothing to export";
 const RECALCULATING = "being recalculated";
+const REPLAY_REASON = "The replay failed.";
+const REPLAYING = "This start year is being recalculated.";
+const STALE_RATE = "from before the latest change";
 
 /** Set by a test to make the next projections wait, so it can look at the
  * screen mid-recalculation. Cleared by `holdFigures`'s release. */
 let hold: Promise<void> | null = null;
 /** Set by a test to make saves fail while the figures are right. */
 let diskFull = false;
+/** Set by a test to make Monte Carlo runs wait, and to make them fail. */
+let mcHold: Promise<void> | null = null;
+let mcFails = false;
+/** Set by a test to make a History replay wait, and to make it fail. */
+let replayHold: Promise<void> | null = null;
+let replayFails = false;
 
 const refused = (plan: Plan) => plan.assumptions.inflation >= 1;
 
@@ -55,6 +64,10 @@ beforeEach(() => {
   usePlanStore.setState(usePlanStore.getInitialState(), true);
   hold = null;
   diskFull = false;
+  mcHold = null;
+  mcFails = false;
+  replayHold = null;
+  replayFails = false;
   onDisk = { ...demo.plan, id: "base", name: "Base plan" };
 
   vi.mocked(api.listPlans).mockImplementation(async () => [
@@ -72,19 +85,28 @@ beforeEach(() => {
   vi.mocked(api.runProjection).mockImplementation(async (plan) => {
     await hold;
     if (refused(plan)) throw REASON;
-    return demo.projection;
+    // A new object each time, as the engine returns: History keys its replay
+    // on the projection's identity.
+    return { ...demo.projection };
   });
   vi.mocked(api.runProjections).mockImplementation(async (plans) =>
     plans.map((p) => (refused(p) ? { Err: REASON } : { Ok: demo.projection })),
   );
-  vi.mocked(api.runMonteCarlos).mockImplementation(async (plans) =>
-    plans.map((p) => (refused(p) ? { Err: REASON } : { Ok: demo.monte_carlo })),
-  );
+  vi.mocked(api.runMonteCarlos).mockImplementation(async (plans) => {
+    await mcHold;
+    return plans.map((p) =>
+      refused(p) || mcFails ? { Err: REASON } : { Ok: demo.monte_carlo },
+    );
+  });
   // Called only if a run is still going when it is stopped, so only on a
   // slow machine.
   vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);
   vi.mocked(api.runBacktest).mockResolvedValue(demo.backtest);
-  vi.mocked(api.runBacktestCohort).mockResolvedValue(demo.cohort);
+  vi.mocked(api.runBacktestCohort).mockImplementation(async () => {
+    await replayHold;
+    if (replayFails) throw REPLAY_REASON;
+    return demo.cohort;
+  });
   vi.mocked(api.getHousehold).mockRejectedValue("not needed here");
   vi.mocked(api.listIgnoredFiles).mockResolvedValue([]);
   vi.mocked(api.listUnreadableFiles).mockResolvedValue([]);
@@ -125,10 +147,36 @@ function holdFigures(): () => void {
   };
 }
 
+/** Makes every Monte Carlo run from now on wait, as `holdFigures` does for
+ * projections. */
+function holdMonteCarlo(): () => void {
+  let release = () => {};
+  mcHold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => {
+    mcHold = null;
+    release();
+  };
+}
+
+/** Makes every History replay from now on wait. */
+function holdReplay(): () => void {
+  let release = () => {};
+  replayHold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => {
+    replayHold = null;
+    release();
+  };
+}
+
 async function launch() {
   render(<Dashboard />);
   await act(() => usePlanStore.getState().init());
   await waitFor(() => expect(usePlanStore.getState().projection).not.toBeNull());
+  await waitFor(() => expect(usePlanStore.getState().monteCarlo).not.toBeNull());
 }
 
 const user = userEvent.setup();
@@ -266,5 +314,88 @@ describe("exports that a failed save or a change of name or basis must not block
     await waitFor(() => expect(usePlanStore.getState().saveState).toBe("saved"));
     expect(csvButton()).toBeEnabled();
     expect(menu()).not.toHaveTextContent(CANNOT_PROJECT);
+  });
+});
+
+describe("the report's success rate while Monte Carlo reruns", () => {
+  it("marks the rate stale while a rerun is in flight, in the header the PDF prints, and clears it when the run lands", async () => {
+    await launch();
+    await goTo("Report");
+    await user.click(reportButton());
+    expect(printable()).not.toHaveTextContent(STALE_RATE);
+
+    const release = holdMonteCarlo();
+    setInflation(0.04);
+    await waitFor(() => expect(usePlanStore.getState().monteCarloRun).not.toBeNull());
+    expect(document.querySelector(".report-header")).toHaveTextContent(STALE_RATE);
+
+    await act(async () => release());
+    await waitFor(() => expect(usePlanStore.getState().monteCarloRun).toBeNull());
+    expect(printable()).not.toHaveTextContent(STALE_RATE);
+  });
+
+  it("drops the mark when the rerun fails, as there is no rate left to claim", async () => {
+    await launch();
+    await goTo("Report");
+    await user.click(reportButton());
+
+    mcFails = true;
+    setInflation(0.04);
+    await waitFor(() => expect(usePlanStore.getState().monteCarlo).toBeNull());
+    expect(printable()).not.toHaveTextContent(STALE_RATE);
+  });
+
+  it("keeps the mark on an edit above the auto-run limit, where nothing reruns", async () => {
+    await launch();
+    usePlanStore.setState({ monteCarloPaths: 20_000 });
+    await goTo("Report");
+    await user.click(reportButton());
+
+    setInflation(0.04);
+    await waitFor(() => expect(projecting()).toBe(false));
+    expect(usePlanStore.getState().monteCarloStale).toBe(true);
+    expect(usePlanStore.getState().monteCarloRun).toBeNull();
+    expect(printable()).toHaveTextContent(STALE_RATE);
+  });
+});
+
+describe("History's CSV while its start year is replayed again", () => {
+  const ledgerCsv = () => screen.getByRole("button", { name: "Export CSV" });
+  const ledger = () => document.querySelector(".cohort-ledger") as HTMLElement;
+
+  it("blocks the CSV while the start year is replayed again", async () => {
+    await launch();
+    await goTo("History");
+    await waitFor(() => expect(ledgerCsv()).toBeEnabled());
+
+    const release = holdReplay();
+    setInflation(0.04);
+    // The projection lands first, then its start year is replayed again. The
+    // CSV must stay blocked for that replay, with its own reason.
+    await waitFor(() => expect(projecting()).toBe(false));
+    await waitFor(() => expect(ledgerCsv()).toBeDisabled());
+    expect(ledger()).toHaveTextContent(REPLAYING);
+
+    await act(async () => release());
+    await waitFor(() => expect(ledgerCsv()).toBeEnabled());
+  });
+
+  it("blocks the CSV once the replay fails, and after a rename too", async () => {
+    await launch();
+    await goTo("History");
+    await waitFor(() => expect(ledgerCsv()).toBeEnabled());
+
+    replayFails = true;
+    setInflation(0.04);
+    await waitFor(() => expect(ledgerCsv()).toBeDisabled());
+    expect(ledger()).toHaveTextContent("couldn't be replayed");
+
+    act(() =>
+      usePlanStore.getState().updatePlan((d) => {
+        d.name = "Renamed plan";
+      }),
+    );
+    expect(ledgerCsv()).toBeDisabled();
+    expect(api.exportTextFile).not.toHaveBeenCalled();
   });
 });

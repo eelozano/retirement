@@ -38,6 +38,10 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
   const projection = usePlanStore((s) => s.projection);
   const monteCarlo = usePlanStore((s) => s.monteCarlo);
   const monteCarloStale = usePlanStore((s) => s.monteCarloStale);
+  // A rerun in flight answers for the plan on screen, not the one the rate
+  // was measured on, so until it lands the rate is stale too (#275).
+  const monteCarloRunning = usePlanStore((s) => s.monteCarloRun !== null);
+  const rateStale = monteCarloStale || monteCarloRunning;
   const realDollars = usePlanStore((s) => s.realDollars);
   // Why the report can't be shown or saved right now, or null. While this is
   // set the figures are not drawn at all, so the PDF (which is printed from
@@ -88,10 +92,10 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
             monteCarlo,
             depletionYear,
             realDollars,
-            monteCarloStale,
+            rateStale,
           )
         : null,
-    [plan, projection, monteCarlo, depletionYear, realDollars, monteCarloStale],
+    [plan, projection, monteCarlo, depletionYear, realDollars, rateStale],
   );
   const warnings = useMemo(
     () => (plan && projection ? readableWarnings(plan, projection) : []),
@@ -249,7 +253,7 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
               <WhyPathsFail
                 result={monteCarlo}
                 depletionYear={depletionYear}
-                stale={monteCarloStale}
+                stale={rateStale}
                 heading={false}
               />
             </section>

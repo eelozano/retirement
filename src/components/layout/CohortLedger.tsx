@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { exportTextFile } from "../../lib/api";
 import { dateStamp, sanitizedPlanName } from "../../lib/exportFilename";
-import { exportBlock } from "../../lib/exportGuard";
+import { exportBlock, replayBlock } from "../../lib/exportGuard";
 import { currency, ratePercent } from "../../lib/format";
 import { depletionYear } from "../../lib/projection";
 import { usePlanStore } from "../../store/planStore";
@@ -38,6 +38,9 @@ export function CohortLedger(props: {
   horizon: number;
   realDollars: boolean;
   loading: boolean;
+  /** Why the last replay of this start year failed, if it did. The ledger
+   * still shows the replay before it, so the CSV must not be written. */
+  error: string | null;
   onPrevious: (() => void) | null;
   onNext: (() => void) | null;
 }) {
@@ -49,7 +52,8 @@ export function CohortLedger(props: {
   // The ledger is drawn from the projection, which is held while a
   // recalculation runs and gone after a failed one, so it is blocked the same
   // way as the other exports (#275).
-  const blocked = usePlanStore((s) => exportBlock(s));
+  const storeBlock = usePlanStore((s) => exportBlock(s));
+  const blocked = storeBlock ?? replayBlock(props);
 
   const series = useMemo(() => seriesDefs(plan), [plan]);
   const rows = useMemo(
@@ -76,7 +80,7 @@ export function CohortLedger(props: {
     : "nominal dollars";
 
   async function exportCsv() {
-    const reason = exportBlock(usePlanStore.getState());
+    const reason = exportBlock(usePlanStore.getState()) ?? replayBlock(props);
     if (reason) {
       setExportNote(reason);
       return;

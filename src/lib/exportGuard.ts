@@ -26,3 +26,20 @@ export function exportBlock(state: ExportState): string | null {
   if (state.projection === null) return NO_FIGURES;
   return null;
 }
+
+export const REPLAYING =
+  "This start year is being recalculated. Export is available once it is up to date.";
+export const REPLAY_FAILED =
+  "This start year couldn't be replayed, so there is nothing to export.";
+
+/** Why a start year's ledger can't be written: its replay is running again, or
+ * the last one failed. The figures held meanwhile are the previous replay's
+ * (#275). */
+export function replayBlock(replay: {
+  loading: boolean;
+  error: string | null;
+}): string | null {
+  if (replay.error !== null) return REPLAY_FAILED;
+  if (replay.loading) return REPLAYING;
+  return null;
+}
