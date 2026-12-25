@@ -185,13 +185,14 @@ pub(super) fn social_security_streams(
 /// is still counted from after the death (`StreamKind::Pension`).
 ///
 /// Each one starts at its owner's death, or at the stream's own start if
-/// that is later: a pension that had not begun is not paid early to a
-/// survivor (#235). A plan may pay one from an earlier retirement age than
-/// the start typed, which the plan does not record. It runs to the end of
-/// the plan, which is the last survivor's death: a continuation whose owner
-/// is the last to die is a zero-length window and contributes nothing, with
-/// no special case needed. The owner's own portion is stopped at the death
-/// by `simulate` clamping the base stream's end, so the two never overlap.
+/// that is later: nothing that had not begun, spending as much as a
+/// pension, is brought forward by a death (#235). A plan may pay a pension
+/// from an earlier retirement age than the start typed, which the plan does
+/// not record. It runs to the end of the plan, which is the last survivor's
+/// death: a continuation whose owner is the last to die is a zero-length
+/// window and contributes nothing, with no special case needed. The owner's
+/// own portion is stopped at the death by `simulate` clamping the base
+/// stream's end, so the two never overlap.
 ///
 /// The continuation is household income (`owner: None`) rather than the
 /// decedent's: it is paid to whoever is left, and tagging it with a dead
