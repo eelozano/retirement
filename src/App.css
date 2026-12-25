@@ -2510,6 +2510,16 @@ button.remove:disabled {
     background: var(--axis);
   }
 
+  /* WebKit can print this document as though it were scrolled down: the first
+     page then starts part way into the report and the end of the table is lost,
+     depending on the window's width and what the plan holds (#337). A document
+     that cannot scroll prints from its top, and still prints every page. The
+     step in WebKit that moves it is not known, so don't drop this because one
+     width looks right without it. */
+  html {
+    overflow: hidden;
+  }
+
   body * {
     visibility: hidden;
   }
