@@ -107,10 +107,11 @@ pub struct CashFlowStream {
     ///
     /// When set, it overrides `end` at the owner's death in both directions:
     /// the full amount stops there even if `end` runs later, and
-    /// `annual_amount * survivor_percentage` continues from there to the end
-    /// of the plan — i.e. for as long as a survivor is alive — growing by
-    /// the same `growth` rule. A stream whose owner is the last to die is
-    /// unaffected, since there is no one for the continuation to run for.
+    /// `annual_amount * survivor_percentage` continues from there, or from
+    /// `start` if that is later, to the end of the plan — i.e. for as long
+    /// as a survivor is alive — growing by the same `growth` rule. A stream
+    /// whose owner is the last to die is unaffected, since there is no one
+    /// for the continuation to run for.
     ///
     /// `#[serde(default)]` (→ `None`) so plans saved before this field
     /// existed load unchanged.

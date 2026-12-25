@@ -116,7 +116,7 @@ export function PensionCard(props: {
       {lifespan === "Joint" && stream.survivor_percentage !== null && (
         <PercentField
           label="Survivor share"
-          hint="The full check stops when this pension's owner dies; this share of it continues for the survivor."
+          hint="The full check stops when this pension's owner dies; this share of it continues for the survivor, from the Starts date if they die before it. If your plan would pay a survivor sooner, enter that earlier date in a scenario where the owner dies first, since Starts also dates their own first check."
           rate={stream.survivor_percentage}
           minPercent={0}
           maxPercent={100}
