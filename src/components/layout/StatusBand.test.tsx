@@ -41,6 +41,7 @@ describe("StatusBand", () => {
         warnings={[]}
         asOf={monthsAgo(0)}
         onOpenRefresh={noop}
+        simulating={false}
         now={NOW}
       />,
     );
@@ -55,6 +56,7 @@ describe("StatusBand", () => {
         warnings={[warning]}
         asOf={monthsAgo(0)}
         onOpenRefresh={noop}
+        simulating={false}
         now={NOW}
       />,
     );
@@ -73,6 +75,7 @@ describe("StatusBand", () => {
         warnings={[warning, { ...warning, key: "w1" }]}
         asOf={monthsAgo(0)}
         onOpenRefresh={noop}
+        simulating={false}
         now={NOW}
       />,
     );
@@ -96,6 +99,7 @@ describe("StatusBand", () => {
         warnings={[]}
         asOf={monthsAgo(0)}
         onOpenRefresh={noop}
+        simulating={false}
         now={NOW}
       />,
     );
@@ -122,6 +126,7 @@ describe("StatusBand", () => {
         warnings={[]}
         asOf={monthsAgo(0)}
         onOpenRefresh={noop}
+        simulating={false}
         now={NOW}
       />,
     );
@@ -130,6 +135,68 @@ describe("StatusBand", () => {
         /4,500 of 5,000 simulated paths stay solvent \(from before the latest change\)\./,
       ),
     ).toBeInTheDocument();
+  });
+
+  // The run at average returns can outlast most simulated paths, so the band
+  // states what it found and passes no verdict on the plan (#259).
+  describe("what it says about lasting", () => {
+    const lasts = {
+      ...metrics,
+      planEndYear: 2072,
+      successRate: 0.27,
+      failedPaths: 365,
+      nPaths: 500,
+    } as unknown as HeadlineMetrics;
+
+    function band(props: { metrics: HeadlineMetrics; simulating?: boolean }) {
+      render(
+        <StatusBand
+          metrics={props.metrics}
+          warnings={[]}
+          asOf={monthsAgo(0)}
+          onOpenRefresh={noop}
+          simulating={props.simulating ?? false}
+          now={NOW}
+        />,
+      );
+      return screen.getByRole("status");
+    }
+
+    it("says what it measures, in a neutral tone, with the success count beside it", () => {
+      const status = band({ metrics: lasts });
+
+      expect(status).toHaveTextContent("Lasts to 2072 at average returns.");
+      expect(status).toHaveTextContent("135 of 500 simulated paths stay solvent.");
+      expect(status).not.toHaveTextContent(/working|never deplete/i);
+      expect(status).toHaveClass("status-band-neutral");
+      expect(status).not.toHaveClass("status-band-good");
+    });
+
+    it("says the count is being updated while a simulation runs", () => {
+      expect(band({ metrics: lasts, simulating: true })).toHaveTextContent(
+        "135 of 500 simulated paths stay solvent (being updated).",
+      );
+    });
+
+    it.each([
+      [true, "Simulating paths…"],
+      [false, "No simulation result."],
+    ])("claims nothing more without a result (running: %s)", (simulating, note) => {
+      const status = band({
+        metrics: { ...metrics, planEndYear: 2072 } as HeadlineMetrics,
+        simulating,
+      });
+
+      expect(status).toHaveTextContent(`Lasts to 2072 at average returns.${note}`);
+    });
+
+    it("says running out is at average returns too", () => {
+      const status = band({ metrics: { ...lasts, depletionYear: 2045 } });
+
+      expect(status).toHaveTextContent("Runs out of money in 2045 at average returns.");
+      expect(status).toHaveTextContent("365 of 500 simulated paths also run dry.");
+      expect(status).toHaveClass("status-band-critical");
+    });
   });
 
   // Plain under three months, a warning tone from three, and the nudge to
@@ -142,6 +209,7 @@ describe("StatusBand", () => {
           warnings={[]}
           asOf={monthsAgo(2)}
           onOpenRefresh={noop}
+          simulating={false}
           now={NOW}
         />,
       );
@@ -160,6 +228,7 @@ describe("StatusBand", () => {
           warnings={[]}
           asOf={monthsAgo(3)}
           onOpenRefresh={noop}
+          simulating={false}
           now={NOW}
         />,
       );
@@ -177,6 +246,7 @@ describe("StatusBand", () => {
           warnings={[]}
           asOf={monthsAgo(6)}
           onOpenRefresh={onOpenRefresh}
+          simulating={false}
           now={NOW}
         />,
       );
