@@ -94,15 +94,17 @@ export function extremes(result: BacktestResult): Extremes | null {
   };
 }
 
-/** One cohort's outcome in a phrase, with ending wealth in today's dollars. */
+/** One cohort's outcome in a phrase, with ending wealth in today's dollars.
+ * The figure is always in today's dollars, whatever the screen's setting, so
+ * the phrase says so. */
 export function outcomePhrase(cohort: CohortSummary, horizon: number): string {
   switch (cohort.status) {
     case "Depleted":
       return `Ran out after ${yearsLasted(cohort)} ${yearsLasted(cohort) === 1 ? "year" : "years"}`;
     case "InProgress":
-      return `Still going after ${cohort.periods_covered} ${cohort.periods_covered === 1 ? "year" : "years"} of history · ${currencyCompact(cohort.end_net_worth_real)}`;
+      return `Still going after ${cohort.periods_covered} ${cohort.periods_covered === 1 ? "year" : "years"} of history · ${currencyCompact(cohort.end_net_worth_real)} in today's dollars`;
     default:
-      return `Lasted all ${horizon} years · ends ${currencyCompact(cohort.end_net_worth_real)}`;
+      return `Lasted all ${horizon} years · ends ${currencyCompact(cohort.end_net_worth_real)} in today's dollars`;
   }
 }
 
