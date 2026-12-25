@@ -38,7 +38,7 @@ import {
   type MonteCarloRun,
   withinAutoRun,
 } from "../lib/monteCarloRunner";
-import { sameResults } from "../lib/planResults";
+import { answerKey, resultInputs, sameResults } from "../lib/planResults";
 import type { AllocationRef } from "../types/generated/AllocationRef";
 import type { Household } from "../types/generated/Household";
 import type { MonteCarloResult } from "../types/generated/MonteCarloResult";
@@ -163,6 +163,11 @@ interface PlanStore {
   /** Percentile fan + success rate for the active plan. Null only before the
    * first run, or if a Monte Carlo run failed while the projection succeeded. */
   monteCarlo: MonteCarloResult | null;
+  /** What `monteCarlo` is the answer to (`answerKey`), set as it lands. It can
+   * stay on screen after the plan, the seed, the path count or the tax figures
+   * have moved on, and `monteCarloStale` says so only when no run is coming,
+   * so whatever uses it in place of a run goes by this. */
+  monteCarloKey: string | null;
   /** True while a re-projection is in flight (previous result stays shown).
    * Tracks the deterministic projection only — Monte Carlo runs alongside it
    * and can take far longer at high path counts. */
@@ -838,6 +843,7 @@ function closePlan(set: SetState) {
     projectionError: null,
     projecting: false,
     monteCarlo: null,
+    monteCarloKey: null,
     monteCarloStale: false,
     accountEffects: null,
     // Whatever is opened next may use the same ids for other accounts.
@@ -865,10 +871,9 @@ async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promis
   const n_paths = get().monteCarloPaths;
   if (n_paths === null) return;
   const figures = get().taxFiguresRevision;
-  const ending = await planRunner.start(
-    [plan],
-    { n_paths, seed: get().monteCarloSeed },
-    (run) => set({ monteCarloRun: run }),
+  const config = { n_paths, seed: get().monteCarloSeed };
+  const ending = await planRunner.start([plan], config, (run) =>
+    set({ monteCarloRun: run }),
   );
 
   // A newer run owns the slot and this outcome is nobody's.
@@ -893,9 +898,19 @@ async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promis
 
   const outcome = ending.outcomes[0];
   if (outcome === undefined || outcome === "failed") {
-    set({ monteCarlo: null, monteCarloStale: false, monteCarloRun: null });
+    set({
+      monteCarlo: null,
+      monteCarloKey: null,
+      monteCarloStale: false,
+      monteCarloRun: null,
+    });
   } else if (sameResults(get().plan, plan)) {
-    set({ monteCarlo: outcome, monteCarloStale: false, monteCarloRun: null });
+    set({
+      monteCarlo: outcome,
+      monteCarloKey: answerKey(resultInputs(plan), config, figures),
+      monteCarloStale: false,
+      monteCarloRun: null,
+    });
   } else {
     // An edit landed during the run and, in auto mode, is about to start
     // another. Drop this result rather than show it against the wrong plan.
@@ -965,6 +980,7 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
     // outgoing success rate would be wrong, not merely stale. An *edit* keeps
     // the previous value (see `updatePlan`), since it is still the same plan.
     monteCarlo: null,
+    monteCarloKey: null,
     monteCarloStale: false,
     // Session-only: always starts off, regardless of the persisted plan
     // value, so it never surprises with stale state from a prior session.
@@ -1008,6 +1024,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   projection: null,
   projectionError: null,
   monteCarlo: null,
+  monteCarloKey: null,
   projecting: false,
   monteCarloPaths: null,
   monteCarloLimits: null,

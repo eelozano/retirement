@@ -60,9 +60,10 @@ import { InfoTooltip } from "../inputs/fields";
 // against another, and a success rate should not read one way here and
 // another way there.
 
-/** Both plans' Monte Carlo runs go through one batch at one seed and one
+/** Both plans' Monte Carlo answers come from one batch at one seed and one
  * path count, so the two success rates are measured against the same draws
- * and their difference means something. Seed and path count are the store's,
+ * and their difference means something. The saved plan's is usually the Plan
+ * screen's own, not run again (#269). Seed and path count are the store's,
  * not this screen's: Re-roll moves both sides together (`rerollSeed` re-runs
  * the saved plan; this screen's key changes with it), and the path count
  * stays the one setting the app has. */
@@ -229,8 +230,10 @@ export function WhatIfScreen() {
     () => (plan ? applyOverrides(plan, draftOverrides) : null),
     [inputs, draftOverrides],
   );
-  const baseKey = `${inputs}:base`;
-  const draftKey = `${inputs}:${JSON.stringify(draftOverrides)}`;
+  // What the two answers are found by. The base's is the one the Plan screen's
+  // own answer goes by, so moving the first knob runs the draft alone (#269).
+  const baseKey = inputs;
+  const draftKey = useMemo(() => (draftPlan ? resultInputs(draftPlan) : ""), [draftPlan]);
 
   // Deterministic first and on its own: it is milliseconds of work where the
   // Monte Carlo pair is seconds, and the table's four left-hand columns
