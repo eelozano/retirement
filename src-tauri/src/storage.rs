@@ -864,6 +864,9 @@ pub struct PlanSummary {
     /// The household's `sample` flag, so the switcher can label an example
     /// household's scenarios without loading each one.
     pub sample: bool,
+    /// The first scenario in its household's file, which the others are
+    /// compared with. File order, so no rename changes it (#267).
+    pub first: bool,
 }
 
 /// Every scenario of every household, households in file order and
@@ -874,12 +877,14 @@ pub fn list_plans(base: &Path) -> Result<Vec<PlanSummary>, String> {
         let mut group: Vec<PlanSummary> = file
             .scenarios
             .iter()
-            .map(|s| PlanSummary {
+            .enumerate()
+            .map(|(i, s)| PlanSummary {
                 id: s.id.clone(),
                 name: s.name.clone(),
                 household_id: file.id.clone(),
                 household_name: file.name.clone(),
                 sample: file.sample,
+                first: i == 0,
             })
             .collect();
         group.sort_by(|a, b| a.name.cmp(&b.name));
@@ -3156,6 +3161,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_households_first_scenario_is_the_first_in_its_file_whatever_it_is_called() {
+        let base = TempBase::new("267-first");
+        seed(&base.0);
+        duplicate_plan(&base.0, "base-plan", "Claim early").unwrap();
+        // The names in the order they are listed, and the one marked first.
+        let listed = || {
+            let rows = list_plans(&base.0).unwrap();
+            let marked: Vec<String> = rows
+                .iter()
+                .filter(|r| r.first)
+                .map(|r| r.name.clone())
+                .collect();
+            let names: Vec<String> = rows.into_iter().map(|r| r.name).collect();
+            (names, marked)
+        };
+        assert_eq!(listed().1, ["Base plan"]);
+
+        let mut plan = load_plan(&base.0, "base-plan").unwrap();
+        plan.name = "Current plan".to_string();
+        save_plan(&base.0, &plan).unwrap();
+        assert_eq!(listed().1, ["Current plan"]);
+
+        duplicate_plan(&base.0, "base-plan", "A copy").unwrap();
+        let (names, marked) = listed();
+        assert_eq!(names, ["A copy", "Claim early", "Current plan"]);
+        assert_eq!(marked, ["Current plan"]);
+
+        // The next one in the file takes over, not the next by name.
+        delete_plan(&base.0, "base-plan").unwrap();
+        assert_eq!(listed().1, ["Claim early"]);
+    }
+
     // ---- two households whose scenarios share their ids (#302) ----
 
     const BROKERAGE: &str = "taxable-brokerage";
@@ -3202,6 +3240,26 @@ mod tests {
 
     fn save(base: &Path, session: &Session, household: &str, plan: &Plan) -> Result<(), String> {
         save_plan_at(base, session.at(&key(household, &plan.id)), plan).map(|_| ())
+    }
+
+    #[test]
+    fn households_sharing_scenario_ids_each_have_their_own_first() {
+        let base = TempBase::new("267-shared-ids");
+        let session = Session::default();
+        arrive(&base.0, "parents", 777_000.0);
+        arrive(&base.0, "smiths", 120_000.0);
+        let mut plan = open(&base.0, &session, "smiths", "base-plan");
+        plan.name = "Where we are".to_string();
+        save(&base.0, &session, "smiths", &plan).unwrap();
+
+        let firsts: Vec<(String, String)> = list_plans(&base.0)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.first)
+            .map(|r| (r.household_id, r.id))
+            .collect();
+        let expected = [("parents", "base-plan"), ("smiths", "base-plan")];
+        assert_eq!(firsts, expected.map(|(h, s)| (h.into(), s.into())));
     }
 
     #[test]

@@ -66,6 +66,7 @@ export function planSummary(
     household_id: "my-household",
     household_name: "My household",
     sample: false,
+    first: false,
     ...overrides,
   };
 }
