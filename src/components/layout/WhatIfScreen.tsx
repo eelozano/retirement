@@ -438,6 +438,7 @@ export function WhatIfScreen() {
 
           <Knob
             label="Inflation"
+            tooltip="Social Security's cost-of-living rate moves with it, a benefit's own rate included. A pension or other stream with a set increase keeps it."
             display={
               overrides.inflationShiftBp === 0
                 ? "As assumed"

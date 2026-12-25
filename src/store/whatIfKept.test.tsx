@@ -474,6 +474,63 @@ describe("the plan edited meanwhile", () => {
     expect(screen.getByRole("button", { name: "Run" })).toBeEnabled();
   });
 
+  it.each([
+    [
+      "is edited again",
+      (draft: Plan) => {
+        draft.accounts[0].balance += 1_000_000;
+      },
+    ],
+    [
+      "has the edit undone",
+      (draft: Plan) => {
+        const account = draft.accounts.find((a) => a.id === "alex-401k");
+        const before = demo.plan.accounts.find((a) => a.id === "alex-401k");
+        if (account && before) account.contributions[0].end = before.contributions[0].end;
+      },
+    ],
+  ])("still says a knob was moved when the plan %s", async (_, again) => {
+    await open();
+    drag("Alex retires", -8);
+    await settle();
+    await go("Inputs");
+    await edit((draft) => {
+      const account = draft.accounts.find((a) => a.id === "alex-401k");
+      if (account) account.contributions[0].end = { Date: { year: 2039, month: 4 } };
+    });
+    await go("What-if");
+    expect(notice()).toHaveTextContent(/no longer fit/);
+
+    await go("Inputs");
+    await edit(again);
+    await go("What-if");
+
+    // Still pulled back, so "the same knobs" would not be true.
+    expect(slider("Alex retires")).toHaveValue("-3");
+    expect(notice()).toHaveTextContent(/no longer fit/);
+  });
+
+  it("applies the kept inflation shift to the plan's new rates", async () => {
+    await open();
+    drag("Inflation", 100);
+    await settle();
+    await go("Inputs");
+    await edit((draft) => {
+      draft.assumptions.social_security_cola = 0.02;
+    });
+    vi.mocked(api.runProjection).mockClear();
+    await go("What-if");
+
+    expect(slider("Inflation")).toHaveValue("100");
+    const drafted = vi.mocked(api.runProjection).mock.lastCall?.[0];
+    expect(drafted?.assumptions.social_security_cola).toBeCloseTo(0.03, 10);
+    expect(drafted?.assumptions.inflation).toBeCloseTo(
+      demo.plan.assumptions.inflation + 0.01,
+      10,
+    );
+    expect(notice()).toHaveTextContent(/with the same knobs/);
+  });
+
   it("keeps the settings through a snapshot restore, and says so", async () => {
     await open();
     drag("Spending", 0.8);

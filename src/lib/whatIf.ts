@@ -46,7 +46,8 @@ export interface WhatIfOverrides {
    * deterministic projection reads `strategy_returns` and never
    * `strategy_volatility` (see `engine::run_deterministic`). */
   volatilityMultiplier: number;
-  /** Added to the inflation assumption, in basis points. */
+  /** Added to the inflation assumption, in basis points, and to Social
+   * Security's cost-of-living rates with it. */
   inflationShiftBp: number;
   /** Shifts every person's `life_expectancy_age` by the same whole number of
    * years — "what if we live to 100", the stress test that also moves the
@@ -149,8 +150,16 @@ export function applyOverridesTo(draft: Plan, o: WhatIfOverrides): void {
     );
   }
 
-  if (o.inflationShiftBp !== 0) {
-    draft.assumptions.inflation += o.inflationShiftBp / BP;
+  const inflationShift = o.inflationShiftBp / BP;
+  if (inflationShift !== 0) {
+    draft.assumptions.inflation += inflationShift;
+    // Social Security's yearly increase follows prices, so its rates move by
+    // as much, keeping whatever gap the plan has to inflation (#232). A
+    // pension's set increase is a term of the pension, and stays.
+    draft.assumptions.social_security_cola += inflationShift;
+    for (const benefit of draft.social_security) {
+      if (benefit.cola_override !== null) benefit.cola_override += inflationShift;
+    }
   }
 
   if (o.ssPayableFraction !== null) {

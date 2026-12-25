@@ -186,6 +186,7 @@ describe("the sandbox never writes", () => {
     expect(draft?.people[0]?.life_expectancy_age).toBe(97);
     expect(draft?.streams[0]?.annual_amount).toBeCloseTo(64_000, 6);
     expect(draft?.assumptions.inflation).toBeCloseTo(0.035, 10);
+    expect(draft?.assumptions.social_security_cola).toBeCloseTo(0.01, 10);
     expect(draft?.assumptions.strategy_returns.aggressive).toBeCloseTo(0.05, 10);
     expect(draft?.assumptions.strategy_volatility.aggressive).toBeCloseTo(0.28, 10);
     expect(draft?.assumptions.social_security_reduction).toEqual({
@@ -407,6 +408,15 @@ describe("the saved plan moving underneath", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     const draft = vi.mocked(api.runProjection).mock.lastCall?.[0];
     expect(draft?.streams[0]?.annual_amount).toBe(80_000);
+  });
+});
+
+describe("the inflation slider", () => {
+  it("says that Social Security moves with it (#232)", () => {
+    render(<WhatIfScreen />);
+    expect(
+      screen.getByText(/Social Security's cost-of-living rate moves with it/),
+    ).toBeInTheDocument();
   });
 });
 
