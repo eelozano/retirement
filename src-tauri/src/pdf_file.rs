@@ -192,10 +192,20 @@ mod tests {
     const CUT_SHORT: &[u8] = b"%PDF-1.3\nthe new rep";
     const OLD: &[u8] = b"%PDF-1.3\nthe old report\n%%EOF\n";
 
+    /// Only for a test that expects the wait to give up: a busy machine can
+    /// overrun limits this short while a PDF is still on its way.
     const QUICK: Patience = Patience {
         poll: Duration::from_millis(5),
         stalled: Duration::from_millis(100),
         timeout: Duration::from_millis(400),
+    };
+
+    /// For a test that expects the PDF to arrive. The wait ends as soon as the
+    /// file is whole, so the length of the limits costs a passing test nothing.
+    const UNHURRIED: Patience = Patience {
+        poll: Duration::from_millis(5),
+        stalled: Duration::from_secs(30),
+        timeout: Duration::from_secs(60),
     };
 
     struct Folder(PathBuf);
@@ -264,7 +274,7 @@ mod tests {
         let target = folder.0.join(&name);
         let file = PdfFile::create(&target).unwrap();
         print(&file, WHOLE);
-        file.finish_with(QUICK).unwrap();
+        file.finish_with(UNHURRIED).unwrap();
         assert_eq!(folder.names(), [name]);
     }
 
@@ -318,7 +328,7 @@ mod tests {
         print(&file, WHOLE);
         // Something took the name while the report was printing.
         fs::create_dir(&target).unwrap();
-        let error = file.finish_with(QUICK).unwrap_err();
+        let error = file.finish_with(UNHURRIED).unwrap_err();
         assert!(error.starts_with("Couldn't save the PDF as"), "{error}");
         assert_eq!(folder.names(), ["report.pdf"]);
         assert!(target.is_dir());
@@ -362,10 +372,11 @@ mod tests {
         let engine = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             fs::write(&unfinished, CUT_SHORT).unwrap();
-            std::thread::sleep(Duration::from_millis(50));
+            // Long enough that the wait is sure to look at the half a file.
+            std::thread::sleep(Duration::from_millis(300));
             fs::write(&unfinished, WHOLE).unwrap();
         });
-        file.finish_with(QUICK).unwrap();
+        file.finish_with(UNHURRIED).unwrap();
         engine.join().unwrap();
         assert_eq!(fs::read(&target).unwrap(), WHOLE);
     }
