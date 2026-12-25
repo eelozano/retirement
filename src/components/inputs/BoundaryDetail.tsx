@@ -6,10 +6,9 @@ import { NumberField, YearMonthField } from "./fields";
  * `Date`, an age for `AtAge`, and nothing for the rest, which resolve from
  * the plan on their own.
  *
- * Shared by every Starts/Ends/Lands select — a person's streams, a pension,
- * an account's contributions, and the surplus sweep — so a boundary kind
- * added to `boundaryOptions` is editable everywhere at once rather than in
- * five copies of the same conditional.
+ * Shared by `BoundaryField`, the surplus sweep and a withdrawal phase's
+ * start, so a boundary kind added to `boundaryOptions` is editable everywhere
+ * at once.
  */
 export function BoundaryDetail(props: {
   /** Names the edge, e.g. "Start" → "Start month" / "Start age". */

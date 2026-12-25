@@ -1,12 +1,7 @@
 import { applyLifespan, colaRate, lifespanOf, lifespanOptions } from "../../lib/pension";
-import {
-  boundaryDateHint,
-  boundaryOptions,
-  boundaryToChoice,
-  choiceToBoundary,
-} from "../../lib/streamBoundary";
+import { boundaryOptions } from "../../lib/streamBoundary";
 import type { Plan } from "../../types/generated/Plan";
-import { BoundaryDetail } from "./BoundaryDetail";
+import { BoundaryField } from "./BoundaryField";
 import {
   CheckboxField,
   NumberField,
@@ -56,23 +51,15 @@ export function PensionCard(props: {
           })
         }
       />
-      <SelectField
+      <BoundaryField
+        plan={plan}
         label="Starts"
-        value={boundaryToChoice(stream.start)}
-        options={boundaryOptions(plan, "start")}
-        tooltip={boundaryDateHint(stream.start, plan)}
-        onChange={(choice) =>
-          updatePlan((d) => {
-            d.streams[i].start = choiceToBoundary(choice, d.streams[i].start);
-          })
-        }
-      />
-      <BoundaryDetail
-        label="Start"
+        detailLabel="Start"
         boundary={stream.start}
-        onChange={(boundary) =>
+        options={boundaryOptions(plan, "start")}
+        onChange={(change) =>
           updatePlan((d) => {
-            d.streams[i].start = boundary;
+            d.streams[i].start = change(d.streams[i].start);
           })
         }
       />
