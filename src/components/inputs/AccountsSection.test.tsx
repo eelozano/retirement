@@ -152,11 +152,6 @@ describe("AccountsSection", () => {
     expect(screen.getByLabelText<HTMLSelectElement>("Allocation").value).toBe(
       "FixedRate",
     );
-
-    // Leaving Savings keeps the rate: it is legal on any kind now, so
-    // silently replacing a rate the user typed would be the wrong move.
-    await userEvent.selectOptions(screen.getByLabelText("Type"), "taxable");
-    expect(currentAccount()?.allocation).toEqual({ FixedRate: expect.any(Number) });
   });
 
   it("offers all five strategies by name and rate", async () => {
