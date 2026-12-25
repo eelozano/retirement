@@ -61,6 +61,9 @@ export function HistoryScreen() {
   const presets = usePlanStore((s) => s.presets);
   const monteCarlo = usePlanStore((s) => s.monteCarlo);
   const monteCarloStale = usePlanStore((s) => s.monteCarloStale);
+  // Until a rerun lands the rate is from before the latest change, as the
+  // report and the tile say.
+  const monteCarloRunning = usePlanStore((s) => s.monteCarloRun !== null);
   const realDollars = usePlanStore((s) => s.realDollars);
 
   const backtest = useBacktest(plan, projection);
@@ -97,8 +100,10 @@ export function HistoryScreen() {
     return byYear.has(year) ? () => setPicked(year) : null;
   };
   const mcRate = monteCarlo && !monteCarloStale ? monteCarlo.success_rate : null;
-  const detail =
-    cohort.data && cohort.data.start_year === selectedYear ? cohort.data : null;
+  // The last ledger stays up while another start year is replayed, so the
+  // page doesn't lose its place (#273). It says it is out of date, under its
+  // own year, until the picked one arrives.
+  const detail = cohort.data;
 
   return (
     <main className={`plan-screen ${backtest.loading ? "refreshing" : ""}`}>
@@ -160,6 +165,9 @@ export function HistoryScreen() {
                 happened, in the order they came.{" "}
                 <strong>
                   Monte Carlo: {mcRate === null ? "—" : `${Math.round(mcRate * 100)}%`}
+                  {mcRate !== null &&
+                    monteCarloRunning &&
+                    " (from before the latest change)"}
                 </strong>{" "}
                 asks whether it survives the returns you typed in, with every year drawn
                 at random.
@@ -244,9 +252,9 @@ export function HistoryScreen() {
           </fieldset>
         </section>
 
-        {detail ? (
+        {detail && selectedYear !== null ? (
           <CohortLedger
-            key={detail.start_year}
+            wanted={selectedYear}
             plan={plan}
             detail={detail}
             horizon={headline.horizon}

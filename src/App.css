@@ -3391,6 +3391,10 @@ button.remove:disabled {
 .cohort-ledger.refreshing {
   opacity: 0.6;
 }
+.cohort-state {
+  min-height: 1.5em;
+  margin: 0;
+}
 .cohort-era {
   font-weight: 400;
   color: var(--text-secondary);

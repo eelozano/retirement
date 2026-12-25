@@ -31,7 +31,9 @@ function useLatest<T>(
   fetch: () => Promise<T>,
 ): Loadable<T> {
   const nothing = { scenario, data: null, loading: false, error: null };
-  const [state, setState] = useState<Loadable<T> & { scenario?: string }>(nothing);
+  const [state, setState] = useState<Loadable<T> & { scenario?: string; key?: unknown }>(
+    nothing,
+  );
   const request = useRef(0);
   const fetchRef = useRef(fetch);
   fetchRef.current = fetch;
@@ -42,6 +44,7 @@ function useLatest<T>(
     const id = ++request.current;
     setState((s) => ({
       scenario,
+      key,
       data: s.scenario === scenario ? s.data : null,
       loading: true,
       error: null,
@@ -50,7 +53,7 @@ function useLatest<T>(
       .current()
       .then((data) => {
         if (id === request.current) {
-          setState({ scenario, data, loading: false, error: null });
+          setState({ scenario, key, data, loading: false, error: null });
         }
       })
       .catch((e: unknown) => {
@@ -60,7 +63,11 @@ function useLatest<T>(
       });
   }, [key, enabled]);
 
-  return state.scenario === scenario ? state : nothing;
+  if (state.scenario !== scenario) return nothing;
+  // The state answers an earlier key until the effect has asked again, which
+  // is after the render that changed it: that render is waiting, not current.
+  if (enabled && state.key !== key) return { ...state, loading: true, error: null };
+  return state;
 }
 
 /** Every start year, for the plan as of its latest projection. */
