@@ -164,8 +164,11 @@ describe("buildProjectionCsv", () => {
     const [growth, netWorth] = [cells[cells.length - 5], cells[cells.length - 4]];
     // Net worth is a year-end figure: 150000 / 1.08 (#146), rounded to cents.
     expect(Number(netWorth)).toBeCloseTo(150_000 / 1.08, 2);
-    // Growth is a flow: 8000 / 1.05.
-    expect(Number(growth)).toBeCloseTo(8_000 / 1.05, 2);
+    // Growth is what was earned above inflation (#258): the 142000 at work was
+    // worth 142000 / 1.05 at the start and 150000 / 1.08 at the end.
+    expect(Number(growth)).toBeCloseTo(150_000 / 1.08 - 142_000 / 1.05, 2);
+    expect(headerLine(csv)).toContain(",Growth above inflation,");
+    expect(headerLine(buildProjectionCsv(plan, projection, false))).toContain(",Growth,");
     // Neither deflator is itself deflated.
     expect(cells[cells.length - 2]).toBe("1.05");
     expect(cells[cells.length - 1]).toBe("1.08");
@@ -228,16 +231,18 @@ describe("the file's bytes (#278)", () => {
   });
 
   // Expected text is what the writer produced before it was shared, captured
-  // from that version on this same fixture. Only the marker is new.
-  it("writes the same bytes as before apart from the marker, real dollars", () => {
+  // from that version on this same fixture. Only the marker is new, and in
+  // today's dollars the growth column, which is growth above inflation since
+  // #258: 150000 / 1.08 - 142000 / 1.05 = 138888.89 - 135238.10 = 3650.79.
+  it("writes the same bytes as before apart from the marker and growth, real dollars", () => {
     const expected = [
       "# Retirement Planner projection export",
       '# Plan: Plan, "quoted"',
       "# Basis: Today's dollars (real, deflated)",
       "# Generated: 2026-03-04T05:06:07.000Z",
       "",
-      'Year,"Alex ""Ace"", 403(b)\nRoth balance","Taxable, Alex balance",Income,Salary income,Alex\'s Social Security income,Expenses,Household spending expense,Taxes,Tax on withdrawals,Early-withdrawal penalty (in taxes),Contributions,"Alex ""Ace"", 403(b)\nRoth contribution","Taxable, Alex contribution",Employer contributions,One-time contributions,House sale (one-time),Required distributions,Surplus,"Alex ""Ace"", 403(b)\nRoth withdrawal","Taxable, Alex withdrawal",Withdrawal phase,Growth,Net worth,MAGI (ACA),Deflator (start of year),Deflator (end of year)',
-      "2026,92592.59,46296.3,76190.48,66666.67,9523.81,38095.24,38095.24,11428.57,285.71,0,19047.62,19047.62,0,4761.9,333333.33,333333.33,0,2857.14,0,1175.78,,7619.05,138888.89,60000,1.05,1.08",
+      'Year,"Alex ""Ace"", 403(b)\nRoth balance","Taxable, Alex balance",Income,Salary income,Alex\'s Social Security income,Expenses,Household spending expense,Taxes,Tax on withdrawals,Early-withdrawal penalty (in taxes),Contributions,"Alex ""Ace"", 403(b)\nRoth contribution","Taxable, Alex contribution",Employer contributions,One-time contributions,House sale (one-time),Required distributions,Surplus,"Alex ""Ace"", 403(b)\nRoth withdrawal","Taxable, Alex withdrawal",Withdrawal phase,Growth above inflation,Net worth,MAGI (ACA),Deflator (start of year),Deflator (end of year)',
+      "2026,92592.59,46296.3,76190.48,66666.67,9523.81,38095.24,38095.24,11428.57,285.71,0,19047.62,19047.62,0,4761.9,333333.33,333333.33,0,2857.14,0,1175.78,,3650.79,138888.89,60000,1.05,1.08",
     ].join("\r\n");
     expect(atFixedTime(() => buildProjectionCsv(tricky, projection, true))).toBe(
       CSV_BOM + expected,
