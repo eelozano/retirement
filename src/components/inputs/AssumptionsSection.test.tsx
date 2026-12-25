@@ -302,6 +302,23 @@ describe("State tax defaults (#218)", () => {
       checked_tax_year: null,
       note: null,
     },
+    // As the engine ships it: no tax at all, to be typed in.
+    Other: {
+      profile: {
+        single: {
+          state: "Other",
+          brackets: [{ up_to: null, rate: 0 }],
+          standard_deduction: 0,
+        },
+        married_filing_jointly: {
+          state: "Other",
+          brackets: [{ up_to: null, rate: 0 }],
+          standard_deduction: 0,
+        },
+      },
+      checked_tax_year: null,
+      note: null,
+    },
   };
 
   beforeEach(() => {
@@ -329,6 +346,34 @@ describe("State tax defaults (#218)", () => {
     await pickStatus("MarriedFilingJointly");
     await pickState("California");
     expect(stateTax()).toEqual(california(22_912, 11_800));
+  });
+
+  it("keeps the preset's brackets and deduction when switching to Other / custom (#255)", async () => {
+    render(<AssumptionsSection />);
+    await pickState("California");
+    await pickState("Other");
+    expect(stateTax()).toEqual({ ...california(11_456, 5_900), state: "Other" });
+    // And the figures stay the plan's to change.
+    await pickStatus("MarriedFilingJointly");
+    expect(stateTax()).toEqual({ ...california(11_456, 5_900), state: "Other" });
+  });
+
+  it("keeps typed figures when switching to Other / custom (#255)", async () => {
+    render(<AssumptionsSection />);
+    await pickState("California");
+    const field = screen.getByLabelText("Standard deduction ($)");
+    await userEvent.clear(field);
+    await userEvent.type(field, "7000");
+    await pickState("Other");
+    expect(stateTax()).toEqual({ ...california(11_456, 7_000), state: "Other" });
+  });
+
+  it("loads a preset again when switching back from Other / custom (#255)", async () => {
+    render(<AssumptionsSection />);
+    await pickState("California");
+    await pickState("Other");
+    await pickState("Colorado");
+    expect(stateTax()).toEqual(colorado(16_100));
   });
 
   it("follows a change of filing status while the figures are untouched", async () => {
