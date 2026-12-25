@@ -1102,8 +1102,14 @@ button.remove:disabled {
 }
 
 /* The page's side margins would indent it inside a dialog. */
-.banner.unsaved-reason {
+.banner.unsaved-reason,
+.banner.storage-failure {
   margin: 0 0 12px;
+}
+
+/* It usually names a path, which has to wrap rather than widen the dialog. */
+.banner.storage-failure {
+  overflow-wrap: anywhere;
 }
 
 .empty-state {
@@ -1422,6 +1428,7 @@ button.remove:disabled {
   font-size: 12px;
   color: var(--text-secondary);
   margin: 0 0 12px;
+  overflow-wrap: anywhere;
 }
 
 .storage-actions {
@@ -1490,6 +1497,16 @@ button.remove:disabled {
   gap: 8px;
   padding: 8px 4px;
   border-bottom: 1px solid var(--border);
+}
+
+/* A failed restore takes its own line under the snapshot it was for. */
+.scenario-list li:has(.storage-failure) {
+  flex-wrap: wrap;
+}
+
+.scenario-list .storage-failure {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .scenario-list li:last-child {
