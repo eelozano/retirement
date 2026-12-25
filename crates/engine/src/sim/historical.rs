@@ -5,8 +5,10 @@
 //! clustered bad decade that sequence-of-returns risk is. A replay uses the
 //! decades that happened: cohort *Y* runs the plan with period *n* earning
 //! year *Y + n*'s returns under year *Y + n*'s inflation. It is the same
-//! `simulate`, run once per start year the way Monte Carlo runs it once per
-//! path — only the return model and the price level differ.
+//! loop Monte Carlo runs once per path, run once per start year — only the
+//! return model and the price level differ. The price level reaches into the
+//! part of a year Monte Carlo works out once (`sim::planning`), so here each
+//! start year works out its own.
 //!
 //! The data is Shiller's annual U.S. series, January to January, bundled in
 //! the binary (`data/historical_us.csv`, built by

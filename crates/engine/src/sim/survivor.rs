@@ -2,9 +2,9 @@
 //!
 //! Everything here is expressed as `CashFlowStream`s the main loop already
 //! knows how to run, so the survivor transition adds no branch to the
-//! simulation loop itself. The two exceptions, handled in `sim::simulate`,
-//! are the expense step-down (a per-period factor on household spending) and
-//! the filing-status change (a `TaxModel` — see `strategies::SurvivorTax`).
+//! simulation loop itself. The two exceptions are the expense step-down (a
+//! per-period factor on household spending, in `sim::planning`) and the
+//! filing-status change (a `TaxModel` — see `strategies::SurvivorTax`).
 //!
 //! Mortality is deterministic here (`Person::life_expectancy_age`), so the
 //! transition month is known before the loop starts.

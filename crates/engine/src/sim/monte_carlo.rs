@@ -4,9 +4,12 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::model::{Plan, TaxFigures, YearMonth};
-use crate::sim::{simulate, Projection};
+use crate::model::{Plan, PriceLevel, TaxFigures, YearMonth};
 use crate::strategies::{DrawdownStrategy, ReturnModel, TaxModel};
+
+use super::period::{FinishedPeriod, RunContext};
+use super::planning::PlannedRun;
+use super::{projection, run_path, Recorder, SimWarning};
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug)]
 #[ts(export)]
@@ -94,11 +97,10 @@ pub struct PathGroupStats {
     /// growth)`, rather than from dollar growth over the starting balance:
     /// the dollar form falls with the balance, so a path that ran dry inside
     /// the window would look as if it had bad returns whether or not it did.
-    /// Savings interest accrues outside `growth`, so the rate is understated
-    /// by a hair on plans that hold much in cash. A period with nothing left
-    /// to grow contributes a factor of one. The window is cut short by the
-    /// plan end when retirement falls within
-    /// `EARLY_RETIREMENT_WINDOW_YEARS` of it.
+    /// `growth` is everything the portfolio earned, savings interest and
+    /// dividends included. A period with nothing left to grow contributes a
+    /// factor of one. The window is cut short by the plan end when
+    /// retirement falls within `EARLY_RETIREMENT_WINDOW_YEARS` of it.
     ///
     /// `None` when the plan has no retirement inside its horizon.
     pub early_retirement_return: Option<Spread>,
@@ -182,8 +184,8 @@ impl RunControl {
         Self::default()
     }
 
-    /// Asks the run to stop. Paths already in flight finish (each is a few
-    /// hundred microseconds); nothing further is scheduled.
+    /// Asks the run to stop. Paths already in flight finish (each is well
+    /// under a millisecond); nothing further is scheduled.
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -266,17 +268,11 @@ pub fn run_monte_carlo_with(
         return Err(Cancelled);
     }
 
-    // Timeline metadata (period start, deflators) is identical across paths —
-    // only returns vary, and the deflator comes from a fixed inflation
-    // assumption. Take it from one path up front so the parallel sweep below
-    // can discard everything but the numbers the aggregate needs. The
-    // duplicated path costs 1/n of the run.
-    let timeline: Vec<(YearMonth, f64, f64)> = simulate(plan, figures, returns, tax, drawdown, 0)
-        .snapshots
-        .iter()
-        .map(|s| (s.period_start, s.deflator, s.deflator_end))
-        .collect();
-    let n_periods = timeline.len();
+    // Everything no return can change, worked out once for every path — the
+    // timeline the percentiles are laid on included.
+    let prices = PriceLevel::Constant(plan.assumptions.inflation);
+    let planned = PlannedRun::new(plan, figures, &prices);
+    let n_periods = planned.periods.len();
     let anchor = DiagnosticsAnchor::for_plan(plan, n_periods);
 
     // `map` + `collect`, not `fold`/`reduce`: rayon preserves index order here,
@@ -294,10 +290,19 @@ pub fn run_monte_carlo_with(
             if control.is_cancelled() {
                 return Err(Cancelled);
             }
-            let projection = simulate(plan, figures, returns, tax, drawdown, path_id);
-            let summary = PathSummary::of(&projection, &anchor);
-            // `projection` is dropped here: at 25,000 paths, holding every
-            // path's snapshots (and their per-account maps) would be gigabytes.
+            let run = RunContext {
+                planned: &planned,
+                returns,
+                tax,
+                drawdown,
+                path_id,
+            };
+            // Only the few numbers the aggregate needs are recorded: at
+            // 25,000 paths, holding every path's snapshots (and their
+            // per-account maps) would be gigabytes.
+            let mut record = PathRecord::new(&anchor, n_periods);
+            let warnings = run_path(&run, &mut record);
+            let summary = PathSummary::of(record, &warnings, &anchor);
             control.progress.fetch_add(1, Ordering::Relaxed);
             Ok(summary)
         })
@@ -312,12 +317,12 @@ pub fn run_monte_carlo_with(
         .map(|period| {
             let mut net_worths: Vec<f64> = summaries.iter().map(|s| s.net_worth[period]).collect();
             net_worths.sort_by(|a, b| a.total_cmp(b));
-            let (period_start, deflator, deflator_end) = timeline[period];
+            let planned = &planned.periods[period];
             PeriodPercentiles {
                 period,
-                period_start,
-                deflator,
-                deflator_end,
+                period_start: planned.ctx.start,
+                deflator: planned.deflator,
+                deflator_end: planned.deflator_end,
                 p10: percentile(&net_worths, 0.10),
                 p25: percentile(&net_worths, 0.25),
                 p50: percentile(&net_worths, 0.50),
@@ -372,10 +377,42 @@ impl DiagnosticsAnchor {
     }
 }
 
+/// What a Monte Carlo path records as it runs: the few figures
+/// `PathSummary` is worked out from, in place of full snapshots.
+struct PathRecord {
+    /// Net worth at each period's end.
+    net_worth: Vec<f64>,
+    /// Market growth in each period.
+    growth: Vec<f64>,
+    /// `DiagnosticsAnchor::retirement_period`, the one period whose
+    /// withdrawals are read.
+    retirement_period: Option<usize>,
+    withdrawals_at_retirement: f64,
+}
+
+impl PathRecord {
+    fn new(anchor: &DiagnosticsAnchor, n_periods: usize) -> Self {
+        Self {
+            net_worth: Vec::with_capacity(n_periods),
+            growth: Vec::with_capacity(n_periods),
+            retirement_period: anchor.retirement_period,
+            withdrawals_at_retirement: 0.0,
+        }
+    }
+}
+
+impl Recorder for PathRecord {
+    fn record(&mut self, finished: FinishedPeriod) {
+        if self.retirement_period == Some(finished.planned.ctx.period) {
+            self.withdrawals_at_retirement = finished.withdrawals();
+        }
+        self.net_worth.push(finished.net_worth());
+        self.growth.push(finished.period.growth);
+    }
+}
+
 /// What one path contributes to the aggregate: its net worth at each period
-/// and a handful of scalars about its shape. Everything else the path
-/// produced is dropped as soon as this is built — see the comment in the
-/// sweep above.
+/// and a handful of scalars about its shape.
 struct PathSummary {
     net_worth: Vec<f64>,
     /// Period of the `DepletedFunds` warning; the engine emits it at most
@@ -394,48 +431,50 @@ impl PathSummary {
         self.depleted_period.is_none()
     }
 
-    fn of(projection: &Projection, anchor: &DiagnosticsAnchor) -> Self {
-        let snapshots = &projection.snapshots;
-        let depleted_period = projection.depleted_period();
-        let min_net_worth = snapshots
-            .iter()
-            .map(|s| s.net_worth)
-            .fold(f64::INFINITY, f64::min);
-        let end_net_worth = snapshots.last().map_or(0.0, |s| s.net_worth);
+    fn of(record: PathRecord, warnings: &[SimWarning], anchor: &DiagnosticsAnchor) -> Self {
+        let PathRecord {
+            net_worth,
+            growth,
+            withdrawals_at_retirement,
+            ..
+        } = record;
+        let min_net_worth = net_worth.iter().copied().fold(f64::INFINITY, f64::min);
 
         let early_retirement_return = anchor.retirement_period.map(|r| {
-            let end = (r + anchor.window).min(snapshots.len());
-            let factor = snapshots[r..end].iter().fold(1.0, |factor, s| {
-                let pre_growth = s.net_worth - s.growth;
-                if pre_growth > 0.0 {
-                    factor * (1.0 + s.growth / pre_growth)
-                } else {
-                    factor
-                }
-            });
+            let end = (r + anchor.window).min(net_worth.len());
+            let factor = net_worth[r..end].iter().zip(&growth[r..end]).fold(
+                1.0,
+                |factor, (net_worth, growth)| {
+                    let pre_growth = net_worth - growth;
+                    if pre_growth > 0.0 {
+                        factor * (1.0 + growth / pre_growth)
+                    } else {
+                        factor
+                    }
+                },
+            );
             factor - 1.0
         });
 
         let withdrawal_rate_at_retirement = anchor.retirement_period.and_then(|r| {
             let start = match r {
                 0 => anchor.opening_net_worth,
-                _ => snapshots[r - 1].net_worth,
+                _ => net_worth[r - 1],
             };
-            let gross: f64 = snapshots[r].withdrawals.values().sum();
-            (start > 0.0).then_some(gross / start)
+            (start > 0.0).then_some(withdrawals_at_retirement / start)
         });
 
         Self {
-            net_worth: snapshots.iter().map(|s| s.net_worth).collect(),
-            depleted_period,
+            depleted_period: projection::depleted_period(warnings),
             min_net_worth: if min_net_worth.is_finite() {
                 min_net_worth
             } else {
                 0.0
             },
-            end_net_worth,
+            end_net_worth: net_worth.last().copied().unwrap_or(0.0),
             early_retirement_return,
             withdrawal_rate_at_retirement,
+            net_worth,
         }
     }
 }

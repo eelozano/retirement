@@ -318,16 +318,22 @@ impl SimWarning {
     }
 }
 
+/// `Projection::depleted_period`, for a Monte Carlo path, which has the
+/// warnings and no projection.
+pub(super) fn depleted_period(warnings: &[SimWarning]) -> Option<usize> {
+    warnings.iter().find_map(|w| match w {
+        SimWarning::DepletedFunds { period } => Some(*period),
+        _ => None,
+    })
+}
+
 impl Projection {
     /// The period the portfolio first could not cover spending — the
     /// `DepletedFunds` warning, which a run emits at most once. `None` is
     /// what "succeeded" means, for a Monte Carlo path and a historical
     /// cohort alike.
     pub fn depleted_period(&self) -> Option<usize> {
-        self.warnings.iter().find_map(|w| match w {
-            SimWarning::DepletedFunds { period } => Some(*period),
-            _ => None,
-        })
+        depleted_period(&self.warnings)
     }
 
     /// The projection as far as period `periods`, exclusive: snapshots,

@@ -158,7 +158,7 @@ fn with(mut plan: Plan, entries: Vec<OneTimeContribution>) -> Plan {
 }
 
 fn run(plan: &Plan) -> Projection {
-    let returns = FixedReturns::new(&plan.assumptions.strategy_returns, 12);
+    let returns = FixedReturns::new(&plan.assumptions.strategy_returns);
     simulate(
         plan,
         &TaxFigures::tax_year_2026(),

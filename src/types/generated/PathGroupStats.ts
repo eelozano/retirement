@@ -31,11 +31,10 @@ min_net_worth: Spread,
  * growth)`, rather than from dollar growth over the starting balance:
  * the dollar form falls with the balance, so a path that ran dry inside
  * the window would look as if it had bad returns whether or not it did.
- * Savings interest accrues outside `growth`, so the rate is understated
- * by a hair on plans that hold much in cash. A period with nothing left
- * to grow contributes a factor of one. The window is cut short by the
- * plan end when retirement falls within
- * `EARLY_RETIREMENT_WINDOW_YEARS` of it.
+ * `growth` is everything the portfolio earned, savings interest and
+ * dividends included. A period with nothing left to grow contributes a
+ * factor of one. The window is cut short by the plan end when
+ * retirement falls within `EARLY_RETIREMENT_WINDOW_YEARS` of it.
  *
  * `None` when the plan has no retirement inside its horizon.
  */
