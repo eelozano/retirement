@@ -230,7 +230,7 @@ beforeEach(() => {
   vi.mocked(api.getMonteCarloLimits).mockResolvedValue({
     min_paths: 100,
     max_paths: 100_000,
-    auto_run_max_paths: 5_000,
+    auto_run_max_paths: 10_000,
   });
   vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
   vi.mocked(api.runProjection).mockImplementation(async (plan) => projectionOf(plan));

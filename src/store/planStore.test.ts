@@ -406,7 +406,7 @@ describe("deleteScenario", () => {
 // The point of these: Monte Carlo used to be awaited in the same
 // `Promise.all` as the deterministic projection, so every tile on the Plan
 // screen waited on it. Once the path count became a user setting that can
-// reach 25,000 paths (~900ms), that coupling would have stalled every edit.
+// reach 25,000 paths (~350ms), that coupling would have stalled every edit.
 // The contract now is that the projection never waits on Monte Carlo, and
 // that a Monte Carlo result is only applied if it is still relevant when it
 // lands.
@@ -535,7 +535,7 @@ describe("Monte Carlo decoupling", () => {
 
 /** The threshold as the backend would report it, with the path count set
  * either side of it. */
-const limits = { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 5000 };
+const limits = { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 10_000 };
 
 describe("Monte Carlo run control", () => {
   beforeEach(() => {
@@ -572,12 +572,12 @@ describe("Monte Carlo run control", () => {
 
   it("at or below the threshold, an edit re-runs as before without flagging stale", async () => {
     const base = makePlan({ id: "base-plan" });
-    const fresh = mcResult(0.88, 5000);
+    const fresh = mcResult(0.88, 10_000);
     usePlanStore.setState({
       plan: base,
       projection,
-      monteCarlo: mcResult(0.9, 5000),
-      monteCarloPaths: 5000,
+      monteCarlo: mcResult(0.9, 10_000),
+      monteCarloPaths: 10_000,
       monteCarloLimits: limits,
       monteCarloStale: false,
       monteCarloRun: null,

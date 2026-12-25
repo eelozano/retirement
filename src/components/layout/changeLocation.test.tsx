@@ -68,7 +68,7 @@ beforeEach(() => {
   vi.mocked(api.getMonteCarloLimits).mockResolvedValue({
     min_paths: 100,
     max_paths: 100000,
-    auto_run_max_paths: 5000,
+    auto_run_max_paths: 10_000,
   });
   vi.mocked(api.chooseStorageDir).mockResolvedValue(NEW);
   vi.mocked(api.setStorageDir).mockImplementation(async (path) => {
