@@ -6,18 +6,19 @@ use engine::model::{
     compose, decompose, settle_accounts, AccountsBefore, Household, Plan, Scenario, Settled,
 };
 use serde::Serialize;
+use ts_rs::TS;
 
-/// The same thing done to one or more scenarios, given by name. The frontend
-/// mirrors it as `ScenarioChange` in `src/lib/api.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The same thing done to one or more scenarios, given by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct ScenarioChange {
     pub what: String,
     pub scenarios: Vec<String>,
 }
 
-/// What a save did beyond the scenario it was asked to save. The frontend
-/// mirrors it as `AccountEffects` in `src/lib/api.ts`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// What a save did beyond the scenario it was asked to save.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
 pub struct AccountEffects {
     pub changed: Vec<ScenarioChange>,
     /// What keeps a scenario from projecting until the user has dealt with it.
@@ -45,8 +46,9 @@ impl AccountEffects {
 }
 
 /// The open plan with its settings brought into line with its accounts, and
-/// what that changed. The frontend mirrors it as `SettledPlan`.
-#[derive(Serialize)]
+/// what that changed.
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct SettledPlan {
     plan: Plan,
     changed: Vec<String>,
