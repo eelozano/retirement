@@ -122,9 +122,19 @@ export interface ComparisonSummaryRow {
   id: string;
   name: string;
   isBase: boolean;
-  finalNetWorth: number;
-  /** Null when the base has no projection to measure against. */
+  /** Net worth at the end of this scenario's own plan. */
+  finalNetWorth: number | null;
+  /** The last year of this scenario's own plan, which `finalNetWorth` and
+   * `p10AtEnd` are read at. */
+  endYear: number | null;
+  /** Net worth less the base's, both at `comparedYear`: not the difference of
+   * the two `finalNetWorth`s when the plans end in different years. Null when
+   * there is no base to measure against. */
   deltaVsBase: number | null;
+  /** The last year this scenario and the base both reach (#265). Two plans of
+   * different lengths measured at their own ends would differ by the years
+   * one of them has and the other hasn't. */
+  comparedYear: number | null;
   depletionYear: number | null;
   /** Income tax only; the early-withdrawal penalty is `lifetimePenalty`. */
   lifetimeTaxes: number;
@@ -151,10 +161,17 @@ export interface ComparisonSummaryRow {
   p10AtEnd: number | null;
 }
 
-function finalNetWorth(projection: Projection, realDollars: boolean): number {
-  const last = projection.snapshots[projection.snapshots.length - 1];
-  if (!last) return 0;
-  return last.net_worth / balanceDivisor(last, realDollars);
+/** Net worth at the end of each year of a projection. */
+function netWorthByYear(
+  projection: Projection,
+  realDollars: boolean,
+): Map<number, number> {
+  return new Map(
+    projection.snapshots.map((s) => [
+      s.period_start.year,
+      s.net_worth / balanceDivisor(s, realDollars),
+    ]),
+  );
 }
 
 function lifetimeTaxes(projection: Projection, realDollars: boolean): number {
@@ -173,9 +190,10 @@ function lifetimePenalty(projection: Projection, realDollars: boolean): number {
 }
 
 /** The 10th-percentile net worth at this scenario's own last period — "at
- * end" means each scenario's end, not a shared year, exactly as
- * `finalNetWorth` does. Deflated by that period's own end-of-period factor,
- * since scenarios can carry different inflation assumptions. */
+ * end" means each scenario's end, as for `finalNetWorth`; only the difference
+ * from the base is taken at a shared year. Deflated by that period's own
+ * end-of-period factor, since scenarios can carry different inflation
+ * assumptions. */
 function p10AtEnd(monteCarlo: MonteCarloResult, realDollars: boolean): number | null {
   const last = monteCarlo.percentiles[monteCarlo.percentiles.length - 1];
   if (!last) return null;
@@ -193,28 +211,41 @@ interface ScenarioSummaryInput {
 }
 
 /** Per-scenario headline numbers for the comparison table, plus each
- * scenario's final net worth and success rate relative to `baseId` — the plan
- * the user is weighing variants against, not necessarily the first or largest
- * one. */
+ * scenario's net worth and success rate relative to `baseId` — the plan the
+ * user is weighing variants against, not necessarily the first or largest
+ * one.
+ *
+ * Every figure covers the scenario's own whole plan except `deltaVsBase`,
+ * which is taken at `comparedYear`. */
 export function comparisonSummary(
   scenarios: readonly ScenarioSummaryInput[],
   baseId: string,
   realDollars: boolean,
 ): ComparisonSummaryRow[] {
   const base = scenarios.find((s) => s.id === baseId);
-  const baseFinal = base ? finalNetWorth(base.projection, realDollars) : null;
+  const baseByYear = base ? netWorthByYear(base.projection, realDollars) : null;
   const baseSuccess = base?.monteCarlo?.success_rate ?? null;
 
   return scenarios.map((s) => {
-    const final = finalNetWorth(s.projection, realDollars);
+    const byYear = netWorthByYear(s.projection, realDollars);
+    const years = [...byYear.keys()];
+    const endYear = years.length > 0 ? Math.max(...years) : null;
+    const shared = years.filter((year) => baseByYear?.has(year));
+    const comparedYear = shared.length > 0 ? Math.max(...shared) : null;
+    const at = (values: Map<number, number> | null, year: number | null) =>
+      year === null ? undefined : values?.get(year);
+    const own = at(byYear, comparedYear);
+    const theirs = at(baseByYear, comparedYear);
     const mc = s.monteCarlo;
     const isBase = s.id === baseId;
     return {
       id: s.id,
       name: s.name,
       isBase,
-      finalNetWorth: final,
-      deltaVsBase: baseFinal === null ? null : final - baseFinal,
+      finalNetWorth: at(byYear, endYear) ?? null,
+      endYear,
+      deltaVsBase: own === undefined || theirs === undefined ? null : own - theirs,
+      comparedYear,
       depletionYear: depletionYear(s.projection),
       lifetimeTaxes: lifetimeTaxes(s.projection, realDollars),
       lifetimePenalty: lifetimePenalty(s.projection, realDollars),

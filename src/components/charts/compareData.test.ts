@@ -241,6 +241,78 @@ describe("comparisonSummary", () => {
   });
 });
 
+describe("comparisonSummary — scenarios ending in different years (#265)", () => {
+  /** A projection of one snapshot a year, from 2025. */
+  const worth = (...values: number[]) =>
+    projection(
+      values.map((net_worth, i) =>
+        snapshot({ period_start: { year: 2025 + i, month: 1 }, net_worth }),
+      ),
+    );
+  const summarize = (
+    scenarios: Record<string, ReturnType<typeof projection>>,
+    realDollars = false,
+  ) =>
+    Object.fromEntries(
+      comparisonSummary(
+        Object.entries(scenarios).map(([id, p]) => ({
+          id,
+          name: id,
+          projection: p,
+          monteCarlo: null,
+        })),
+        "base",
+        realDollars,
+      ).map((row) => [row.id, row]),
+    );
+
+  it("compares each scenario with the base at the last year the two share", () => {
+    const rows = summarize({
+      base: worth(100, 200, 300),
+      longer: worth(100, 210, 330, 900),
+      shorter: worth(100, 180),
+    });
+
+    expect(rows.longer).toMatchObject({
+      endYear: 2028,
+      finalNetWorth: 900,
+      comparedYear: 2027,
+      deltaVsBase: 30,
+    });
+    expect(rows.shorter).toMatchObject({
+      endYear: 2026,
+      finalNetWorth: 180,
+      comparedYear: 2026,
+      deltaVsBase: -20,
+    });
+    expect(rows.base).toMatchObject({ endYear: 2027, finalNetWorth: 300 });
+  });
+
+  it("deflates both sides by their own factors at the shared year", () => {
+    const at = (year: number, net_worth: number, deflator_end: number) =>
+      snapshot({ period_start: { year, month: 1 }, net_worth, deflator_end });
+    const rows = summarize(
+      {
+        base: projection([at(2025, 200, 2)]),
+        longer: projection([at(2025, 600, 4), at(2026, 999, 8)]),
+      },
+      true,
+    );
+    expect(rows.longer?.deltaVsBase).toBe(50);
+  });
+
+  it("measures nothing, not $0, against a base with no years", () => {
+    const rows = summarize({ base: projection([]), other: worth(500) });
+    expect(rows.other).toMatchObject({ deltaVsBase: null, comparedYear: null });
+    expect(rows.base).toMatchObject({ finalNetWorth: null, endYear: null });
+  });
+
+  it("names no year when there is no base", () => {
+    const rows = summarize({ other: worth(500) });
+    expect(rows.other).toMatchObject({ deltaVsBase: null, comparedYear: null });
+  });
+});
+
 describe("comparisonSummary — Monte Carlo columns", () => {
   const flat = projection([
     snapshot({ period_start: { year: 2025, month: 1 }, net_worth: 100 }),
