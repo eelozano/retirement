@@ -509,15 +509,23 @@ pub fn set_active_plan(
 /// user can explore an alternative without losing the original. It copies
 /// the scenario's *policy* only: the household's balances are shared, not
 /// duplicated, so the two scenarios cannot drift apart on a fact (#109).
+///
+/// `changes` is how a What-if is saved: the scenario with its settings moved,
+/// which the new one is written with. Refused, nothing is written.
 #[tauri::command]
 pub fn duplicate_plan(
     app: tauri::AppHandle,
     session: tauri::State<Session>,
     id: String,
     new_name: String,
+    changes: Option<Plan>,
 ) -> Result<Plan, String> {
+    if let Some(plan) = &changes {
+        require_valid(plan)?;
+    }
     let at = session.at(&id);
-    let copy = storage::duplicate_plan(&plans_base_dir(&app)?, &at, &new_name)?;
+    let base = plans_base_dir(&app)?;
+    let copy = storage::duplicate_plan_with(&base, &at, &new_name, changes.as_ref())?;
     Ok(at.keyed(copy))
 }
 

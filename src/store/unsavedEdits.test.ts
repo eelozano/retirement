@@ -84,9 +84,9 @@ beforeEach(async () => {
     disk.set(plan.id, plan);
     return NO_EFFECTS;
   });
-  vi.mocked(api.duplicatePlan).mockImplementation(async (id, name) => {
+  vi.mocked(api.duplicatePlan).mockImplementation(async (id, name, changes) => {
     calls.push(`duplicate ${id}`);
-    const copy = { ...onDisk(id), id: "copy", name };
+    const copy = { ...(changes ?? onDisk(id)), id: "copy", name };
     disk.set("copy", copy);
     return copy;
   });
@@ -182,7 +182,8 @@ const leaving: {
       store().promoteToScenario("What if", (draft) => {
         draft.assumptions.plan_end_age = 99;
       }),
-    does: "duplicate base",
+    // What it writes starts from this read, so it must follow the save.
+    does: "load base",
     opens: "What if",
   },
   {
@@ -329,6 +330,7 @@ describe.each(leaving)("$name", ({ run, does, opens }) => {
     setInflation(9);
     const failing = {
       "load other": api.loadPlanNamed,
+      "load base": api.loadPlanNamed,
       "duplicate base": api.duplicatePlan,
       "refresh base": api.refreshHousehold,
       "restore base": api.restoreSnapshot,
@@ -347,6 +349,52 @@ describe.each(leaving)("$name", ({ run, does, opens }) => {
     expect(store().plan?.assumptions.inflation).toBe(9);
     expect(store().saveState).toBe("failed");
     expect(store().projecting).toBe(false);
+  });
+});
+
+describe("a What-if that can't be written (#248)", () => {
+  const promote = () =>
+    store().promoteToScenario("What if", (draft) => {
+      draft.assumptions.plan_end_age = 99;
+    });
+
+  /** The next write of a new scenario is refused when told to be. */
+  function refuseWrite() {
+    let refuse = () => {};
+    vi.mocked(api.duplicatePlan).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () => reject("the disk is full");
+        }),
+    );
+    return () => refuse();
+  }
+
+  it("saves the waiting edit, and adds nothing", async () => {
+    const refuse = refuseWrite();
+    setInflation(0.05);
+    const done = promote();
+    await settle();
+    refuse();
+    await done;
+    await settle();
+
+    expect([...disk.keys()]).toEqual(["base", "other"]);
+    expect(onDisk("base").assumptions.inflation).toBe(0.05);
+    expect(store().plan?.id).toBe("base");
+    expect(store()).toMatchObject({ error: "the disk is full", saveState: "saved" });
+  });
+
+  it("doesn't hold up a switch asked for meanwhile", async () => {
+    const refuse = refuseWrite();
+    const done = promote();
+    await settle();
+    const switched = store().switchScenario("other");
+    refuse();
+    await Promise.all([done, switched]);
+
+    expect([...disk.keys()]).toEqual(["base", "other"]);
+    expect(store().plan?.id).toBe("other");
   });
 });
 

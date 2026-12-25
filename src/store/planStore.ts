@@ -258,10 +258,12 @@ interface PlanStore {
   /** Branches the active scenario off into a new one under `newName`, and
    * switches to it. */
   duplicateActive: (newName: string) => Promise<void>;
-  /** Branches, with the copy modified on the way out: duplicate, apply
-   * `mutate`, persist, switch. The one path by which a What-if hypothetical
-   * reaches disk — asked for by name, never on the sandbox's own edit path
-   * (see `src/lib/whatIf.ts`). */
+  /** Branches, with the copy modified on the way out: apply `mutate`, write
+   * the new scenario with it, switch. The one path by which a What-if
+   * hypothetical reaches disk — asked for by name, never on the sandbox's own
+   * edit path (see `src/lib/whatIf.ts`). `mutate` changes what a scenario
+   * owns; anything about the household's facts is not written. Refused, it
+   * sets `error` and leaves everything as it was. */
   promoteToScenario: (newName: string, mutate: (draft: Plan) => void) => Promise<void>;
   deleteScenario: (id: string) => Promise<void>;
   /** Restores the active plan's **household** to a prior snapshot and opens
@@ -879,13 +881,9 @@ async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promis
   }
 }
 
-/** Copies the active scenario to `newName`, optionally modifying the copy
- * before it is written, and switches to it.
- *
- * Shared by `duplicateActive` and `promoteToScenario` because the two differ
- * only in that one step: a plain duplicate is already on disk as the backend
- * wrote it, while a promoted hypothetical needs one save of the mutated copy
- * before it is activated. */
+/** Copies the active scenario to `newName`, optionally modified, and switches
+ * to it. Either way it is one write, so a refused one leaves nothing behind
+ * (#248). */
 async function branch(
   set: SetState,
   get: GetState,
@@ -897,18 +895,14 @@ async function branch(
     await leavePlan(set, get, action, "this scenario", async (late) => {
       const current = get().plan;
       if (!current) return;
-      const copy = await duplicatePlan(current.id, newName);
-      let plan = copy;
+      let changes: Plan | undefined;
       if (mutate) {
-        plan = structuredClone(copy);
-        mutate(plan);
-        // The copy's identity belongs to the file the backend just wrote.
-        // `mutate` is a recipe over plan *content* and has no business moving
-        // the plan it is applied to.
-        plan.id = copy.id;
-        plan.name = copy.name;
-        await savePlan(plan);
+        // Read again rather than taken from the screen, which still shows an
+        // edit the user has just chosen to discard.
+        changes = await loadPlanNamed(current.id);
+        mutate(changes);
       }
+      const plan = await duplicatePlan(current.id, newName, changes);
       set({ scenarios: await listPlans() });
       await openOther(set, get, action, late, plan);
     });
