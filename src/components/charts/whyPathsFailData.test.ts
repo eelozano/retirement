@@ -152,7 +152,7 @@ describe("failureFindings", () => {
         diagnostics({
           retirement_period: 8,
           depletion_histogram: histogramAt(10, 9, 5),
-          late_failures: 5,
+          early_failures: 5,
           failed: pathGroup({ n: 5 }),
         }),
         2030,
@@ -207,7 +207,7 @@ describe("failureFindings", () => {
         diagnostics({
           retirement_period: 5,
           depletion_histogram: histogramAt(10, 6, 5),
-          late_failures: 5,
+          early_failures: 5,
           failed: pathGroup({ n: 5 }),
         }),
         2030,
@@ -221,7 +221,7 @@ describe("failureFindings", () => {
         diagnostics({
           retirement_period: 8,
           depletion_histogram: histogramAt(10, 9, 5),
-          late_failures: 5,
+          early_failures: 5,
           failed: pathGroup({ n: 5 }),
         }),
         2030,
@@ -239,7 +239,7 @@ describe("failureFindings", () => {
         diagnostics({
           retirement_period: 8,
           depletion_histogram: histogramAt(10, 9, 100),
-          late_failures: 100,
+          early_failures: 100,
           failed: pathGroup({ n: 100, early_retirement_return: spread(0.21, 0, 0.4) }),
           succeeded: pathGroup({
             n: 900,
