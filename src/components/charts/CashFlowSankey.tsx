@@ -118,7 +118,11 @@ function SankeyTooltip(props: {
 }) {
   const entry = props.payload?.[0];
   if (!props.active || !entry) return null;
-  const item = entry.payload as
+  // Recharts wraps the hovered box or band: `entry.payload` is
+  // `{ payload, name, value }`, and the node or link itself is one level
+  // further in (#307).
+  const wrapper = entry.payload as { payload?: unknown } | undefined;
+  const item = wrapper?.payload as
     | { key?: string; fullLabel?: string; source?: unknown; target?: unknown }
     | undefined;
   const { nodes } = props.composition;
