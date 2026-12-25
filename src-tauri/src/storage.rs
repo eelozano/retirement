@@ -35,6 +35,7 @@ use engine::model::{
     compose, decompose, empty_household, AccountsBefore, Household, HouseholdFile, HouseholdId,
     Plan, PlanId, Scenario, YearMonth, SCHEMA_VERSION,
 };
+use ts_rs::TS;
 
 use crate::account_changes::{settle_stored, AccountEffects};
 use crate::opened::ScenarioRef;
@@ -310,8 +311,9 @@ pub fn load_household_file(path: &Path) -> Result<HouseholdFile, String> {
 /// What keeps a household file from opening. Only `Damaged` is a reason to
 /// put a snapshot in its place: the others say nothing against what is in
 /// the file, which may be newer than any snapshot (#242).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum Problem {
     /// It was read, and what is in it makes no household.
     Damaged,
@@ -434,9 +436,9 @@ pub(crate) fn yaml_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// A household file the app reads past, because another file holds the same
-/// household. Both are names within the plans directory. The frontend mirrors
-/// it as `IgnoredFile` in `src/lib/api.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+/// household. Both are names within the plans directory.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, TS)]
+#[ts(export)]
 pub struct IgnoredFile {
     pub file: String,
     /// The file in use instead.
@@ -448,9 +450,9 @@ pub struct IgnoredFile {
     pub newer: bool,
 }
 
-/// A household file the app can't open, for it to name on screen (#242). The
-/// frontend mirrors it as `UnreadableFile` in `src/lib/api.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+/// A household file the app can't open, for it to name on screen (#242).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, TS)]
+#[ts(export)]
 pub struct UnreadableFile {
     /// Its name within the plans directory.
     pub file: String,
@@ -3144,7 +3146,7 @@ mod tests {
         assert_eq!(files[1].snapshot, Some(stamp));
     }
 
-    /// The strings `UnreadableFile` in `src/lib/api.ts` is written against.
+    /// The strings the generated `Problem` type lists.
     #[test]
     fn a_problem_is_sent_as_the_frontend_spells_it() {
         use Problem::*;

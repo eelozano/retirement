@@ -22,6 +22,7 @@ use std::time::SystemTime;
 use engine::model::{
     decompose, empty_household, AccountsBefore, Household, HouseholdFile, HouseholdId, Plan,
 };
+use ts_rs::TS;
 
 use crate::account_changes::settle_stored;
 use crate::opened::ScenarioRef;
@@ -72,10 +73,10 @@ pub fn migrate_json_dir_to_yaml(legacy_plans_dir: &Path, to_base: &Path) -> Resu
     Ok(migrated)
 }
 
-/// What `change_storage_dir` did, for the settings window to say. The
-/// frontend mirrors it as `StorageChange` in `src/lib/api.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+/// What `change_storage_dir` did, for the settings window to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum StorageChange {
     /// The chosen folder is the one already in use.
     Unchanged,
@@ -991,7 +992,7 @@ mod tests {
         found
     }
 
-    /// The strings `StorageChange` in `src/lib/api.ts` is written against.
+    /// The strings the generated `StorageChange` type lists.
     #[test]
     fn a_storage_change_is_sent_as_the_frontend_spells_it() {
         use StorageChange::*;
