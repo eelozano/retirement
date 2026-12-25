@@ -1,5 +1,3 @@
-import type { Plan } from "../../types/generated/Plan";
-import type { Presets } from "../../types/generated/Presets";
 import {
   CONTRIBUTION_MODES,
   contributionEndHint,
@@ -7,7 +5,15 @@ import {
   contributionMode,
   federalMaximumHint,
   ruleForMode,
-} from "./accountContribution";
+} from "../../lib/accountContribution";
+import {
+  boundaryDateHint,
+  boundaryOptions,
+  boundaryToChoice,
+  choiceToBoundary,
+} from "../../lib/streamBoundary";
+import type { Plan } from "../../types/generated/Plan";
+import type { Presets } from "../../types/generated/Presets";
 import { BoundaryDetail } from "./BoundaryDetail";
 import {
   AmountField,
@@ -17,12 +23,6 @@ import {
   TextField,
 } from "./fields";
 import type { UpdatePlan } from "./shared";
-import {
-  boundaryDateHint,
-  boundaryOptions,
-  boundaryToChoice,
-  choiceToBoundary,
-} from "./streamBoundary";
 
 /**
  * One `Contribution` entry on an account: how much goes in, and over what

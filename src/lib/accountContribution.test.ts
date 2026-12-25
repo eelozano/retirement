@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { Account } from "../../types/generated/Account";
-import type { Contribution } from "../../types/generated/Contribution";
-import type { ContributionRule } from "../../types/generated/ContributionRule";
-import type { OneTimeContribution } from "../../types/generated/OneTimeContribution";
-import type { Plan } from "../../types/generated/Plan";
+import type { Account } from "../types/generated/Account";
+import type { Contribution } from "../types/generated/Contribution";
+import type { ContributionRule } from "../types/generated/ContributionRule";
+import type { OneTimeContribution } from "../types/generated/OneTimeContribution";
+import type { Plan } from "../types/generated/Plan";
 import {
   automaticDeposit,
   CONTRIBUTION_MODES,

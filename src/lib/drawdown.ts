@@ -1,4 +1,3 @@
-import { boundaryResolvedDate } from "../components/inputs/streamBoundary";
 import type { Account } from "../types/generated/Account";
 import type { AccountKind } from "../types/generated/AccountKind";
 import type { DrawdownPhase } from "../types/generated/DrawdownPhase";
@@ -8,6 +7,7 @@ import type { PhaseStart } from "../types/generated/PhaseStart";
 import type { Plan } from "../types/generated/Plan";
 import type { StackSource } from "../types/generated/StackSource";
 import type { YearMonth } from "../types/generated/YearMonth";
+import { boundaryResolvedDate } from "./streamBoundary";
 
 // The drawdown policy as the editor needs it: when a phase starts, when an
 // account's withdrawals stop being early, and the two presets. The early-

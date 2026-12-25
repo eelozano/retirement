@@ -1,6 +1,7 @@
 import { currency, currencyCompact } from "../../lib/format";
+import { MAGI_LABEL } from "../../lib/names";
 import { InfoTooltip } from "../inputs/fields";
-import { MAGI_LABEL, MAGI_TOOLTIP } from "./chartData";
+import { MAGI_TOOLTIP } from "./chartData";
 import { type FlowRow, medianGapNote, type YearDetail } from "./planData";
 
 // Right-hand readout for one year of the projection. The cash-flow fields on

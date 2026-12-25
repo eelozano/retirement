@@ -1,3 +1,4 @@
+import { oneTimeName } from "../../lib/accountContribution";
 import { atOrAfter, isWorkingPeriod } from "../../lib/currentSpending";
 import { balanceDivisor, flowDivisor } from "../../lib/deflate";
 import { phaseName, phaseTarget } from "../../lib/drawdown";
@@ -8,7 +9,6 @@ import type { Person } from "../../types/generated/Person";
 import type { Plan } from "../../types/generated/Plan";
 import type { Projection } from "../../types/generated/Projection";
 import type { YearMonth } from "../../types/generated/YearMonth";
-import { oneTimeName } from "../inputs/accountContribution";
 import { MAX_SERIES, OTHER_KEY, type SeriesDef } from "./chartData";
 import { failureFindings } from "./whyPathsFailData";
 

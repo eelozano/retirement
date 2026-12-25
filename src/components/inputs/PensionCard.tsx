@@ -1,3 +1,10 @@
+import { applyLifespan, colaRate, lifespanOf, lifespanOptions } from "../../lib/pension";
+import {
+  boundaryDateHint,
+  boundaryOptions,
+  boundaryToChoice,
+  choiceToBoundary,
+} from "../../lib/streamBoundary";
 import type { Plan } from "../../types/generated/Plan";
 import { BoundaryDetail } from "./BoundaryDetail";
 import {
@@ -7,14 +14,7 @@ import {
   SelectField,
   TextField,
 } from "./fields";
-import { applyLifespan, colaRate, lifespanOf, lifespanOptions } from "./pension";
 import type { UpdatePlan } from "./shared";
-import {
-  boundaryDateHint,
-  boundaryOptions,
-  boundaryToChoice,
-  choiceToBoundary,
-} from "./streamBoundary";
 
 /**
  * A `CashFlowStream` of `kind: "Pension"`, asked the way a pension

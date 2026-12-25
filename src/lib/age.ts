@@ -1,4 +1,4 @@
-import type { YearMonth } from "../../types/generated/YearMonth";
+import type { YearMonth } from "../types/generated/YearMonth";
 
 /**
  * How old someone born in `birth` is in `date`, as a phrase — "That's age

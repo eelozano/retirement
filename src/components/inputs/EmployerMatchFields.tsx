@@ -1,13 +1,13 @@
-import type { Account } from "../../types/generated/Account";
-import type { MatchDestination } from "../../types/generated/MatchDestination";
-import type { Plan } from "../../types/generated/Plan";
 import {
   automaticDeposit,
   DEFAULT_MATCH,
   depositCandidates,
   MATCH_DESTINATIONS,
   unofferedAccount,
-} from "./accountContribution";
+} from "../../lib/accountContribution";
+import type { Account } from "../../types/generated/Account";
+import type { MatchDestination } from "../../types/generated/MatchDestination";
+import type { Plan } from "../../types/generated/Plan";
 import { CheckboxField, PercentField, SelectField } from "./fields";
 import type { UpdatePlan } from "./shared";
 

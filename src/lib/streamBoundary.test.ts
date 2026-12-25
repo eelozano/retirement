@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Plan } from "../../types/generated/Plan";
+import type { Plan } from "../types/generated/Plan";
 import { ageAt } from "./age";
 import {
   boundaryOptions,

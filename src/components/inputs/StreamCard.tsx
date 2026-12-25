@@ -1,3 +1,9 @@
+import {
+  boundaryDateHint,
+  boundaryOptions,
+  boundaryToChoice,
+  choiceToBoundary,
+} from "../../lib/streamBoundary";
 import type { Plan } from "../../types/generated/Plan";
 import { BoundaryDetail } from "./BoundaryDetail";
 import {
@@ -8,12 +14,6 @@ import {
   TextField,
 } from "./fields";
 import type { UpdatePlan } from "./shared";
-import {
-  boundaryDateHint,
-  boundaryOptions,
-  boundaryToChoice,
-  choiceToBoundary,
-} from "./streamBoundary";
 
 /**
  * One `CashFlowStream`'s fields — used both for a person's own income/expense

@@ -1,6 +1,6 @@
-import type { CashFlowStream } from "../../types/generated/CashFlowStream";
-import type { GrowthRule } from "../../types/generated/GrowthRule";
-import type { Plan } from "../../types/generated/Plan";
+import type { CashFlowStream } from "../types/generated/CashFlowStream";
+import type { GrowthRule } from "../types/generated/GrowthRule";
+import type { Plan } from "../types/generated/Plan";
 import { boundaryPhrase } from "./streamBoundary";
 
 // A pension is a `CashFlowStream` with `kind: "Pension"`: the card asks the

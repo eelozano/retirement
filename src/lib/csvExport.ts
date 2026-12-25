@@ -1,8 +1,8 @@
-import { MAGI_LABEL } from "../components/charts/chartData";
 import type { Plan } from "../types/generated/Plan";
 import type { Projection } from "../types/generated/Projection";
 import { phaseName } from "./drawdown";
 import { dateStamp, sanitizedPlanName } from "./exportFilename";
+import { MAGI_LABEL } from "./names";
 
 // The CSV twin of the year table, minus the account-count cap the chart
 // applies for legibility (`MAX_SERIES` in chartData.ts) — a spreadsheet has

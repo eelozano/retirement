@@ -1,5 +1,5 @@
-import type { AccountKind } from "../../types/generated/AccountKind";
-import type { PlanType } from "../../types/generated/PlanType";
+import type { AccountKind } from "../types/generated/AccountKind";
+import type { PlanType } from "../types/generated/PlanType";
 
 /**
  * The account types a user actually holds, each mapped to the engine's two

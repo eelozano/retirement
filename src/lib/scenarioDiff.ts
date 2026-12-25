@@ -1,10 +1,3 @@
-import {
-  FILING_STATUS_OPTIONS,
-  STATE_LABELS,
-  STRATEGIES,
-} from "../components/inputs/AssumptionsSection";
-import { landingPhrase, oneTimeName } from "../components/inputs/accountContribution";
-import { boundaryPhrase } from "../components/inputs/streamBoundary";
 import type { Account } from "../types/generated/Account";
 import type { Assumptions } from "../types/generated/Assumptions";
 import type { CashFlowStream } from "../types/generated/CashFlowStream";
@@ -20,8 +13,11 @@ import type { Plan } from "../types/generated/Plan";
 import type { SimConfig } from "../types/generated/SimConfig";
 import type { SocialSecurityBenefit } from "../types/generated/SocialSecurityBenefit";
 import type { StrategyRates } from "../types/generated/StrategyRates";
+import { landingPhrase, oneTimeName } from "./accountContribution";
 import { sourceLabel } from "./drawdown";
 import { currency, ratePercent, yearMonth } from "./format";
+import { FILING_STATUS_OPTIONS, STATE_LABELS, STRATEGIES } from "./names";
+import { boundaryPhrase } from "./streamBoundary";
 
 // What one scenario changes relative to another of the same household
 // (#191), in words. Since #109 the two share every fact — balances, birth

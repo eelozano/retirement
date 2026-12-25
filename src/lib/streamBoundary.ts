@@ -1,7 +1,7 @@
-import { yearMonth } from "../../lib/format";
-import type { Plan } from "../../types/generated/Plan";
-import type { StreamBoundary } from "../../types/generated/StreamBoundary";
-import type { YearMonth } from "../../types/generated/YearMonth";
+import type { Plan } from "../types/generated/Plan";
+import type { StreamBoundary } from "../types/generated/StreamBoundary";
+import type { YearMonth } from "../types/generated/YearMonth";
+import { yearMonth } from "./format";
 
 // Boundary editing: a select for the boundary kind plus a month input when a
 // concrete date is chosen. Person-relative options are labeled by name.

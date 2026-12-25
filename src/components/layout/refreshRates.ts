@@ -1,9 +1,9 @@
+import { oneTimeMonth, oneTimeName } from "../../lib/accountContribution";
 import type { RateTarget } from "../../lib/api";
+import { boundaryPhrase, boundaryResolvedDate } from "../../lib/streamBoundary";
 import type { GrowthRule } from "../../types/generated/GrowthRule";
 import type { Plan } from "../../types/generated/Plan";
 import type { YearMonth } from "../../types/generated/YearMonth";
-import { oneTimeMonth, oneTimeName } from "../inputs/accountContribution";
-import { boundaryPhrase, boundaryResolvedDate } from "../inputs/streamBoundary";
 
 // Which figures in a scenario are **rates**, and what an untouched one means
 // once the projection's start has moved (#111).
