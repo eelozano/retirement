@@ -1,0 +1,72 @@
+# The 2026 tax figures, as the app's own file. The manual test plan
+# (docs/MANUAL-TEST-PLAN.md) puts this in its test folder, so the figures
+# worked out by hand there keep applying when a release ships a newer year.
+# Same numbers as `TaxFigures::tax_year_2026()`. Published figures, no one's data.
+tax_year: 2026
+federal:
+  standard_deduction:
+    single: 16100.0
+    married_filing_jointly: 32200.0
+  additional_standard_deduction_65:
+    single: 2050.0
+    married_filing_jointly: 1650.0
+  ordinary_brackets:
+    single:
+    - up_to: 12400.0
+      rate: 0.1
+    - up_to: 50400.0
+      rate: 0.12
+    - up_to: 105700.0
+      rate: 0.22
+    - up_to: 201775.0
+      rate: 0.24
+    - up_to: 256225.0
+      rate: 0.32
+    - up_to: 640600.0
+      rate: 0.35
+    - up_to: null
+      rate: 0.37
+    married_filing_jointly:
+    - up_to: 24800.0
+      rate: 0.1
+    - up_to: 100800.0
+      rate: 0.12
+    - up_to: 211400.0
+      rate: 0.22
+    - up_to: 403550.0
+      rate: 0.24
+    - up_to: 512450.0
+      rate: 0.32
+    - up_to: 768700.0
+      rate: 0.35
+    - up_to: null
+      rate: 0.37
+  capital_gains_brackets:
+    single:
+    - up_to: 49450.0
+      rate: 0.0
+    - up_to: 545500.0
+      rate: 0.15
+    - up_to: null
+      rate: 0.2
+    married_filing_jointly:
+    - up_to: 98900.0
+      rate: 0.0
+    - up_to: 613700.0
+      rate: 0.15
+    - up_to: null
+      rate: 0.2
+contribution_limits:
+  employer_plan: 24500.0
+  employer_plan_catch_up_50: 8000.0
+  employer_plan_catch_up_60_63: 11250.0
+  ira: 7500.0
+  ira_catch_up_50: 1100.0
+  annual_additions: 72000.0
+  plan_457b: 24500.0
+  hsa: 4400.0
+  hsa_family: 8750.0
+  sep_ira: 72000.0
+  simple_ira: 17000.0
+  simple_ira_catch_up_50: 4000.0
+  simple_ira_catch_up_60_63: 5250.0
