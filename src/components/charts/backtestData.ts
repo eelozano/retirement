@@ -1,3 +1,4 @@
+import { csvCell, csvFile } from "../../lib/csv";
 import { balanceDivisor, flowDivisor } from "../../lib/deflate";
 import { currencyCompact } from "../../lib/format";
 import { STRATEGIES, type StrategyKey } from "../../lib/names";
@@ -264,10 +265,12 @@ export function forecastGap(plan: Plan, result: BacktestResult): ForecastGap | n
   };
 }
 
+/** A cell as text: rates rounded to six places, a missing figure empty. */
 function csvField(value: string | number | null): string {
   if (value === null || (typeof value === "number" && Number.isNaN(value))) return "";
-  const s = typeof value === "number" ? String(Math.round(value * 1e6) / 1e6) : value;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return csvCell(
+    typeof value === "number" ? String(Math.round(value * 1e6) / 1e6) : value,
+  );
 }
 
 /** The ledger as CSV: rates as decimals, money in the displayed basis. */
@@ -304,5 +307,5 @@ export function ledgerCsv(
         .join(","),
     ),
   ];
-  return `${lines.join("\n")}\n`;
+  return csvFile(lines, { eol: "\n", trailingNewline: true });
 }

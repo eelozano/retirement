@@ -1,5 +1,6 @@
 import type { Plan } from "../types/generated/Plan";
 import type { Projection } from "../types/generated/Projection";
+import { csvCell, csvFile } from "./csv";
 import { phaseName } from "./drawdown";
 import { dateStamp, sanitizedPlanName } from "./exportFilename";
 import { MAGI_LABEL } from "./names";
@@ -15,11 +16,10 @@ import { MAGI_LABEL } from "./names";
 // their total, then a column for each entry the engine actually deposited
 // (`projection.one_time`), zero outside the year it landed.
 
-/** Wraps a field in quotes and escapes internal quotes if it needs it — the
- * free-text values here are account, stream and one-time contribution names. */
+/** A field as text, quoted if it needs it (see `csvCell`) — the free-text
+ * values here are account, stream and one-time contribution names. */
 function csvField(value: string | number): string {
-  const s = typeof value === "number" ? String(value) : value;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return csvCell(typeof value === "number" ? String(value) : value);
 }
 
 /** A nominal snapshot figure, converted to the displayed basis and rounded
@@ -119,7 +119,7 @@ export function buildProjectionCsv(
     header.map(csvField).join(","),
     ...rows.map((r) => r.map(csvField).join(",")),
   ];
-  return lines.join("\r\n");
+  return csvFile(lines, { eol: "\r\n", trailingNewline: false });
 }
 
 /** `<plan name>-projection-{real,nominal}-<date>.csv`, filesystem-safe — the
