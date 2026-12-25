@@ -575,6 +575,17 @@ than the return assumption you spent an afternoon on.
   the app still treats them as pre-tax, which overstates the deduction in those
   years and understates it in retirement. It touches only high earners over 50
   contributing the maximum, by at most $8,000 a year each ($11,250 at ages 60–63).
+- **The 3.8% net investment income tax.** It is added to investment income,
+  such as dividends and capital gains, once modified adjusted gross income
+  passes $250,000 for a joint return or $200,000 for a single filer ($125,000
+  married filing separately). It applies to the smaller of that income and the
+  amount MAGI is over the threshold. The thresholds are not indexed for
+  inflation, so a long projection can cross them. The app does not compute it.
+  A rough trial on the example household and three demo plans, with and
+  without a 1.5% dividend yield, found at most about $640 a year of extra tax
+  in retirement, in today's dollars, and at most 0.4 points off the chance of
+  success. That figure counts gains and dividends but not savings interest, and
+  large brokerage gains would make the tax matter more.
 - **Illiquid assets.** A house is not in net worth. You can model selling one
   as a one-time contribution, but until that year it isn't there — so compare
   such scenarios on probability of success and depletion year rather than on
