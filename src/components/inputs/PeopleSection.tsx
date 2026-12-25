@@ -1,5 +1,5 @@
+import { ageAt } from "../../lib/age";
 import { usePlanStore } from "../../store/planStore";
-import { ageAt } from "./age";
 import { InfoTooltip, NumberField, TextField, YearMonthField } from "./fields";
 import { PensionCard } from "./PensionCard";
 import { SocialSecurityFields } from "./SocialSecurityFields";

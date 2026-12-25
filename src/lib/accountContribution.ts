@@ -1,21 +1,21 @@
-import { currency, rateToPercent, yearMonth } from "../../lib/format";
-import type { Account } from "../../types/generated/Account";
-import type { Contribution } from "../../types/generated/Contribution";
-import type { ContributionRule } from "../../types/generated/ContributionRule";
-import type { EmployerMatch } from "../../types/generated/EmployerMatch";
-import type { MatchDestination } from "../../types/generated/MatchDestination";
-import type { OneTimeContribution } from "../../types/generated/OneTimeContribution";
-import type { Plan } from "../../types/generated/Plan";
-import type { PlanType } from "../../types/generated/PlanType";
-import type { Presets } from "../../types/generated/Presets";
-import type { StreamBoundary } from "../../types/generated/StreamBoundary";
-import type { YearMonth } from "../../types/generated/YearMonth";
+import type { Account } from "../types/generated/Account";
+import type { Contribution } from "../types/generated/Contribution";
+import type { ContributionRule } from "../types/generated/ContributionRule";
+import type { EmployerMatch } from "../types/generated/EmployerMatch";
+import type { MatchDestination } from "../types/generated/MatchDestination";
+import type { OneTimeContribution } from "../types/generated/OneTimeContribution";
+import type { Plan } from "../types/generated/Plan";
+import type { PlanType } from "../types/generated/PlanType";
+import type { Presets } from "../types/generated/Presets";
+import type { StreamBoundary } from "../types/generated/StreamBoundary";
+import type { YearMonth } from "../types/generated/YearMonth";
+import { currency, rateToPercent, yearMonth } from "./format";
 import { boundaryPhrase, boundaryResolvedDate } from "./streamBoundary";
 
 // The contribution vocabulary — modes, rules, and the prose an unnamed
 // entry describes itself with. It is a property of the account's
-// `plan_type`, so it lives beside the account editor that uses it
-// (AccountsSection and its ContributionCard) rather than inside either.
+// `plan_type`, so it lives apart from the account editor and the other
+// screens that word it, and they all read it from here.
 
 export const CONTRIBUTION_MODES = [
   { value: "PercentOfSalary", label: "Percent of salary" },

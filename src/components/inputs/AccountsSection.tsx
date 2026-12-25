@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { penaltyFreeMonth, rule55 } from "../../lib/drawdown";
-import { currency, ratePercent, yearMonth } from "../../lib/format";
-import { usePlanStore } from "../../store/planStore";
-import type { Account } from "../../types/generated/Account";
-import type { AllocationRef } from "../../types/generated/AllocationRef";
-import type { Plan } from "../../types/generated/Plan";
-import type { StrategyRates } from "../../types/generated/StrategyRates";
-import type { YearMonth } from "../../types/generated/YearMonth";
-import { STRATEGIES, type StrategyVariant } from "./AssumptionsSection";
 import {
   contributionSummary,
   defaultContribution,
   NO_CONTRIBUTION,
   newOneTimeContribution,
   takesOutsideMoney,
-} from "./accountContribution";
-import { ACCOUNT_TYPE_OPTIONS, accountTypeByValue, accountTypeFor } from "./accountTypes";
+} from "../../lib/accountContribution";
+import {
+  ACCOUNT_TYPE_OPTIONS,
+  accountTypeByValue,
+  accountTypeFor,
+} from "../../lib/accountTypes";
+import { penaltyFreeMonth, rule55 } from "../../lib/drawdown";
+import { currency, ratePercent, yearMonth } from "../../lib/format";
+import { STRATEGIES, type StrategyVariant } from "../../lib/names";
+import { usePlanStore } from "../../store/planStore";
+import type { Account } from "../../types/generated/Account";
+import type { AllocationRef } from "../../types/generated/AllocationRef";
+import type { Plan } from "../../types/generated/Plan";
+import type { StrategyRates } from "../../types/generated/StrategyRates";
+import type { YearMonth } from "../../types/generated/YearMonth";
 import { ContributionCard } from "./ContributionCard";
 import { EmployerMatchFields } from "./EmployerMatchFields";
 import {

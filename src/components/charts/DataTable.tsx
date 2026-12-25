@@ -1,6 +1,7 @@
 import { currency } from "../../lib/format";
+import { MAGI_LABEL } from "../../lib/names";
 import { InfoTooltip } from "../inputs/fields";
-import { type ChartRow, MAGI_LABEL, MAGI_TOOLTIP, type SeriesDef } from "./chartData";
+import { type ChartRow, MAGI_TOOLTIP, type SeriesDef } from "./chartData";
 
 // The WCAG-clean twin of both charts: every plotted value, readable without
 // hover or color.

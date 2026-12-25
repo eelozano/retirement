@@ -1,14 +1,14 @@
-import type { Plan } from "../../types/generated/Plan";
-import { oneTimeLegend, oneTimeNotCounted } from "./accountContribution";
-import { BoundaryDetail } from "./BoundaryDetail";
-import { InfoTooltip, NumberField, SelectField, TextField } from "./fields";
-import type { UpdatePlan } from "./shared";
+import { oneTimeLegend, oneTimeNotCounted } from "../../lib/accountContribution";
 import {
   boundaryDateHint,
   boundaryToChoice,
   choiceToBoundary,
   landingOptions,
-} from "./streamBoundary";
+} from "../../lib/streamBoundary";
+import type { Plan } from "../../types/generated/Plan";
+import { BoundaryDetail } from "./BoundaryDetail";
+import { InfoTooltip, NumberField, SelectField, TextField } from "./fields";
+import type { UpdatePlan } from "./shared";
 
 /**
  * One `OneTimeContribution` on an account: a lump sum from outside the plan —

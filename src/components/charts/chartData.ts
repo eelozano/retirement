@@ -7,9 +7,6 @@ import type { Projection } from "../../types/generated/Projection";
 export const MAX_SERIES = 8;
 export const OTHER_KEY = "__other__";
 
-/** What the year's MAGI is called wherever it is shown — one definition,
- * named on screen (#186). */
-export const MAGI_LABEL = "MAGI (ACA)";
 export const MAGI_TOOLTIP =
   "Modified adjusted gross income as the ACA premium tax credit counts it: " +
   "taxable income including traditional withdrawals, required distributions, " +

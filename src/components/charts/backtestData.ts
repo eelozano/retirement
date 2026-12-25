@@ -1,12 +1,12 @@
 import { balanceDivisor, flowDivisor } from "../../lib/deflate";
 import { currencyCompact } from "../../lib/format";
+import { STRATEGIES, type StrategyKey } from "../../lib/names";
 import { realReturn } from "../../lib/returns";
 import type { BacktestResult } from "../../types/generated/BacktestResult";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
 import type { CohortStatus } from "../../types/generated/CohortStatus";
 import type { CohortSummary } from "../../types/generated/CohortSummary";
 import type { Plan } from "../../types/generated/Plan";
-import { STRATEGIES, type StrategyKey } from "../inputs/AssumptionsSection";
 
 // View-models for the History screen (#178): plain functions from a
 // `BacktestResult` or one cohort's `CohortDetail` to what the screen draws,

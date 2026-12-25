@@ -3,6 +3,7 @@ import { exportReportPdf } from "../../lib/api";
 import { dateStamp, sanitizedPlanName } from "../../lib/exportFilename";
 import { exportBlock, NO_FIGURES } from "../../lib/exportGuard";
 import { ratePercent, rateToPercent, yearMonth } from "../../lib/format";
+import { FILING_STATUS_OPTIONS, STATE_LABELS, STRATEGIES } from "../../lib/names";
 import { depletionYear as computeDepletionYear } from "../../lib/projection";
 import { realReturn } from "../../lib/returns";
 import { readableWarnings } from "../../lib/warnings";
@@ -19,11 +20,6 @@ import {
   headlineMetrics,
 } from "../charts/planData";
 import { WhyPathsFail } from "../charts/WhyPathsFail";
-import {
-  FILING_STATUS_OPTIONS,
-  STATE_LABELS,
-  STRATEGIES,
-} from "../inputs/AssumptionsSection";
 import { Modal } from "./Modal";
 
 // The document version of the Plan screen: the same numbers, assembled once

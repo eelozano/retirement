@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CashFlowStream } from "../../types/generated/CashFlowStream";
-import type { Plan } from "../../types/generated/Plan";
+import type { CashFlowStream } from "../types/generated/CashFlowStream";
+import type { Plan } from "../types/generated/Plan";
 import { applyLifespan, colaRate, lifespanOf, lifespanOptions } from "./pension";
 
 const pension = (overrides: Partial<CashFlowStream> = {}): CashFlowStream => ({

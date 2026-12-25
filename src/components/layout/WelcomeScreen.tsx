@@ -1,7 +1,7 @@
 import { useState } from "react";
+import { ageAt } from "../../lib/age";
 import type { NewPerson } from "../../lib/api";
 import { usePlanStore } from "../../store/planStore";
-import { ageAt } from "../inputs/age";
 import { TextField, YearMonthField } from "../inputs/fields";
 
 // What a fresh install opens on, and what the app returns to when the last
