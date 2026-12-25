@@ -321,6 +321,7 @@ export function WhatIfScreen() {
     rows.map((r) => ({
       id: r.id,
       name: r.id === BASE_ID ? plan.name : "What-if",
+      people: (r.id === BASE_ID ? plan : (asked ?? plan)).people,
       projection: r.projection,
       monteCarlo: r.id === BASE_ID ? baseMc : draftMc,
     })),

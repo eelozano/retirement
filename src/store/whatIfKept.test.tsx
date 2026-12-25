@@ -126,7 +126,8 @@ function row(name: string) {
   const cells = within(table).getByRole("row", {
     name: new RegExp(`^${name}`),
   }).children;
-  return [cells[1]?.textContent, cells[5]?.textContent];
+  // The first piece of the net worth cell is the figure; its year follows.
+  return [cells[1]?.firstChild?.textContent, cells[5]?.textContent];
 }
 
 /** What the What-if row has to read for `plan` with spending at `multiplier`. */

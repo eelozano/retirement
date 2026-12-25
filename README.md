@@ -507,8 +507,10 @@ there — it just doesn't bundle an installer.
   all project from the same balances.
 - **Multi-scenario comparison.** Duplicate a plan to branch a scenario; the
   scenario list says what each one changes from the household's first, and
-  opens into every change beside the value it replaced. Then overlay net worth across up to five of them with a summary table (net worth
-  at plan end, delta vs. the active scenario, depletion year, lifetime taxes),
+  opens into every change beside the value it replaced. Then overlay net worth
+  across up to five of them with a summary table (net worth at plan end, delta
+  vs. the active scenario in a year both plans have (the last both cover in
+  full, where they end at different times), depletion year, lifetime taxes),
   plus a Monte Carlo run of each on the same paths for probability of success,
   its delta, and the 10th percentile at plan end.
 - **Charts and tables.** A Plan screen with headline tiles and a year-by-year
