@@ -591,13 +591,12 @@ describe("an action asked for while another is running", () => {
   });
 
   // Each of these carries something worked out from the scenario that was
-  // open: its id, its balances, its knobs, its list of snapshots.
-  it.each([
-    ...leaving.filter(({ name }) =>
+  // open: its id, its balances, its knobs.
+  it.each(
+    leaving.filter(({ name }) =>
       ["duplicating", "saving a What-if", "updating balances"].includes(name),
     ),
-    ...leaving.filter(({ name }) => name === "restoring a snapshot"),
-  ])("is refused when $name and another scenario has opened", async ({ run, does }) => {
+  )("is refused when $name and another scenario has opened", async ({ run, does }) => {
     const release = hold(api.loadPlanNamed);
     const first = store().switchScenario("other");
     const second = run();
@@ -617,6 +616,26 @@ describe("an action asked for while another is running", () => {
     await run();
     expect(calls[1]).toBe(does.replace("base", "other"));
     expect(store().error).toBeNull();
+  });
+
+  // Its list of snapshots was that scenario's too. Settings, which asked, is
+  // told rather than the banner behind it (#281).
+  it("refuses a restore when another scenario has opened", async () => {
+    const restore = () => store().restoreSnapshot("2026-09-01T10-00-00-000Z");
+    const release = hold(api.loadPlanNamed);
+    const first = store().switchScenario("other");
+    const second = expect(restore()).rejects.toMatch(/Another scenario opened/);
+    await settle();
+    release();
+    await Promise.all([first, second]);
+    await settle();
+
+    expect(calls).toEqual(["load other"]);
+    expect(store().plan?.id).toBe("other");
+    expect(store().error).toBeNull();
+
+    await restore();
+    expect(calls[1]).toBe("restore other");
   });
 
   it("goes ahead when the same scenario is still open", async () => {

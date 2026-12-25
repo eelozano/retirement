@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   chooseStorageDir,
   exportPlans,
@@ -80,6 +80,31 @@ function locationNotice(
   }
 }
 
+/** Why a button's action failed, and which button. */
+type Failure = { message: string } & (
+  | { at: "location" | "paths" | "export" }
+  | { at: "restore"; snapshot: string }
+);
+
+/** What a button did, or why it couldn't, placed after it. The dialog is taller
+ * than the window, so this brings itself into view (#281). jsdom has no
+ * `scrollIntoView`, hence the `?.`. */
+function Outcome({ failed, message }: { failed?: boolean; message: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  return (
+    <p
+      ref={ref}
+      role={failed ? "alert" : undefined}
+      className={failed ? "banner critical storage-failure" : "storage-badge"}
+    >
+      {message}
+    </p>
+  );
+}
+
 export function StorageSettings({
   open,
   onClose,
@@ -97,7 +122,10 @@ export function StorageSettings({
   const [info, setInfo] = useState<StorageInfo | null>(null);
   const [taxFigures, setTaxFigures] = useState<TaxFiguresState | null>(null);
   const [editingTaxFigures, setEditingTaxFigures] = useState(false);
+  // What couldn't be read for this window. A button's own failure goes beside
+  // the button instead.
   const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [snapshots, setSnapshots] = useState<string[]>([]);
@@ -128,10 +156,23 @@ export function StorageSettings({
       .catch((e) => setError(String(e)));
   }, [open, plan]);
 
+  /** Forgets what went wrong before, as an action is tried again. */
+  const clearFailures = () => {
+    setError(null);
+    setFailure(null);
+  };
+
+  // Cleared on closing rather than opening, so that something that fails after
+  // the window is shut is still there to be read.
+  const handleClose = () => {
+    setFailure(null);
+    onClose();
+  };
+
   const handleChangeLocation = async () => {
     if (!info) return;
     setBusy(true);
-    setError(null);
+    clearFailures();
     onLocationNotice(null);
     try {
       const picked = await chooseStorageDir();
@@ -143,30 +184,29 @@ export function StorageSettings({
         if (change) onLocationNotice(locationNotice(change, info, opened, !noPlans));
       }
     } catch (e) {
-      setError(String(e));
+      setFailure({ at: "location", message: String(e) });
     } finally {
       setBusy(false);
     }
   };
 
   const handleReveal = async () => {
-    setError(null);
+    clearFailures();
     try {
       await revealStorageDir();
     } catch (e) {
-      setError(String(e));
+      setFailure({ at: "location", message: String(e) });
     }
   };
 
   const handleRestore = async (timestamp: string) => {
-    if (!plan) return;
     setRestoring(timestamp);
-    setError(null);
+    clearFailures();
     try {
+      // The list is read again as the restored plan arrives.
       await restoreSnapshot(timestamp);
-      setSnapshots(await listSnapshots(plan.id));
     } catch (e) {
-      setError(String(e));
+      setFailure({ at: "restore", snapshot: timestamp, message: String(e) });
     } finally {
       setRestoring(null);
     }
@@ -174,13 +214,13 @@ export function StorageSettings({
 
   const handleExport = async () => {
     setExporting(true);
-    setError(null);
+    clearFailures();
     setExportedTo(null);
     try {
       const dest = await exportPlans();
       if (dest) setExportedTo(dest);
     } catch (e) {
-      setError(String(e));
+      setFailure({ at: "export", message: String(e) });
     } finally {
       setExporting(false);
     }
@@ -189,14 +229,14 @@ export function StorageSettings({
   const handleChangePaths = async (paths: number) => {
     if (paths === monteCarloPaths) return;
     setSavingPaths(true);
-    setError(null);
+    clearFailures();
     try {
       // Through the store, not the API directly: it persists the choice and
       // starts a Monte Carlo run, so the headline behind this modal updates.
       // Resolves once saved; the run itself reports progress on the tile.
       await setMonteCarloPaths(paths);
     } catch (e) {
-      setError(String(e));
+      setFailure({ at: "paths", message: String(e) });
     } finally {
       setSavingPaths(false);
     }
@@ -216,9 +256,15 @@ export function StorageSettings({
   // This window only shows once the app has finished looking for plans.
   const noPlans = !plan && !loadFailed;
 
+  const failureAt = (at: Failure["at"]) =>
+    failure?.at === at && <Outcome failed message={failure.message} />;
+  // The list can move on, to another household's say, while a restore fails.
+  const rowGone =
+    failure?.at === "restore" && !(plan && snapshots.includes(failure.snapshot));
+
   return (
     <>
-      <Modal open={open} onClose={onClose} title="Settings">
+      <Modal open={open} onClose={handleClose} title="Settings">
         {error && (
           <p role="alert" className="banner critical">
             {error}
@@ -249,6 +295,7 @@ export function StorageSettings({
                 Reveal in Finder
               </button>
             </div>
+            {failureAt("location")}
           </>
         ) : (
           <p className="storage-badge">{waiting}</p>
@@ -302,6 +349,7 @@ export function StorageSettings({
             </button>
           ))}
         </fieldset>
+        {failureAt("paths")}
         <p className="storage-badge">
           {savingPaths
             ? "Saving…"
@@ -343,6 +391,9 @@ export function StorageSettings({
                 >
                   {restoring === timestamp ? "Restoring…" : "Restore"}
                 </button>
+                {failure?.at === "restore" && failure.snapshot === timestamp && (
+                  <Outcome failed message={failure.message} />
+                )}
               </li>
             ))}
           </ul>
@@ -355,6 +406,7 @@ export function StorageSettings({
                 : waiting}
           </p>
         )}
+        {rowGone && failureAt("restore")}
 
         <h3>Export</h3>
         <p className="storage-badge">
@@ -372,7 +424,8 @@ export function StorageSettings({
             {exporting ? "Exporting…" : "Export all plans…"}
           </button>
         </div>
-        {exportedTo && <p className="storage-badge">Exported to {exportedTo}</p>}
+        {failureAt("export")}
+        {exportedTo && <Outcome message={`Exported to ${exportedTo}`} />}
       </Modal>
       {/* A sibling, not a child: its own <dialog>, stacked over this one. */}
       <TaxFiguresEditor open={editingTaxFigures} onClose={handleEditorClosed} />
