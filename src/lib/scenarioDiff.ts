@@ -324,7 +324,7 @@ const ASSUMPTION_FIELDS: Fields<Assumptions> = {
     label: "Reinvestment account",
     describe: (v, plan) =>
       v === null
-        ? "the first taxable account"
+        ? "the first taxable or savings account"
         : plan.accounts.find((a) => a.id === v)?.name || "a missing account",
   },
   drawdown: OWN_PASS,
