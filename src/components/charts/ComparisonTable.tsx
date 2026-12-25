@@ -43,7 +43,8 @@ export function ComparisonTable(props: {
   // With no base there is no difference to wait for.
   const base = props.rows.find((row) => row.isBase);
   const hasBase = base !== undefined;
-  const endsDiffer = hasBase && props.rows.some((row) => row.endYear !== base.endYear);
+  const endsDiffer =
+    hasBase && props.rows.some((row) => row.planEndMonth !== base.planEndMonth);
   const year = (value: number | null) =>
     value === null ? null : (
       <>
@@ -149,7 +150,7 @@ export function ComparisonTable(props: {
         </tbody>
       </table>
       {hasBase && props.rows.length > 1 && (
-        <p className="compare-hint">
+        <p className="compare-hint comparison-note">
           The net worth “Vs. base” is measured at the last year a scenario and the base
           both reach. Every other figure covers that scenario's own whole plan.
           {/* The year compared is then the shorter plan's last, which its

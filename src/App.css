@@ -1276,6 +1276,12 @@ button.remove:disabled {
   text-align: left;
 }
 
+/* Inside the table's bordered box, so inset as far as its cells are. */
+.comparison-note {
+  margin: 0;
+  padding: 8px 12px;
+}
+
 .comparison-base-row td:first-child {
   font-weight: 600;
 }
@@ -2958,6 +2964,10 @@ button.remove:disabled {
    to be scrolled to is a column that doesn't get read. */
 .what-if .comparison-table th,
 .what-if .comparison-table td {
+  padding: 8px 9px;
+}
+
+.what-if .comparison-note {
   padding: 8px 9px;
 }
 

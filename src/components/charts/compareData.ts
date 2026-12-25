@@ -1,6 +1,7 @@
 import { balanceDivisor, flowDivisor } from "../../lib/deflate";
 import { depletionYear } from "../../lib/projection";
 import type { MonteCarloResult } from "../../types/generated/MonteCarloResult";
+import type { Person } from "../../types/generated/Person";
 import type { Projection } from "../../types/generated/Projection";
 import { fanRows } from "./monteCarloData";
 import { successMargin } from "./planData";
@@ -127,6 +128,9 @@ export interface ComparisonSummaryRow {
   /** The last year of this scenario's own plan, which `finalNetWorth` and
    * `p10AtEnd` are read at. */
   endYear: number | null;
+  /** The month this scenario's own plan ends, counted from year zero. Two
+   * plans can end in one year and still be paid for over different months. */
+  planEndMonth: number | null;
   /** Net worth less the base's, both at `comparedYear`: not the difference of
    * the two `finalNetWorth`s when the plans end in different years. Null when
    * there is no base to measure against. */
@@ -200,9 +204,20 @@ function p10AtEnd(monteCarlo: MonteCarloResult, realDollars: boolean): number | 
   return last.p10 / balanceDivisor(last, realDollars);
 }
 
+/** Mirrors the engine's `Plan::end_month`: the last death in the household,
+ * which income and spending stop before. */
+function planEndMonth(people: readonly Person[]): number | null {
+  if (people.length === 0) return null;
+  return Math.max(
+    ...people.map((p) => (p.birth.year + p.life_expectancy_age) * 12 + p.birth.month - 1),
+  );
+}
+
 interface ScenarioSummaryInput {
   id: string;
   name: string;
+  /** The people of the plan `projection` was worked out from. */
+  people: readonly Person[];
   projection: Projection;
   /** This scenario's Monte Carlo result, or null while the batch is still
    * running or if this scenario's run failed. The deterministic columns do
@@ -244,6 +259,7 @@ export function comparisonSummary(
       isBase,
       finalNetWorth: at(byYear, endYear) ?? null,
       endYear,
+      planEndMonth: planEndMonth(s.people),
       deltaVsBase: own === undefined || theirs === undefined ? null : own - theirs,
       comparedYear,
       depletionYear: depletionYear(s.projection),

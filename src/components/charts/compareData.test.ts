@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MonteCarloResult } from "../../types/generated/MonteCarloResult";
 import type { PeriodPercentiles } from "../../types/generated/PeriodPercentiles";
 import type { PeriodSnapshot } from "../../types/generated/PeriodSnapshot";
+import type { Person } from "../../types/generated/Person";
 import type { Projection } from "../../types/generated/Projection";
 import {
   comparedIds,
@@ -181,8 +182,14 @@ describe("comparisonSummary", () => {
 
     const summary = comparisonSummary(
       [
-        { id: "variant", name: "Variant", projection: variant, monteCarlo: null },
-        { id: "base", name: "Base", projection: base, monteCarlo: null },
+        {
+          id: "variant",
+          name: "Variant",
+          people: [],
+          projection: variant,
+          monteCarlo: null,
+        },
+        { id: "base", name: "Base", people: [], projection: base, monteCarlo: null },
       ],
       "base",
       false,
@@ -207,7 +214,15 @@ describe("comparisonSummary", () => {
       snapshot({ period_start: { year: 2025, month: 1 }, net_worth: 300 }),
     ]);
     const [row] = comparisonSummary(
-      [{ id: "variant", name: "Variant", projection: only, monteCarlo: null }],
+      [
+        {
+          id: "variant",
+          name: "Variant",
+          people: [],
+          projection: only,
+          monteCarlo: null,
+        },
+      ],
       "base",
       false,
     );
@@ -229,8 +244,20 @@ describe("comparisonSummary", () => {
 
     const summary = comparisonSummary(
       [
-        { id: "solvent", name: "Solvent", projection: solvent, monteCarlo: null },
-        { id: "depleted", name: "Depleted", projection: depleted, monteCarlo: null },
+        {
+          id: "solvent",
+          name: "Solvent",
+          people: [],
+          projection: solvent,
+          monteCarlo: null,
+        },
+        {
+          id: "depleted",
+          name: "Depleted",
+          people: [],
+          projection: depleted,
+          monteCarlo: null,
+        },
       ],
       "solvent",
       false,
@@ -258,6 +285,7 @@ describe("comparisonSummary — scenarios ending in different years (#265)", () 
         Object.entries(scenarios).map(([id, p]) => ({
           id,
           name: id,
+          people: [],
           projection: p,
           monteCarlo: null,
         })),
@@ -313,6 +341,34 @@ describe("comparisonSummary — scenarios ending in different years (#265)", () 
   });
 });
 
+describe("comparisonSummary — the month each plan ends", () => {
+  const born = (month: number, life_expectancy_age: number) =>
+    ({ birth: { year: 1980, month }, life_expectancy_age }) as Person;
+  const end = (people: Person[]) =>
+    comparisonSummary(
+      [
+        {
+          id: "base",
+          name: "Base",
+          people,
+          projection: projection([]),
+          monteCarlo: null,
+        },
+      ],
+      "base",
+      false,
+    )[0]?.planEndMonth;
+
+  it("is the last death in the household, to the month", () => {
+    expect(end([born(9, 92), born(3, 90)])).toBe(2072 * 12 + 8);
+    expect(end([born(12, 92), born(3, 90)])).toBe(2072 * 12 + 11);
+  });
+
+  it("is unknown for a plan with no people", () => {
+    expect(end([])).toBeNull();
+  });
+});
+
 describe("comparisonSummary — Monte Carlo columns", () => {
   const flat = projection([
     snapshot({ period_start: { year: 2025, month: 1 }, net_worth: 100 }),
@@ -324,6 +380,7 @@ describe("comparisonSummary — Monte Carlo columns", () => {
         {
           id: "base",
           name: "Base",
+          people: [],
           projection: flat,
           monteCarlo: monteCarlo(0.9, 1000, [
             percentiles({ period_start: { year: 2025, month: 1 }, p10: 40 }),
@@ -354,7 +411,15 @@ describe("comparisonSummary — Monte Carlo columns", () => {
       }),
     ]);
     const [row] = comparisonSummary(
-      [{ id: "base", name: "Base", projection: flat, monteCarlo: withInflation }],
+      [
+        {
+          id: "base",
+          name: "Base",
+          people: [],
+          projection: flat,
+          monteCarlo: withInflation,
+        },
+      ],
       "base",
       true,
     );
@@ -367,10 +432,17 @@ describe("comparisonSummary — Monte Carlo columns", () => {
         {
           id: "variant",
           name: "Variant",
+          people: [],
           projection: flat,
           monteCarlo: monteCarlo(0.94, 1000),
         },
-        { id: "base", name: "Base", projection: flat, monteCarlo: monteCarlo(0.9, 1000) },
+        {
+          id: "base",
+          name: "Base",
+          people: [],
+          projection: flat,
+          monteCarlo: monteCarlo(0.9, 1000),
+        },
       ],
       "base",
       false,
@@ -385,7 +457,7 @@ describe("comparisonSummary — Monte Carlo columns", () => {
 
   it("leaves every Monte Carlo field null when a scenario has no result", () => {
     const [row] = comparisonSummary(
-      [{ id: "base", name: "Base", projection: flat, monteCarlo: null }],
+      [{ id: "base", name: "Base", people: [], projection: flat, monteCarlo: null }],
       "base",
       false,
     );
@@ -404,10 +476,11 @@ describe("comparisonSummary — Monte Carlo columns", () => {
         {
           id: "variant",
           name: "Variant",
+          people: [],
           projection: flat,
           monteCarlo: monteCarlo(0.94, 1000),
         },
-        { id: "base", name: "Base", projection: flat, monteCarlo: null },
+        { id: "base", name: "Base", people: [], projection: flat, monteCarlo: null },
       ],
       "base",
       false,

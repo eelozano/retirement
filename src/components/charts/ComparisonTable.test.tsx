@@ -10,6 +10,7 @@ const row = (overrides: Partial<ComparisonSummaryRow>): ComparisonSummaryRow => 
   isBase: true,
   finalNetWorth: 10_000_000,
   endYear: 2072,
+  planEndMonth: 2072 * 12 + 8,
   deltaVsBase: 0,
   comparedYear: 2072,
   depletionYear: null,
@@ -28,6 +29,7 @@ const longer = row({
   isBase: false,
   finalNetWorth: 13_600_000,
   endYear: 2082,
+  planEndMonth: 2082 * 12 + 8,
   deltaVsBase: 45_000,
   successRate: 0.675,
   successDeltaVsBase: -0.135,
@@ -69,8 +71,16 @@ describe("the comparison table's years (#265)", () => {
     const { rerender } = render(<ComparisonTable rows={[row({}), longer]} />);
     expect(screen.getByText(/only up to the last death/)).toBeInTheDocument();
 
-    rerender(<ComparisonTable rows={[row({}), { ...longer, endYear: 2072 }]} />);
+    // Neither plan stops short of the other.
+    const together = { ...longer, endYear: 2072, planEndMonth: 2072 * 12 + 8 };
+    rerender(<ComparisonTable rows={[row({}), together]} />);
     expect(screen.queryByText(/only up to the last death/)).toBeNull();
+  });
+
+  it("says so when the plans end in different months of one year", () => {
+    const later = { ...longer, endYear: 2072, planEndMonth: 2072 * 12 + 11 };
+    render(<ComparisonTable rows={[row({}), later]} />);
+    expect(screen.getByText(/only up to the last death/)).toBeInTheDocument();
   });
 
   it("shows a dash, with no run to wait for, when there is no base", () => {

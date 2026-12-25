@@ -180,6 +180,7 @@ export function ComparisonView() {
     ok.map((r) => ({
       id: r.id,
       name: r.name,
+      people: r.plan.people,
       projection: r.projection!,
       monteCarlo: monteCarloFor(r.id),
     })),
