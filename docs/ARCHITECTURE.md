@@ -52,9 +52,10 @@ in without refactoring core state, and they did.
 5. **The engine is a pure function.** `simulate(&Plan, &TaxFigures, &dyn
    ReturnModel, &dyn TaxModel, &dyn DrawdownStrategy, path_id) ->
    Projection`. No mutable global state; each run owns its state. Monte
-   Carlo is the same function run N times with a seeded stochastic
+   Carlo is the same loop run N times with a seeded stochastic
    `ReturnModel`, parallelized with rayon — embarrassingly parallel by
-   construction.
+   construction. What no return can change is worked out once and shared
+   (see "Planning a run, then running paths").
 6. **Strategy traits from the start.** `ReturnModel`, `TaxModel` and
    `DrawdownStrategy` each began with one impl. `StochasticReturns`,
    `BracketTax` and `SurvivorTax` each arrived later as a new impl behind an
@@ -152,8 +153,10 @@ retirement/
 │   │   │                      # or a path),
 │   │   │                      # legacy (pre-#129 asset classes, read only
 │   │   │                      # by migration)
-│   │   ├── sim/               # mod.rs (simulate: setup + the loop), period
-│   │   │                      # (the per-period steps), contributions,
+│   │   ├── sim/               # mod.rs (simulate, the loop, recorders),
+│   │   │                      # planning (what every path shares), period
+│   │   │                      # (the steps that differ by path),
+│   │   │                      # contributions,
 │   │   │                      # early_access (the early-withdrawal penalty),
 │   │   │                      # required_distributions, survivor,
 │   │   │                      # monte_carlo, historical (backtest),
@@ -722,7 +725,43 @@ fixed returns and the plan's own inflation) and `run_monte_carlo` /
 `run_monte_carlo_with` (the same over `StochasticReturns`, the second
 observable and cancellable through a `RunControl`).
 
-### The period pipeline (`sim/period.rs`)
+### Planning a run, then running paths
+
+A run is two halves, so that Monte Carlo does the first of them once (#230):
+
+- **`PlannedRun::new` (`sim/planning.rs`)** resolves every boundary to a month
+  and works out each year's fixed part: income, spending, contributions with
+  their limits and employer match, one-time deposits, the two deflators, and
+  the warnings that work raises. It is given the plan, the yearly figures and
+  the price level, and nothing else.
+- **`run_path` (`sim/mod.rs`)** is the one simulation loop. It starts from a
+  copy of the planned opening state and takes one path through the steps that
+  depend on a balance, a return or the year's tax (`sim/period.rs`).
+
+**What counts as fixed** is what follows from those three inputs alone. A
+required distribution looks like a calendar rule but divides last year's
+balance; savings interest has a known rate but an unknown balance; neither is
+fixed. The price level is fixed for a *run*, not for a plan: a historical
+replay gives each start year its own prices, so each cohort is planned
+separately, and only Monte Carlo runs many paths over one plan.
+
+A finished period goes to a **`Recorder`**, which can read it and cannot
+change the run. `SnapshotRecorder` keeps full `PeriodSnapshot`s, for a
+projection or a cohort. Monte Carlo's `PathRecord` keeps net worth and growth
+per period and one year's withdrawals, which is all its percentiles and
+diagnostics read. A caller that needs different figures is a new recorder,
+never a second loop.
+
+**The split is not allowed to show.** Results are bit-identical to working
+everything out on every path, and some of the code is shaped by that. Deposits
+are a list, added to a balance one at a time, because their sum would round
+differently; a path's withdrawals are summed in account-id order, as a
+snapshot lists them; a planned period's warnings are reported inside each
+path's own year, so their order is unchanged.
+`monte_carlo_matches_the_same_paths_run_one_at_a_time` rebuilds the whole
+Monte Carlo result from separate projections and compares every bit.
+
+### The period pipeline (`sim/planning.rs`, `sim/period.rs`)
 
 The loop was one 290-line body carrying ~10 mutable locals across six
 inlined steps, and the cost was not only length. With no shared picture of
@@ -734,16 +773,19 @@ dollars, and because the gross-up started from an empty `IncomeBreakdown`
 the provisional-income formula never saw a withdrawal, so no amount of
 drawdown could make a Social Security benefit taxable.
 
-Four contexts now carry the loop, split by lifetime: `RunContext` (the plan,
-resolved streams, strategies, tax figures, and the reinvestment, sweep and
-survivor settings resolved up front — fixed for the run), `RunState`
-(balances, warning-dedup sets, warnings — carried period to period),
-`PeriodContext` (one period's time coordinates) and `PeriodState` (what one
-period accumulates). `PeriodState::base_income` is the **single** definition
-of a period's income as the tax model sees it; `settle` taxes it and hands
-the same value to `withdraw`, which reports what the withdrawal *adds*.
+What the steps are given is split by lifetime: `PlannedRun` (the plan, its
+planned periods, the opening state, and the reinvestment and sweep settings —
+shared by every path), `RunContext` (that plus the strategies and the path id),
+`RunState` (balances, warning-dedup sets, warnings — carried period to
+period), `PlannedPeriod` (one period's time coordinates, its `PlannedFlows`
+and its deposits) and `PeriodState` (what one path adds to that period).
+`PeriodState::base_income` is the **single** definition of a period's income
+as the tax model sees it; `settle` taxes it and hands the same value to
+`withdraw`, which reports what the withdrawal *adds*.
 
-One period, in order (`period::run`):
+One period, in order. The first three steps are planned
+(`planning::plan_period`), and a path only adds their deposits to its balances;
+the rest run on every path (`period::run`):
 
 1. `accrue_streams` — income and expenses, prorated by months active.
 2. `contribute` — dated contribution entries, held to per-person limits.
@@ -765,7 +807,7 @@ One period, in order (`period::run`):
 8. `settle` — tax the period's whole income in one pass, then reinvest the
    leftover or gross up a drawdown against that same income.
 9. `grow` — apply the period's return, net of any dividend already paid
-   out of it, then snapshot.
+   out of it, then hand the period to the recorder.
 
 This is what makes a **step** a real place to put a behavior, alongside the
 impls the strategy traits already offer.
@@ -866,7 +908,7 @@ named strategies don't describe.
 `StochasticReturns` uses it that way: each `(period, path)` draws one market
 shock and *adds* `σ · shock` to the period mean, so the draws are symmetric
 about the typed figure and their average is it. Periods are calendar years
-(`MONTHS_PER_PERIOD = 12`), so no rescaling hides this.
+and the return models draw a whole year's return, so no rescaling hides this.
 
 A sequence of such years does not compound at that figure. The median of a
 product of independent draws is `exp(E[ln(1+r)])`, and to second order
@@ -1052,7 +1094,7 @@ That rule is the default, not the only road (#175). `deposit_into` names the rec
 
 Employer money never passes through household cash, so it is `PeriodSnapshot::employer_match` rather than part of `contributions` — folding it in would break the `income = outflow + surplus` identity that `tests/properties.rs` pins.
 
-**It is not part of salary either, and that decides its tax.** Pre-tax employer money is left out of `base_income` altogether: it is not income when contributed (Pub 525), and only the household's own deposits are deducted. Roth employer money is income in the year it is allocated (Notice 2024-2, Q&A L-2), so `PeriodState::roth_employer_contributions` is added to ordinary income outside the clamp that stops deferrals exceeding pay, and the household pays that tax out of its cash. Before #219 the engine deducted pre-tax employer money from salary and never taxed the Roth kind, understating working-year tax and MAGI by the whole employer figure. A saved plan with an employer contribution therefore projects differently after it — one of the exceptions to the upgrade rule, taken because the old figure was wrong.
+**It is not part of salary either, and that decides its tax.** Pre-tax employer money is left out of `base_income` altogether: it is not income when contributed (Pub 525), and only the household's own deposits are deducted. Roth employer money is income in the year it is allocated (Notice 2024-2, Q&A L-2), so `PlannedFlows::roth_employer_contributions` is added to ordinary income outside the clamp that stops deferrals exceeding pay, and the household pays that tax out of its cash. Before #219 the engine deducted pre-tax employer money from salary and never taxed the Roth kind, understating working-year tax and MAGI by the whole employer figure. A saved plan with an employer contribution therefore projects differently after it — one of the exceptions to the upgrade rule, taken because the old figure was wrong.
 
 ### Taxes: bracket indexing (`strategies/tax.rs`)
 
@@ -1066,7 +1108,7 @@ The state schedule (`StateTaxProfile`) indexes too, by the raw compounding facto
 
 **How one period's federal tax is assembled.** Realized gains count toward Social Security provisional income (Pub 915 Worksheet 1 line 3 is *all* other income in AGI, not ordinary income alone), so the benefit's taxable share is computed on `ordinary + capital_gains`. The standard deduction then comes off **total** income — ordinary plus taxable Social Security plus gains — as Form 1040 line 15 does, and the gain actually taxed is bounded by what is left: `gains_taxed = min(gains, taxable_income)`, the ordinary remainder being `taxable_income - gains_taxed`. So a deduction that ordinary income cannot absorb is not lost; it shelters gain, and a household with no ordinary income and $200,000 of gains is taxed on $167,800, not $200,000. The gain is then stacked on the ordinary remainder through the LTCG schedule, which is the Qualified Dividends and Capital Gain Tax Worksheet's own order. When ordinary income already reaches the deduction this is identical to subtracting the deduction from ordinary income alone, which is why the error went unseen for households that draw pre-tax money or a salary (#142). The state base was already `ordinary + capital_gains` against the state deduction and is unchanged.
 
-**An HSA contribution is deducted from the whole of ordinary income, a 401(k) deferral only from pay (#233).** A deferral comes out of a paycheck, so `base_income` never lets deferrals take pay below zero: a household deferring more than it earns shelters nothing else. An HSA deduction asks for no earned income (Pub 969; an adjustment to gross income, IRC 62(a)(19)), so it comes off withdrawals, interest and required distributions too. `PeriodState::hsa_contributions` holds that part, and the clamp stops at minus it. `IncomeBreakdown::ordinary` can therefore be **below zero** going into `withdraw`: that is the deduction still unused, and the first dollars the drawdown adds use it up. Each rule then takes it where its own form does:
+**An HSA contribution is deducted from the whole of ordinary income, a 401(k) deferral only from pay (#233).** A deferral comes out of a paycheck, so `base_income` never lets deferrals take pay below zero: a household deferring more than it earns shelters nothing else. An HSA deduction asks for no earned income (Pub 969; an adjustment to gross income, IRC 62(a)(19)), so it comes off withdrawals, interest and required distributions too. `PlannedFlows::hsa_contributions` holds that part, and the clamp stops at minus it. `IncomeBreakdown::ordinary` can therefore be **below zero** going into `withdraw`: that is the deduction still unused, and the first dollars the drawdown adds use it up. Each rule then takes it where its own form does:
 
 - *Taxable income*: one floor at zero, after gains, taxable Social Security and the standard deduction are in. So an unused HSA deduction shelters gain, like an unused standard deduction.
 - *Taxable Social Security*: off other income **plus half the benefit** (Pub 915 Worksheet 1), not off other income alone.
@@ -1318,7 +1360,7 @@ The path count is a user setting in `settings.json` (Settings → Simulation): 5
 
 ### Historical backtest (`sim/historical.rs`)
 
-A backtest replays the plan against every start year in the bundled record (#178): cohort *Y* runs the whole plan with period *n* earning year *Y + n*'s returns under year *Y + n*'s inflation. It is `simulate` once per start year, in parallel with rayon, exactly as Monte Carlo is `simulate` once per path; only the return model and the price level differ. `lib::run_with` builds each cohort's tax model and drawdown on that cohort's `PriceLevel::Path` (see "The price level"), so its brackets, limits, inflation-grown streams, Social Security, drawdown floors and deflators all follow its own history.
+A backtest replays the plan against every start year in the bundled record (#178): cohort *Y* runs the whole plan with period *n* earning year *Y + n*'s returns under year *Y + n*'s inflation. It is `simulate` once per start year, in parallel with rayon, through the same loop as each Monte Carlo path; only the return model and the price level differ. Because the price level does, each start year is planned separately (see "Planning a run, then running paths"). `lib::run_with` builds each cohort's tax model and drawdown on that cohort's `PriceLevel::Path` (see "The price level"), so its brackets, limits, inflation-grown streams, Social Security, drawdown floors and deflators all follow its own history.
 
 **The data** is `crates/engine/data/historical_us.csv`: one row per calendar year, January to January, of S&P Composite nominal total return, 10-year Treasury nominal total return, and CPI change, from Robert Shiller's `ie_data.xls`. `scripts/build-historical-data.mjs` derives it, reading the `.xls` itself, so regenerating it each year is one command. It checks the sheet's column headers first, so a layout change fails loudly rather than shifting a column. The file is about 5 KB, embedded with `include_str!` and parsed once. Shiller's prices are monthly averages, which smooths a year's return slightly: 2008 is −35.6% here against the −37% usually quoted.
 
@@ -1363,7 +1405,7 @@ A backtest replays the plan against every start year in the bundled record (#178
 
 Every plan command still takes and returns a `Plan`; `storage` composes one out of its household on the way out and decomposes it back on the way in. Files are keyed by the household's stable `id`, written atomically with a `.bak`, and `schema_version` is checked on load. A new id is never one that names a folder in `.history` or `.refreshes`, even with its household deleted or unreadable: the new household would list the old one's snapshots, and restoring one would replace it (#244).
 
-Only one file per household is in use, because a file can be duplicated outside the app (#241): the one named `<id>.yaml`, which is the only name the app gives. If none is, the one written last is used, and among copies of the same moment the shortest name, so a household whose file was renamed still opens. Changes are written back to the file the household was read from, never to a second one, and so are its snapshots, pre-refresh copies and move to `.trash`. The other files are never written to; `list_ignored_files` returns them and the shell names them on screen, saying so when one was written later than the file in use and differs from it. A copy of the storage folder keeps each file's modification time, so the same file is in use at the other end. Saving also fills siblings in: a scenario with no policy for an entity the save has gets a copy of the saved scenario's, and one for an entity the save no longer has is pruned — so an account opened in one scenario exists in all of them, at the policy it was opened with, and `compose` never has to invent a retirement date. It then settles every scenario, the saved one included, against the accounts the file held before (see "When an account changes"). Duplicating a scenario copies its *policy*; the balances are shared, not duplicated. A snapshot is the whole household file, so restoring one brings back the balances and every scenario together, and snapshots the current state first so the restore is itself undoable.
+Only one file per household is in use, because a file can be duplicated outside the app (#241): the one named `<id>.yaml`, which is the only name the app gives. If none is, the one written last is used, and among copies of the same moment the shortest name, so a household whose file was renamed still opens. Changes are written back to the file the household was read from, never to a second one, and so are its snapshots, pre-refresh copies and move to `.trash`. The other files are never written to; `list_ignored_files` returns them and the shell names them on screen, saying so when one was written later than the file in use and differs from it. A copy of the storage folder keeps each file's modification time, so the same file is in use at the other end. Saving also fills siblings in: a scenario with no policy for an entity the save has gets a copy of the saved scenario's, and one for an entity the save no longer has is pruned — so an account opened in one scenario exists in all of them, at the policy it was opened with, and `compose` never has to invent a retirement date. It then settles every scenario, the saved one included, against the accounts the file held before (see "When an account changes"). Duplicating a scenario copies its *policy*; the balances are shared, not duplicated. Saving a What-if is the same command given the scenario's plan with its changes: the copy takes its policy from that, household facts stay as on file, and it is written once, so a refused save leaves nothing behind (#248). A snapshot is the whole household file, so restoring one brings back the balances and every scenario together, and snapshots the current state first so the restore is itself undoable.
 
 **A scenario is identified by its household's id and its own together (#302).** The app never gives out an id twice, but ids come from names, so the files of two computers in one folder can share scenario ids. The pair is unique among the files in use: only one file per household is, and within a file edited by hand to hold an id twice, the first scenario is the one meant. `opened::key` makes the pair one string, escaping a separator inside an id, and that key is the `id` of every `Plan` and `PlanSummary` the frontend gets and of every command it sends. It treats the key as opaque, so everything there that goes by a scenario's id (selection, caches, React keys, which figures are whose) goes by the pair. Keys stay out of every file: `commands.rs` adds them on the way out, `ScenarioRef` takes them apart on the way in, and folders in `.history` and `.refreshes` are named by the household's id as before. `settings.json` holds the two ids in two fields. One saved by an earlier version holds only the scenario's; if several households have it, the first opens, which is the one that version showed. Anywhere else, an id without a household is refused when more than one household holds it.
 
@@ -1393,7 +1435,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 
 - **Projection.** `run_projection(plan) -> Result<Projection, String>` is stateless: the frontend sends the whole plan (a few KB), the adapter validates it first and reads `tax-figures.yaml` on every call. `run_projections(plans) -> Vec<Result<Projection, String>>` does the same for several scenarios in one round-trip, one result each, so one invalid scenario does not blank the rest.
 - **Monte Carlo.** `run_monte_carlos(plans, config, run_id, on_progress) -> Result<Option<Vec<Result<MonteCarloResult, String>>>, String>` is async and runs on a blocking thread so the window stays live; it clamps `n_paths`, `None` means cancelled, and one invalid plan gets its own `Err`. `cancel_monte_carlo(run_id)`, `get_monte_carlo_limits()` (the clamp range and the auto-run threshold), and `get_monte_carlo_paths()` / `set_monte_carlo_paths(paths)`.
-- **Plans and scenarios.** Every scenario `id` here and below is a key (see "Storage and composition"). `load_plan() -> Option<Plan>` loads the active scenario, falling back to the first stored one, after running the one-shot migrations (legacy JSON only when the plans folder does not exist yet and the app was never used before, then version 1 → 2 keyed on the active id as it was *before* migrating, then cleanup); `load_plan_named(id)`, `save_plan(plan) -> AccountEffects` (what an account change did to which scenarios, by name), `settle_accounts(plan, before) -> SettledPlan` (the same for the open plan alone; reads and writes nothing), `list_plans() -> Vec<PlanSummary>` (with `household_id`, `household_name` and `sample`, so the switcher groups by household without loading anything), `list_ignored_files()` (household files not in use; see "Storage and composition"), `list_unreadable_files()` and `restore_unreadable_file(file, timestamp)` (files that can't be opened, same section), `create_plan(name, people)`, `create_sample_plan()`, `duplicate_plan(id, new_name)`, `delete_plan(id)` (the household is snapshotted first, every time, outside the once-per-session gate; the household file moves to `.trash` when its last scenario goes, never unlinked) and `set_active_plan(id)`.
+- **Plans and scenarios.** Every scenario `id` here and below is a key (see "Storage and composition"). `load_plan() -> Option<Plan>` loads the active scenario, falling back to the first stored one, after running the one-shot migrations (legacy JSON only when the plans folder does not exist yet and the app was never used before, then version 1 → 2 keyed on the active id as it was *before* migrating, then cleanup); `load_plan_named(id)`, `save_plan(plan) -> AccountEffects` (what an account change did to which scenarios, by name), `settle_accounts(plan, before) -> SettledPlan` (the same for the open plan alone; reads and writes nothing), `list_plans() -> Vec<PlanSummary>` (with `household_id`, `household_name` and `sample`, so the switcher groups by household without loading anything), `list_ignored_files()` (household files not in use; see "Storage and composition"), `list_unreadable_files()` and `restore_unreadable_file(file, timestamp)` (files that can't be opened, same section), `create_plan(name, people)`, `create_sample_plan()`, `duplicate_plan(id, new_name, changes)` (`changes` only for a What-if), `delete_plan(id)` (the household is snapshotted first, every time, outside the once-per-session gate; the household file moves to `.trash` when its last scenario goes, never unlinked) and `set_active_plan(id)`.
 - **Household.** `get_household(id)` — the facts behind a scenario, including each balance's as-of date, which the `Plan` does not carry (#110) — and `refresh_household(request)`. The store reads the household when a scenario opens and again after each save.
 - **Snapshots.** `list_snapshots(id)` / `restore_snapshot(id, timestamp)`, for the household holding scenario `id`.
 - **Tax figures.** `get_tax_figures()` returns the path, the figures in force, the built-in set and any load error; `save_tax_figures(figures)` validates and writes.
@@ -1422,7 +1464,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 - **Real dollars are a division.** The today's-dollars toggle divides each flow by its snapshot's `deflator` and each balance or net worth by its `deflator_end` client-side (`lib/deflate.ts`); no engine round-trip.
 - **Warnings are text.** `src/lib/warnings.ts` renders each `SimWarning` from the numbers it carries.
 - **The History screen** (`HistoryScreen`, `CohortLedger`, `charts/backtestData.ts`) holds its own data rather than the store's: `lib/backtest.ts` runs `run_backtest` while the screen is mounted, keyed on the projection's identity, so it replays once per settled edit rather than per keystroke and drops a response a newer request has overtaken. A start year's ledger re-runs `run_backtest_cohort` on selection and reuses the Plan screen's chart, balances and inspector over that cohort's projection, whose own deflators make the today's-dollars toggle follow its history. The overview's figures are always today's dollars, since the engine returns them that way. A card beside the headline sets the historical and Monte Carlo rates side by side with `historical_real_return` against the plan's typed real return for its largest strategy, because the two rates routinely differ by tens of points.
-- **The What-if sandbox** (`lib/whatIf.ts`, `WhatIfScreen`) is a pure function from the saved plan and a set of knobs — whole-year retirement shifts, a spending scale, return, volatility and inflation shifts, longevity — to a hypothetical `Plan`. It has no store, no IPC and no persistence, because its one invariant is that a hypothetical never reaches disk; the only path to a file is `promoteToScenario`, which the user asks for by name. Both sides run at the same seed and path count, so the difference is the change and not the draw.
+- **The What-if sandbox** (`lib/whatIf.ts`, `WhatIfScreen`) is a pure function from the saved plan and a set of knobs — whole-year retirement shifts, a spending scale, return, volatility and inflation shifts, longevity — to a hypothetical `Plan`. It has no store, no IPC and no persistence, because its one invariant is that a hypothetical never reaches disk; the only path to a file is `promoteToScenario`, which the user asks for by name, and which is offered only once the engine has projected the draft being saved. Both sides run at the same seed and path count, so the difference is the change and not the draw.
 - **What a scenario changes** (`lib/scenarioDiff.ts`, `ScenarioChanges`) is a pure function over two composed plans of one household, shown as a line under each name on the Scenarios screen that opens into the full list (#191). Every scenario is compared with the household's first, so there is one reference and nothing to choose, and a branch of a branch lists what it inherited too. Since the two plans share every fact, the diff can only find policy; still, each type a plan is made of has a table, typed over its keys, that marks every field a fact, not policy, or a labelled setting, and each list entry's legend destructures every field it describes — so a field added in Rust is a `tsc` error here until it is described, the way `decompose` refuses a field with no side. List entries match by id, so removing one reads as a removal rather than every later entry changing.
 - **The report** (`ReportView`) is the Plan screen assembled once for printing or filing, exported to PDF through `export_report_pdf`. The CSV export is built on the frontend and written through `export_text_file`.
 - **Staleness.** `lib/staleness.ts` tones the balances' as-of cue: plain under three months, a warning from three, a nudge to refresh from six (#110).
@@ -1435,7 +1477,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 ### What slots in
 
 - **A new trait impl.** The historical-sequence `ReturnModel` this predicted landed as `HistoricalReturns` with no trait change. It is built per start year instead of reading the start year from `path_id`, because each cohort needs its own price level too, and a blended per-strategy series carries that year's real cross-asset correlation for free. The ordered `DrawdownStrategy` this predicted — `PhasedDrawdown` — did land as another impl behind the trait, which gained one defaulted method (`phase`) so a snapshot can name the phase in force. A second kind of phase, the MAGI target (#187), landed inside that impl with no trait change: one more field on `WithdrawalResult` carries its overrun out to `settle`.
-- **A new step.** A behavior that moves money because the calendar says so — as RMDs do — is a function over `PeriodState` in `sim/period.rs`, placed in the pipeline where its money has to be. One that feeds the period's income runs before `settle`, so it is inside the single tax pass.
+- **A new step.** A behavior that moves money because the calendar says so — as RMDs do — is a function over `PeriodState` in `sim/period.rs`, placed in the pipeline where its money has to be. If it reads no balance, return or tax bill it is a planning step in `sim/planning.rs` instead, and costs Monte Carlo nothing per path. One that feeds the period's income runs before `settle`, so it is inside the single tax pass.
 - **A new field.** Schema changes go through the `*Wire` deserializers (`AccountWire`, `AssumptionsWire`, `PersonWire`) with `#[serde(default)]`, so a file written before the field loads as exactly what it meant and projects identically. That pattern is well established, and none of the extensions below needs a breaking schema change. `src-tauri/src/released_files.rs` opens the demo file of each release since v0.6, as that release committed it, and pins what it projects to (#282); it catches only a default those files happen to exercise, so a new one still needs a test of its own. Each new fact or choice has two possible homes since #109: a figure read off a statement — a loan balance, a property value — goes on the household with a dated observation, and a choice or an assumption — an appreciation rate, a sale year — goes on the scenario. An observation on the scenario side, or a scenario variable on the household, is the mistake to look for in review.
 - **Tests for tax law.** The golden-file and property tests pin engine *mechanics*; they say nothing about whether a threshold is right. Anything that models a rule of tax law lands with hand-computed micro-cases in the style of `strategies/tax.rs`'s test module, where the arithmetic is checkable by reading.
 
@@ -1443,7 +1485,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 
 Four places where the engine currently gets to assume something for free, and a new feature would take that away.
 
-1. **`net_worth` is the sum of account balances** (`PeriodState::snapshot`, `sim/period.rs`). Liabilities — a mortgage, a student loan — would redefine that figure for every existing plan, and it feeds the headline tiles, the comparison table's net-worth and delta columns, the Monte Carlo fan and every golden file. The change would be correct, but it is not additive the way a new field is: under the saved-output rule in `CLAUDE.md` it has to be announced and measured, not shipped as a quietly smaller number. Debt should be a container parallel to `Account`, never a negative balance in the account array, and amortization a step.
+1. **`net_worth` is the sum of account balances** (`FinishedPeriod::net_worth`, `sim/period.rs`). Liabilities — a mortgage, a student loan — would redefine that figure for every existing plan, and it feeds the headline tiles, the comparison table's net-worth and delta columns, the Monte Carlo fan and every golden file. The change would be correct, but it is not additive the way a new field is: under the saved-output rule in `CLAUDE.md` it has to be announced and measured, not shipped as a quietly smaller number. Debt should be a container parallel to `Account`, never a negative balance in the account array, and amortization a step.
 2. **Every drawdown can reach every account it is given.** `ProportionalDrawdown` sells from all of them in proportion to balance; `PhasedDrawdown` draws a stack first but falls back to everything the stack leaves out, and even a floor is released rather than held (`strategies/`). That is deliberate — a household with money left has not failed — but it means any new asset container is a liquidity question first: a house modelled as an account would be sold a slice at a time to cover a bad year, and counted as spendable in every depletion test and every success rate, overstating the one number people act on. An illiquid asset needs a container that contributes to net worth and to nothing the drawdown can reach. A **hard** floor is the same question in miniature, and the answer here was to make floors soft.
 3. **The withdrawal gross-up assumes tax is continuous.** `solve` (`strategies/drawdown.rs`) runs the fixed-point iteration `gross = net_needed + marginal(gross)` up to 100 times, and since #187 falls back to bisection on `gross − marginal(gross) = net_needed` when the iteration has not settled. The bisection needs only that the net rises with the gross, which holds for every rule modelled today — the early-withdrawal penalty is linear in the draw, no marginal rate reaches 100%, and a MAGI target's pinned band, where the fixed point *can* oscillate, lowers the cost as the gross rises. Every plan that converged before still converges in the loop, so its answer did not move. A cliff — IRMAA, where one dollar of income can add about $1,000 a year of premium, or an ACA subsidy — is still unmodelled, and it would make the net jump *down* at the threshold: the equation can then have no solution, when the extra dollar drawn to pay a surcharge is what triggers it. The bisection now has a defined answer for that, the smallest gross it finds whose net covers the need, but that answer sits just past the cliff, and whether it is the right one to report is a modelling question, not a numerical one. This is the same shape of failure as #54, and it applies to any income-tested rule, including a phase-out or a state credit. Settle it before the first cliff lands: compute the cliff outside the gross-up as a step, accepting a bounded, explainable understatement in the year a household crosses a tier, or accept the bracketed answer and say in the snapshot that a year sits on a cliff.
 4. **`TaxResult` has no structure.** It is `{ tax: f64 }` (`strategies/tax.rs`); nothing can ask a `TaxModel` for a marginal rate or where the next threshold sits, which is the question a Roth conversion or any bracket-filling withdrawal is built on. The least invasive answer is a trait method with a default implementation that locates the next threshold by searching over `tax()` — correct for every impl, including ones not yet written — rather than widening `TaxResult`, which would force `FlatTax` to invent thresholds it does not have.

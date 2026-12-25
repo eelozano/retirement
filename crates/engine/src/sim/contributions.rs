@@ -99,7 +99,9 @@
 //! contribution against a flat nominal limit gives the same answer every
 //! year. Neither is flat any more — salaries grow, limits index, catch-up
 //! tiers turn on with age, and entries start and stop — so the split is
-//! genuinely a function of the period. Clamp warnings are therefore
+//! genuinely a function of the period. It is not a function of the path, so
+//! `sim::planning` asks once per period however many paths share the answer.
+//! Clamp warnings are therefore
 //! deduplicated by account: only the first period in which an account is
 //! held back is reported.
 
@@ -110,8 +112,9 @@ use crate::model::{
     PersonId, Plan, PlanType, StepUp, TaxFigures, YearMonth,
 };
 
-use super::period::{PeriodContext, Warnings};
-use super::{growth_factor, ResolvedContribution, SimWarning};
+use super::period::Warnings;
+use super::planning::{PeriodContext, ResolvedContribution};
+use super::{growth_factor, SimWarning};
 
 /// What contribution resolution needs beyond the period's time coordinates:
 /// the dated entries, who earned what, and who was still working.

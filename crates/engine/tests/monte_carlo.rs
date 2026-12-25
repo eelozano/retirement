@@ -1,15 +1,17 @@
 //! Monte Carlo behavior: reproducibility, aggregate sanity, and that
 //! volatility actually widens the outcome fan.
 
-use engine::model::PriceLevel;
-use engine::model::StreamDirection;
-use engine::model::TaxFigures;
+use engine::model::{
+    AccountKind, DrawdownPhase, DrawdownPolicy, PhaseRule, PhaseStart, PriceLevel, StackEntry,
+    StackSource, StreamBoundary, StreamDirection, TaxFigures,
+};
 use engine::presets::seed_plan;
 use engine::strategies::{BracketTax, ProportionalDrawdown, StochasticReturns};
 use engine::{
-    run_monte_carlo, run_monte_carlo_sim, run_monte_carlo_sim_with, run_monte_carlo_with,
-    Cancelled, MonteCarloConfig, MonteCarloDiagnostics, MonteCarloResult, Plan, Projection,
-    RunControl, SimWarning, EARLY_RETIREMENT_WINDOW_YEARS,
+    run_monte_carlo, run_monte_carlo_sim, run_monte_carlo_sim_with, run_monte_carlo_with, run_with,
+    Cancelled, MonteCarloConfig, MonteCarloDiagnostics, MonteCarloResult, PathGroupStats,
+    PeriodPercentiles, Plan, Projection, RunControl, SimWarning, Spread,
+    EARLY_RETIREMENT_WINDOW_YEARS,
 };
 
 #[test]
@@ -110,12 +112,7 @@ fn single_path_collapses_percentiles() {
 fn zero_volatility_matches_deterministic() {
     let plan = seed_plan();
     let no_vol = plan.assumptions.strategy_returns.map(|_| 0.0);
-    let returns = StochasticReturns::new(
-        &plan.assumptions.strategy_returns,
-        &no_vol,
-        plan.sim_config.period.months(),
-        99,
-    );
+    let returns = StochasticReturns::new(&plan.assumptions.strategy_returns, &no_vol, 99);
     let tax = BracketTax::new(
         &TaxFigures::tax_year_2026(),
         plan.assumptions.filing_status,
@@ -395,12 +392,8 @@ fn tax_for(plan: &Plan) -> BracketTax {
 
 fn run_with_volatility(plan: &Plan, stddev: f64, config: &MonteCarloConfig) -> MonteCarloResult {
     let vol = plan.assumptions.strategy_returns.map(|_| stddev);
-    let returns = StochasticReturns::new(
-        &plan.assumptions.strategy_returns,
-        &vol,
-        plan.sim_config.period.months(),
-        config.seed as u64,
-    );
+    let returns =
+        StochasticReturns::new(&plan.assumptions.strategy_returns, &vol, config.seed as u64);
     run_monte_carlo_sim(
         plan,
         &TaxFigures::tax_year_2026(),
@@ -486,7 +479,6 @@ fn higher_volatility_widens_the_fan() {
         plan.sim_config.start.year,
         plan.people.iter().map(|p| p.birth.year).collect(),
     );
-    let months = plan.sim_config.period.months();
     let config = MonteCarloConfig {
         n_paths: 200,
         seed: 11,
@@ -494,12 +486,8 @@ fn higher_volatility_widens_the_fan() {
 
     let spread_at = |stddev: f64| {
         let vol = plan.assumptions.strategy_returns.map(|_| stddev);
-        let returns = StochasticReturns::new(
-            &plan.assumptions.strategy_returns,
-            &vol,
-            months,
-            config.seed as u64,
-        );
+        let returns =
+            StochasticReturns::new(&plan.assumptions.strategy_returns, &vol, config.seed as u64);
         let result = run_monte_carlo_sim(
             &plan,
             &TaxFigures::tax_year_2026(),
@@ -522,12 +510,7 @@ fn higher_volatility_widens_the_fan() {
 fn net_worth_never_goes_negative() {
     let plan = seed_plan();
     let vol = engine::presets::default_strategy_volatility();
-    let returns = StochasticReturns::new(
-        &plan.assumptions.strategy_returns,
-        &vol,
-        plan.sim_config.period.months(),
-        5,
-    );
+    let returns = StochasticReturns::new(&plan.assumptions.strategy_returns, &vol, 5);
     let tax = BracketTax::new(
         &TaxFigures::tax_year_2026(),
         plan.assumptions.filing_status,
@@ -747,7 +730,6 @@ fn cancel_mid_run_short_circuits_the_sweep() {
         inner: StochasticReturns::new(
             &plan.assumptions.strategy_returns,
             &plan.assumptions.strategy_volatility,
-            12,
             1,
         ),
         control: &control,
@@ -782,4 +764,210 @@ fn cancel_mid_run_short_circuits_the_sweep() {
         "cancel should stop scheduling promptly; {} paths completed",
         control.completed()
     );
+}
+
+/// The seed plan with both people stopping work early on more spending, so a
+/// run has paths that fail and paths that last, and the years before 59½
+/// need the drawdown `rule` decides.
+fn early_retirement(rule: PhaseRule) -> Plan {
+    let mut plan = with_expenses_scaled(1.1);
+    for person in &mut plan.people {
+        person.retirement = person.month_at_age(54);
+    }
+    let kind = |kind| StackEntry {
+        source: StackSource::Kind(kind),
+        floor: 20_000.0,
+    };
+    plan.assumptions.drawdown = DrawdownPolicy::Phased(vec![
+        DrawdownPhase {
+            id: "bridge".into(),
+            name: "Bridge".into(),
+            start: PhaseStart::Boundary(StreamBoundary::PlanStart),
+            rule,
+            stack: vec![kind(AccountKind::Taxable), kind(AccountKind::Roth)],
+        },
+        DrawdownPhase {
+            id: "later".into(),
+            name: "Later".into(),
+            start: PhaseStart::PenaltyFree("alex".into()),
+            rule: PhaseRule::Stack,
+            stack: vec![kind(AccountKind::TraditionalPreTax)],
+        },
+    ]);
+    plan
+}
+
+/// Monte Carlo works out the part of each year no return can change once,
+/// and records a few figures per path instead of snapshots (#230). Neither
+/// may show: its result is what the same paths give run one at a time as
+/// full projections, to the last bit.
+///
+/// Everything in `MonteCarloResult` is rebuilt here from those projections.
+/// At five paths the five percentiles are all five sorted values, so those
+/// runs compare every net worth of every path.
+#[test]
+fn monte_carlo_matches_the_same_paths_run_one_at_a_time() {
+    let mut stub = early_retirement(PhaseRule::Stack);
+    stub.sim_config.start = engine::YearMonth::new(2026, 9);
+    for (name, plan) in [
+        ("seed", seed_plan()),
+        ("phased", early_retirement(PhaseRule::Stack)),
+        (
+            "MAGI target",
+            early_retirement(PhaseRule::MagiTarget { target: 60_000.0 }),
+        ),
+        ("phased from September", stub),
+    ] {
+        for (n_paths, seed) in [(5, 1), (5, 2), (5, 3), (120, 7)] {
+            let config = MonteCarloConfig { n_paths, seed };
+            let result = run_monte_carlo(&plan, &TaxFigures::tax_year_2026(), &config);
+            if n_paths > 5 {
+                let d = &result.diagnostics;
+                assert!(
+                    d.failed.is_some() && d.succeeded.is_some(),
+                    "{name}: needs both outcomes to compare"
+                );
+            }
+            // `{:?}` prints a float as the shortest text that reads back as
+            // the same bits, so equal text is equal bits.
+            assert_eq!(
+                format!("{result:#?}"),
+                format!("{:#?}", one_path_at_a_time(&plan, &config)),
+                "{name}, {n_paths} paths, seed {seed}"
+            );
+        }
+    }
+}
+
+/// A `MonteCarloResult` worked out from `config.n_paths` separate
+/// projections. `run_with` is `simulate` over the plan's own tax model and
+/// drawdown, the ones `run_monte_carlo` uses.
+fn one_path_at_a_time(plan: &Plan, config: &MonteCarloConfig) -> MonteCarloResult {
+    let returns = StochasticReturns::new(
+        &plan.assumptions.strategy_returns,
+        &plan.assumptions.strategy_volatility,
+        config.seed as u64,
+    );
+    let prices = PriceLevel::Constant(plan.assumptions.inflation);
+    let paths: Vec<Projection> = (0..config.n_paths as u64)
+        .map(|path| run_with(plan, &TaxFigures::tax_year_2026(), &prices, &returns, path))
+        .collect();
+
+    let nearest_rank =
+        |sorted: &[f64], p: f64| sorted[((sorted.len() - 1) as f64 * p).round() as usize];
+    let sorted = |mut values: Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        values
+    };
+    let spread = |values: Vec<f64>| {
+        let values = sorted(values);
+        (!values.is_empty()).then(|| Spread {
+            p10: nearest_rank(&values, 0.10),
+            p50: nearest_rank(&values, 0.50),
+            p90: nearest_rank(&values, 0.90),
+        })
+    };
+
+    let timeline = &paths[0].snapshots;
+    let percentiles = (0..timeline.len())
+        .map(|period| {
+            let at = sorted(
+                paths
+                    .iter()
+                    .map(|p| p.snapshots[period].net_worth)
+                    .collect(),
+            );
+            PeriodPercentiles {
+                period,
+                period_start: timeline[period].period_start,
+                deflator: timeline[period].deflator,
+                deflator_end: timeline[period].deflator_end,
+                p10: nearest_rank(&at, 0.10),
+                p25: nearest_rank(&at, 0.25),
+                p50: nearest_rank(&at, 0.50),
+                p75: nearest_rank(&at, 0.75),
+                p90: nearest_rank(&at, 0.90),
+            }
+        })
+        .collect();
+
+    let first_retirement = plan.people.iter().map(|p| p.retirement).min().unwrap();
+    let retirement = plan
+        .sim_config
+        .first_full_period_at_or_after(first_retirement);
+    assert!((1..timeline.len()).contains(&retirement));
+    let window = retirement..retirement + EARLY_RETIREMENT_WINDOW_YEARS as usize;
+    let early_return = |p: &Projection| {
+        let grown = p.snapshots[window.clone()].iter().fold(1.0, |factor, s| {
+            let before = s.net_worth - s.growth;
+            if before > 0.0 {
+                factor * (1.0 + s.growth / before)
+            } else {
+                factor
+            }
+        });
+        grown - 1.0
+    };
+    let withdrawal_rate = |p: &Projection| {
+        let start = p.snapshots[retirement - 1].net_worth;
+        let gross: f64 = p.snapshots[retirement].withdrawals.values().sum();
+        (start > 0.0).then_some(gross / start)
+    };
+    let group = |paths: &[&Projection]| {
+        Some(PathGroupStats {
+            n: paths.len() as u32,
+            end_net_worth: spread(
+                paths
+                    .iter()
+                    .map(|p| p.snapshots.last().unwrap().net_worth)
+                    .collect(),
+            )?,
+            min_net_worth: spread(
+                paths
+                    .iter()
+                    .map(|p| {
+                        let net_worths = p.snapshots.iter().map(|s| s.net_worth);
+                        net_worths.fold(f64::INFINITY, f64::min)
+                    })
+                    .collect(),
+            )?,
+            early_retirement_return: spread(paths.iter().map(|p| early_return(p)).collect()),
+            withdrawal_rate_at_retirement: spread(
+                paths.iter().filter_map(|p| withdrawal_rate(p)).collect(),
+            ),
+        })
+    };
+
+    let mut depletion_histogram = vec![0; timeline.len()];
+    let (mut early_failures, mut late_failures) = (0, 0);
+    for period in paths.iter().filter_map(deterministic_depletion) {
+        depletion_histogram[period] += 1;
+        if period < window.end {
+            early_failures += 1;
+        } else {
+            late_failures += 1;
+        }
+    }
+    let (failed, succeeded): (Vec<&Projection>, Vec<&Projection>) = paths
+        .iter()
+        .partition(|p| deterministic_depletion(p).is_some());
+
+    MonteCarloResult {
+        n_paths: config.n_paths,
+        success_rate: succeeded.len() as f64 / config.n_paths as f64,
+        percentiles,
+        diagnostics: MonteCarloDiagnostics {
+            early_window_years: EARLY_RETIREMENT_WINDOW_YEARS,
+            retirement_period: Some(retirement),
+            depletion_histogram,
+            early_failures,
+            late_failures,
+            failed: group(&failed),
+            succeeded: group(&succeeded),
+            median_withdrawal_rate_at_retirement: spread(
+                paths.iter().filter_map(withdrawal_rate).collect(),
+            )
+            .map(|s| s.p50),
+        },
+    }
 }

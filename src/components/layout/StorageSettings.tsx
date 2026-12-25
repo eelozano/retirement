@@ -37,12 +37,12 @@ interface StorageSettingsProps {
  * matches `MAX_MONTE_CARLO_PATHS` in `src-tauri/src/settings.rs`, which
  * clamps regardless of what is sent. */
 const PATH_PRESETS: { paths: number; label: string; cost: string }[] = [
-  { paths: 1_000, label: "1,000", cost: "~40 ms" },
-  { paths: 5_000, label: "5,000", cost: "~180 ms" },
-  { paths: 10_000, label: "10,000", cost: "~380 ms" },
-  { paths: 25_000, label: "25,000", cost: "~900 ms" },
-  { paths: 50_000, label: "50,000", cost: "~1.8 s" },
-  { paths: 100_000, label: "100,000", cost: "~3.3 s" },
+  { paths: 1_000, label: "1,000", cost: "~15 ms" },
+  { paths: 5_000, label: "5,000", cost: "~70 ms" },
+  { paths: 10_000, label: "10,000", cost: "~130 ms" },
+  { paths: 25_000, label: "25,000", cost: "~350 ms" },
+  { paths: 50_000, label: "50,000", cost: "~0.7 s" },
+  { paths: 100_000, label: "100,000", cost: "~1.4 s" },
 ];
 
 /** What to say once the folder has changed, given the one just left, whether

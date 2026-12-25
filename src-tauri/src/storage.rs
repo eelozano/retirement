@@ -1116,23 +1116,44 @@ fn store_new_household(base: &Path, mut plan: Plan) -> Result<Plan, String> {
 /// Branches a scenario: the same household facts, a copy of this scenario's
 /// policy, a new name and a fresh id. No balances are copied, because there
 /// were never two copies of them to begin with.
+///
+/// With `changes`, the scenario's plan with other settings, the copy takes its
+/// policy from that instead. It is one write: a copy written first and changed
+/// after is left behind unchanged when the change fails (#248). Only the
+/// policy is taken. The household's facts stay as they are on file, and the
+/// plan's own id and name are ignored. Validating it is the caller's job.
+pub fn duplicate_plan_with<'a>(
+    base: &Path,
+    at: impl Into<ScenarioRef<'a>>,
+    new_name: &str,
+    changes: Option<&Plan>,
+) -> Result<Plan, String> {
+    let at = at.into();
+    let (path, mut file) = household_of(base, &at)?;
+    let household = file.household();
+    let mut copy = match changes {
+        Some(plan) => decompose(plan, &household).1,
+        None => file
+            .scenario(&at.id)
+            .ok_or_else(|| format!("no scenario {:?}", at.id))?
+            .clone(),
+    };
+    copy.id = generate_id(base, new_name);
+    copy.name = new_name.to_string();
+    let plan = compose(&household, &copy).map_err(|e| e.to_string())?;
+    file.scenarios.push(copy);
+    write_back(&at, &path, &file)?;
+    Ok(plan)
+}
+
+/// `duplicate_plan_with`, for a copy with nothing changed.
+#[cfg(test)]
 pub fn duplicate_plan<'a>(
     base: &Path,
     at: impl Into<ScenarioRef<'a>>,
     new_name: &str,
 ) -> Result<Plan, String> {
-    let at = at.into();
-    let (path, mut file) = household_of(base, &at)?;
-    let mut copy = file
-        .scenario(&at.id)
-        .ok_or_else(|| format!("no scenario {:?}", at.id))?
-        .clone();
-    copy.id = generate_id(base, new_name);
-    copy.name = new_name.to_string();
-    let plan = compose(&file.household(), &copy).map_err(|e| e.to_string())?;
-    file.scenarios.push(copy);
-    write_back(&at, &path, &file)?;
-    Ok(plan)
+    duplicate_plan_with(base, at, new_name, None)
 }
 
 /// Removes a scenario, after snapshotting the household — every time, not
@@ -2098,6 +2119,47 @@ mod tests {
 
         let original = load_plan(&base.0, "base-plan").unwrap();
         assert_eq!(original.name, "Base plan");
+    }
+
+    #[test]
+    fn a_duplicate_with_changes_takes_the_policy_and_leaves_the_rest() {
+        let base = TempBase::new("duplicate-changes");
+        seed(&base.0);
+        let path = household_path(&base.0, "base-plan");
+        let before = load_household_file(&path).unwrap();
+        let original = load_plan(&base.0, "base-plan").unwrap();
+
+        let mut changes = original.clone();
+        changes.assumptions.inflation = 0.05;
+        // A fact about the household, which a new scenario has no say in.
+        changes.accounts[0].balance += 1_000.0;
+        let copy = duplicate_plan_with(&base.0, "base-plan", "Hotter", Some(&changes)).unwrap();
+
+        assert_eq!((copy.id.as_str(), copy.name.as_str()), ("hotter", "Hotter"));
+        assert_eq!(copy.assumptions.inflation, 0.05);
+        assert_eq!(copy.accounts[0].balance, original.accounts[0].balance);
+        assert_eq!(
+            format!("{:?}", load_plan(&base.0, "hotter").unwrap()),
+            format!("{copy:?}")
+        );
+        let mut after = load_household_file(&path).unwrap();
+        after.scenarios.pop();
+        assert_eq!(format!("{after:?}"), format!("{before:?}"));
+    }
+
+    #[test]
+    fn a_duplicate_that_cannot_be_written_as_asked_writes_nothing() {
+        let base = TempBase::new("duplicate-refused");
+        seed(&base.0);
+        let path = household_path(&base.0, "base-plan");
+        let before = fs::read(&path).unwrap();
+
+        // Says nothing about one of the household's accounts.
+        let mut changes = load_plan(&base.0, "base-plan").unwrap();
+        changes.accounts.remove(0);
+        duplicate_plan_with(&base.0, "base-plan", "Refused", Some(&changes)).unwrap_err();
+
+        assert_eq!(fs::read(&path).unwrap(), before);
     }
 
     #[test]

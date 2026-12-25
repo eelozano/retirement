@@ -6,9 +6,10 @@ use crate::model::StrategyRates;
 use crate::sim::HistoricalYear;
 use crate::strategies::PeriodIndex;
 
-/// Per-period return (decimal, already scaled to the period length) for each
-/// investment strategy. The same three-number shape as the annual figures on
-/// `Assumptions` — scaled, not reshaped.
+/// One period's nominal return (decimal) for each investment strategy, in the
+/// shape of the annual figures on `Assumptions`. A period is a calendar year
+/// (#106), so this is a whole year's return: a stub first period takes its
+/// share of it inside the loop, where the period's `fraction` is known.
 pub type StrategyReturns = StrategyRates;
 
 /// Source of market returns for one simulation path.
@@ -20,19 +21,25 @@ pub trait ReturnModel {
     fn returns_for(&self, period: PeriodIndex, path_id: u64) -> StrategyReturns;
 }
 
-/// The same expected nominal return every period, compounded to the period
-/// length (annual rate 0.08 → monthly 1.08^(1/12)-1).
+/// The same expected nominal return every period.
 pub struct FixedReturns {
     per_period: StrategyReturns,
 }
 
 impl FixedReturns {
-    pub fn new(annual_returns: &StrategyRates, months_per_period: i64) -> Self {
-        let scale = months_per_period as f64 / 12.0;
+    pub fn new(annual_returns: &StrategyRates) -> Self {
         Self {
-            per_period: annual_returns.map(|annual| (1.0 + annual).powf(scale) - 1.0),
+            per_period: annual_returns.map(as_applied),
         }
     }
+}
+
+/// An annual rate as every return model has always applied it: `(1 + rate) -
+/// 1`, which is `rate` rounded to what survives the addition. Using `rate`
+/// itself would be simpler and would move the last digit of every saved
+/// projection.
+fn as_applied(rate: f64) -> f64 {
+    (1.0 + rate) - 1.0
 }
 
 impl ReturnModel for FixedReturns {
@@ -66,23 +73,16 @@ impl ReturnModel for FixedReturns {
 /// no internal RNG state — each call derives a fresh, reproducible seed from
 /// `(seed, path_id, period)`.
 pub struct StochasticReturns {
-    annual_mean: StrategyRates,
-    annual_stddev: StrategyRates,
-    months_per_period: i64,
+    mean: StrategyRates,
+    stddev: StrategyRates,
     seed: u64,
 }
 
 impl StochasticReturns {
-    pub fn new(
-        annual_mean: &StrategyRates,
-        annual_stddev: &StrategyRates,
-        months_per_period: i64,
-        seed: u64,
-    ) -> Self {
+    pub fn new(annual_mean: &StrategyRates, annual_stddev: &StrategyRates, seed: u64) -> Self {
         Self {
-            annual_mean: *annual_mean,
-            annual_stddev: *annual_stddev,
-            months_per_period,
+            mean: annual_mean.map(as_applied),
+            stddev: *annual_stddev,
             seed,
         }
     }
@@ -91,18 +91,11 @@ impl StochasticReturns {
 impl ReturnModel for StochasticReturns {
     fn returns_for(&self, period: PeriodIndex, path_id: u64) -> StrategyReturns {
         let mut rng = StdRng::seed_from_u64(mix_seed(self.seed, path_id, period as u64));
-        let scale = self.months_per_period as f64 / 12.0;
         // How this period went for markets, in standard deviations. Drawn
         // once and shared, which is what keeps the strategies correlated.
         let shock: f64 = StandardNormal.sample(&mut rng);
-        // Mean compounds like `FixedReturns`; variance is additive over
-        // time, so stddev scales by sqrt(period length).
-        let draw = |mean: f64, stddev: f64| {
-            let period_mean = (1.0 + mean).powf(scale) - 1.0;
-            period_mean + stddev * scale.sqrt() * shock
-        };
-        let mean = &self.annual_mean;
-        let stddev = &self.annual_stddev;
+        let draw = |mean: f64, stddev: f64| mean + stddev * shock;
+        let StochasticReturns { mean, stddev, .. } = self;
         StrategyReturns {
             very_aggressive: draw(mean.very_aggressive, stddev.very_aggressive),
             aggressive: draw(mean.aggressive, stddev.aggressive),
@@ -181,7 +174,7 @@ mod tests {
     fn every_strategy_shares_one_shock() {
         let mean = crate::presets::default_strategy_returns();
         let stddev = crate::presets::default_strategy_volatility();
-        let model = StochasticReturns::new(&mean, &stddev, 12, 11);
+        let model = StochasticReturns::new(&mean, &stddev, 11);
 
         for period in 0..5 {
             let drawn = model.returns_for(period, 3);
