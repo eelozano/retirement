@@ -387,8 +387,11 @@ describe("History's CSV while its start year is replayed again", () => {
 
     replayFails = true;
     setInflation(0.04);
-    await waitFor(() => expect(ledgerCsv()).toBeDisabled());
-    expect(ledger()).toHaveTextContent("couldn't be replayed");
+    // Wait for the replay's failure itself: until it lands, the store's
+    // recalculation reason is what blocks the CSV.
+    await waitFor(() => expect(projecting()).toBe(false));
+    await waitFor(() => expect(ledger()).toHaveTextContent("couldn't be replayed"));
+    expect(ledgerCsv()).toBeDisabled();
 
     act(() =>
       usePlanStore.getState().updatePlan((d) => {
