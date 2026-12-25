@@ -759,7 +759,9 @@ differently; a path's withdrawals are summed in account-id order, as a
 snapshot lists them; a planned period's warnings are reported inside each
 path's own year, so their order is unchanged.
 `monte_carlo_matches_the_same_paths_run_one_at_a_time` rebuilds the whole
-Monte Carlo result from separate projections and compares every bit.
+Monte Carlo result from separate projections and compares every bit. Both
+sides of that plan with the same code, so the order of deposits and of
+warnings is pinned separately, in `tests/planned_run.rs`.
 
 ### The period pipeline (`sim/planning.rs`, `sim/period.rs`)
 
