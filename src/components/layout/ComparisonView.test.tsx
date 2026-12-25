@@ -262,3 +262,20 @@ describe("scenarios of one household (#266)", () => {
     expect(api.runMonteCarlos).not.toHaveBeenCalled();
   });
 });
+
+describe("the dollar basis (#309)", () => {
+  const besideTitle = () =>
+    screen.getByRole("heading", { name: "Compare scenarios" }).parentElement;
+
+  it("is named beside the title, and follows the switch", async () => {
+    render(<ComparisonView />);
+    await settle();
+    expect(besideTitle()).toHaveTextContent("nominal dollars");
+
+    await act(async () => {
+      usePlanStore.setState({ realDollars: true });
+    });
+    expect(besideTitle()).toHaveTextContent("today's dollars · deflated");
+    expect(besideTitle()).not.toHaveTextContent("nominal");
+  });
+});

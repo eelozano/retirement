@@ -192,7 +192,14 @@ export function ComparisonView() {
 
   return (
     <section className="card compare-view">
-      <h2>Compare scenarios</h2>
+      <div className="card-head">
+        <h2>Compare scenarios</h2>
+        {/* The chart and table are both in these; worded as on the other
+            screens, since the switch is long scrolled past (#309). */}
+        <span className="card-note">
+          {realDollars ? "today's dollars · deflated" : "nominal dollars"}
+        </span>
+      </div>
       <p className="compare-hint">
         {baseFailed
           ? `${activePlan.name} is the base, but it can't be projected, so the others have nothing to be measured against.`
