@@ -143,6 +143,7 @@ export function PlanScreen(props: {
         warnings={warnings}
         asOf={plan.sim_config.start}
         onOpenRefresh={props.onOpenRefresh}
+        simulating={monteCarloRun !== null}
       />
 
       <div className="plan-scroll">
