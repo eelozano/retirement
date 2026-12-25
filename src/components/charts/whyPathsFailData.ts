@@ -55,7 +55,9 @@ export interface TimingFinding {
    * `src/lib/yearBoundary.ts` — not the stub year retirement itself falls
    * in, which the engine's `retirement_period` already skips past. */
   retirementYear: number | null;
-  /** Last year of the early window, clamped into the horizon. */
+  /** Last year the engine counts as early: the fifth year from retirement
+   * (`early_failures` covers periods before `retirement_period +
+   * early_window_years`), or the plan's last year when it ends first. */
   windowEndYear: number | null;
   /** Year the cumulative failure count first reaches half the total. */
   medianYear: number | null;
@@ -76,6 +78,8 @@ export interface ReturnsFinding {
   basis: "annual" | "window";
   failed: Spread;
   succeeded: Spread;
+  /** Years the returns cover: the engine's window, or fewer when the plan
+   * ends inside it. */
   windowYears: number;
   /** True when the two medians sit within `RETURN_GAP` of each other. */
   overlapping: boolean;
@@ -133,6 +137,19 @@ function medianFailureYear(bars: FailureBar[], failed: number): number | null {
   return null;
 }
 
+/**
+ * Years the engine's early window really covers, in periods (= years): the
+ * window length, or fewer when the plan ends before it does. The engine cuts
+ * the window short at the horizon, for both the early/late split and the
+ * returns, so this is the count both must use.
+ */
+function coveredYears(d: MonteCarloDiagnostics): number {
+  const period = d.retirement_period;
+  if (period === null) return d.early_window_years;
+  const horizon = d.depletion_histogram.length;
+  return Math.max(0, Math.min(d.early_window_years, horizon - period));
+}
+
 /** Everything the card states, or null when there is nothing to explain. */
 export function failureFindings(result: MonteCarloResult | null): FailureFindings | null {
   if (!result) return null;
@@ -148,12 +165,11 @@ export function failureFindings(result: MonteCarloResult | null): FailureFinding
   const failed = d.failed.n;
   const period = d.retirement_period;
   const retirementYear = period !== null ? (bars[period]?.year ?? null) : null;
-  // Clamp: a retirement inside the last few years of the plan has its window
-  // cut short by the horizon, exactly as the engine cuts it short.
+  // The last year counted: retirement's own year plus the window's length
+  // less one. A retirement inside the last few years of the plan has its
+  // window cut short by the horizon, exactly as the engine cuts it short.
   const windowEndYear =
-    period !== null
-      ? (bars[Math.min(period + d.early_window_years, bars.length - 1)]?.year ?? null)
-      : null;
+    period !== null ? (bars[period + coveredYears(d) - 1]?.year ?? null) : null;
 
   const medianYear = medianFailureYear(bars, failed);
   const lastYear = bars[bars.length - 1]?.year ?? null;
@@ -200,7 +216,7 @@ function returnsFinding(d: MonteCarloDiagnostics): ReturnsFinding | null {
   // distribution on its own says nothing about what sets the two apart.
   if (!failedReturn || !succeededReturn) return null;
 
-  const years = d.early_window_years;
+  const years = coveredYears(d);
   const failedAnnual = annualiseSpread(failedReturn, years);
   const succeededAnnual = annualiseSpread(succeededReturn, years);
 

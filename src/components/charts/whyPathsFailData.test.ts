@@ -89,8 +89,9 @@ describe("failureFindings", () => {
     );
     expect(f?.timing.shape).toBe("early");
     expect(f?.timing.retirementYear).toBe(2040);
-    // The window's far edge, so the shaded span matches the counted split.
-    expect(f?.timing.windowEndYear).toBe(2045);
+    // Five years counted from retirement in 2040: 2040 to 2044. The shading
+    // ends on the same year as the count, not one year after it.
+    expect(f?.timing.windowEndYear).toBe(2044);
   });
 
   it("names the late shape, and flags a median inside the plan's last decade", () => {
@@ -160,6 +161,98 @@ describe("failureFindings", () => {
     );
     // Retirement in 2038 plus a 5-year window runs past 2039, the last year.
     expect(f?.timing.windowEndYear).toBe(2039);
+  });
+
+  it("shades the years the engine counts when retirement is already under way", () => {
+    const f = failureFindings(
+      mc(
+        diagnostics({
+          retirement_period: 0,
+          depletion_histogram: histogramAt(40, 2, 100),
+          early_failures: 100,
+          failed: pathGroup({ n: 100 }),
+        }),
+        2030,
+        40,
+      ),
+    );
+    expect(f?.timing.retirementYear).toBe(2030);
+    expect(f?.timing.windowEndYear).toBe(2034);
+  });
+
+  it("shades from the first full year when retirement falls partway through a year", () => {
+    // Retiring in July 2040 makes 2041 the first full year (the engine's
+    // `first_full_period_at_or_after`), so the five counted years are 2041 to 2045.
+    const f = failureFindings(
+      mc(
+        diagnostics({
+          retirement_period: 11,
+          depletion_histogram: histogramAt(40, 15, 100),
+          early_failures: 100,
+          failed: pathGroup({ n: 100 }),
+        }),
+        2030,
+        40,
+      ),
+    );
+    expect(f?.timing.retirementYear).toBe(2041);
+    expect(f?.timing.windowEndYear).toBe(2045);
+  });
+
+  it("shades to the plan's last year when the window is cut short by it", () => {
+    // Ten years of plan, retirement in the sixth: the window is exactly five
+    // years and ends on the last year, so nothing is cut.
+    const exact = failureFindings(
+      mc(
+        diagnostics({
+          retirement_period: 5,
+          depletion_histogram: histogramAt(10, 6, 5),
+          late_failures: 5,
+          failed: pathGroup({ n: 5 }),
+        }),
+        2030,
+        10,
+      ),
+    );
+    expect(exact?.timing.windowEndYear).toBe(2039);
+    // One year earlier and the window runs past the end: 2038 and 2039 only.
+    const cut = failureFindings(
+      mc(
+        diagnostics({
+          retirement_period: 8,
+          depletion_histogram: histogramAt(10, 9, 5),
+          late_failures: 5,
+          failed: pathGroup({ n: 5 }),
+        }),
+        2030,
+        10,
+      ),
+    );
+    expect(cut?.timing.windowEndYear).toBe(2039);
+  });
+
+  it("annualises the returns over the years the engine covers when the plan ends inside the window", () => {
+    // Retirement in 2038 of a plan ending in 2039: the engine's returns cover
+    // two years, so a 21% total is 10% a year, not 21% over five years.
+    const f = failureFindings(
+      mc(
+        diagnostics({
+          retirement_period: 8,
+          depletion_histogram: histogramAt(10, 9, 100),
+          late_failures: 100,
+          failed: pathGroup({ n: 100, early_retirement_return: spread(0.21, 0, 0.4) }),
+          succeeded: pathGroup({
+            n: 900,
+            early_retirement_return: spread(0.44, 0.2, 0.7),
+          }),
+        }),
+        2030,
+        10,
+      ),
+    );
+    expect(f?.returns?.windowYears).toBe(2);
+    expect(f?.returns?.failed.p50).toBeCloseTo(1.21 ** (1 / 2) - 1, 10);
+    expect(f?.returns?.succeeded.p50).toBeCloseTo(1.44 ** (1 / 2) - 1, 10);
   });
 
   it("annualises the window returns and keeps both groups on one basis", () => {
