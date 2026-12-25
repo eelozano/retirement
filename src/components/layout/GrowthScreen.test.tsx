@@ -75,7 +75,8 @@ describe("the Growth screen", () => {
   it("reads as a loss when they grow slower than prices", () => {
     const headline = show(true, ...invented("grows-slower-than-inflation"));
     expect(headline).toHaveTextContent("grow more slowly than prices rise");
-    expect(headline).toHaveTextContent("-$9K");
+    // "-$9K" or "-$9.0K": the spelling depends on the Node version's ICU.
+    expect(headline).toHaveTextContent(/-\$9(\.0)?K/);
     expect(headline).toHaveTextContent("-$0.50");
   });
 });
