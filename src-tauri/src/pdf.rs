@@ -10,7 +10,8 @@
 //! progress panel suppressed and the job disposition set to save straight to
 //! a file — the same mechanism the interactive "Print…" command used before
 //! it was replaced by this, just headless and pointed at a path instead of
-//! the sheet.
+//! the sheet. What it writes to, and what becomes of that file, is
+//! `pdf_file.rs`.
 //!
 //! An earlier version used WKWebView's native `createPDFWithConfiguration:`
 //! instead, which is simpler but has no pagination concept at all: it always
@@ -19,7 +20,6 @@
 //! than a normal, printable document.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -31,6 +31,8 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSNumber, NSString, NSURL};
 use objc2_web_kit::WKWebView;
+
+use crate::pdf_file::PdfFile;
 
 /// US Letter, in PDF points (72/inch) — forced explicitly rather than left to
 /// whatever paper size the system's default printer happens to be configured
@@ -54,12 +56,14 @@ const MARGIN: f64 = 36.0;
 /// them — without ever reaching the end of the content. The "modal" method
 /// is the one actually wired up for this even with nothing shown
 /// (`showsPrintPanel`/`showsProgressPanel` both false): it kicks the job
-/// off and returns immediately, so this polls the destination file for the
+/// off and returns immediately, so this watches the file it writes for the
 /// write to finish rather than getting a callback — there's no delegate
 /// object on the Rust side to receive `didRunSelector`.
 pub async fn render(window: tauri::WebviewWindow, path: PathBuf) -> Result<(), String> {
     let (tx, mut rx) = tauri::async_runtime::channel::<Result<(), String>>(1);
-    let path_for_closure = path.clone();
+    // Removes what it created on every way out of here but success.
+    let file = PdfFile::create(&path)?;
+    let path_for_closure = file.path().to_path_buf();
     window
         .with_webview(move |platform_webview| {
             // Safety: `with_webview` runs this on the main thread with a
@@ -114,7 +118,7 @@ pub async fn render(window: tauri::WebviewWindow, path: PathBuf) -> Result<(), S
                 })?;
                 // Safety: `window` is the live window backing this webview,
                 // and we pass no delegate/selector — completion is observed
-                // by polling the output file below instead.
+                // by watching the output file below instead.
                 unsafe {
                     operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
                         &window,
@@ -137,7 +141,9 @@ pub async fn render(window: tauri::WebviewWindow, path: PathBuf) -> Result<(), S
         .await
         .ok_or_else(|| "The print engine closed without responding.".to_string())??;
 
-    wait_for_stable_file(&path).await
+    tauri::async_runtime::spawn_blocking(move || file.finish())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn ns_file_url(path: &Path) -> Result<Retained<NSURL>, String> {
@@ -145,33 +151,4 @@ fn ns_file_url(path: &Path) -> Result<Retained<NSURL>, String> {
         .to_str()
         .ok_or_else(|| "The save path is not valid UTF-8.".to_string())?;
     Ok(NSURL::fileURLWithPath(&NSString::from_str(path_str)))
-}
-
-/// The print job runs asynchronously against the app's own run loop with no
-/// completion callback wired up on this side, so this polls the file it's
-/// writing to until its size stops changing — two consecutive checks, a
-/// beat apart, agreeing it's done — rather than declaring success the
-/// instant the job was merely *started*.
-async fn wait_for_stable_file(path: &Path) -> Result<(), String> {
-    const POLL: Duration = Duration::from_millis(150);
-    const TIMEOUT: Duration = Duration::from_secs(30);
-
-    let mut last_size: Option<u64> = None;
-    let mut elapsed = Duration::ZERO;
-    loop {
-        tokio::time::sleep(POLL).await;
-        elapsed += POLL;
-
-        if let Ok(meta) = std::fs::metadata(path) {
-            let size = meta.len();
-            if size > 0 && Some(size) == last_size {
-                return Ok(());
-            }
-            last_size = Some(size);
-        }
-
-        if elapsed >= TIMEOUT {
-            return Err("Saving the PDF took too long.".to_string());
-        }
-    }
 }

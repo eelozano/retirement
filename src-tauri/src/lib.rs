@@ -4,6 +4,9 @@ mod migrate;
 mod opened;
 #[cfg(target_os = "macos")]
 mod pdf;
+// Only macOS prints, but its tests run wherever CI does.
+#[cfg(any(target_os = "macos", test))]
+mod pdf_file;
 mod quit;
 mod refresh;
 #[cfg(test)]
