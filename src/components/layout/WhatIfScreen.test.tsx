@@ -28,6 +28,7 @@ vi.mock("../../lib/api", () => ({
 
 import * as api from "../../lib/api";
 import { usePlanStore } from "../../store/planStore";
+import { useWhatIfStore } from "../../store/whatIfStore";
 import { WhatIfScreen } from "./WhatIfScreen";
 
 const plan = {
@@ -115,6 +116,8 @@ function drag(label: string | RegExp, value: number) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers();
+  // Kept between visits, so between tests too (#306).
+  useWhatIfStore.setState(useWhatIfStore.getInitialState(), true);
   vi.mocked(api.runProjection).mockResolvedValue(projection);
   vi.mocked(api.runMonteCarlos).mockResolvedValue(null);
   vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);

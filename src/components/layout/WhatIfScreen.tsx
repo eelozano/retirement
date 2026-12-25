@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { runProjection } from "../../lib/api";
-import { resultInputs, sameResults } from "../../lib/planResults";
+import { resultInputs } from "../../lib/planResults";
 import { depletionYear as computeDepletionYear } from "../../lib/projection";
 import {
   SS_TRUST_FUND_DEPLETION_YEAR,
@@ -10,6 +10,7 @@ import {
   applyOverrides,
   applyOverridesTo,
   BASELINE,
+  fitOverrides,
   isBaseline,
   lifeExpectancyShiftBounds,
   MAX_INFLATION_SHIFT_BP,
@@ -28,6 +29,7 @@ import {
 } from "../../lib/whatIf";
 import { usePlanStore } from "../../store/planStore";
 import { useMonteCarloBatch } from "../../store/useMonteCarloBatch";
+import { useWhatIfStore } from "../../store/whatIfStore";
 import type { Plan } from "../../types/generated/Plan";
 import type { Projection } from "../../types/generated/Projection";
 import { ComparisonChart } from "../charts/ComparisonChart";
@@ -43,14 +45,15 @@ import { InfoTooltip } from "../inputs/fields";
 
 // The What-if destination: a hypothetical you can drag back.
 //
-// Everything on this screen is session state. The overrides live in
-// `useState`, the draft plan is built by a pure function (`lib/whatIf.ts`),
+// Everything on this screen is session state. The settings are held in memory
+// by `store/whatIfStore.ts`, so they are still there after a visit to another
+// screen (#306); the draft plan is built by a pure function (`lib/whatIf.ts`),
 // and the results come from `runProjection` / `useMonteCarloBatch` — none of
-// which can write a file. There is deliberately no store slice: `updatePlan`
-// debounces into `savePlan`, so anything that reached the store would be on
-// disk 300 ms later, and the one thing this screen promises is that it isn't.
-// The single path to disk is Save as scenario, which the user asks for by
-// name and which lands as a *new* file (`promoteToScenario`).
+// which can write a file. They are deliberately kept out of the plan store:
+// `updatePlan` debounces into `savePlan`, so anything that reached it would be
+// on disk 300 ms later, and the one thing this screen promises is that it
+// isn't. The single path to disk is Save as scenario, which the user asks for
+// by name and which lands as a *new* file (`promoteToScenario`).
 //
 // The readout is the comparison view's, reused wholesale: the draft is
 // weighed against the saved plan exactly the way one scenario is weighed
@@ -83,14 +86,15 @@ interface Draft {
 
 const NO_DRAFT: Draft = { scenario: null, asked: null, projection: null, error: null };
 
-/** The value once it has stopped changing for `ms`. */
-function useSettled<T>(value: T, ms: number): T {
-  const [settled, setSettled] = useState(value);
+/** The value once it has stopped changing for `ms`, or at once when `scope`
+ * changes: what one scenario was settling on is nothing to show in another. */
+function useSettled<T>(value: T, ms: number, scope: string | undefined): T {
+  const [settled, setSettled] = useState({ value, scope });
   useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), ms);
+    const timer = setTimeout(() => setSettled({ value, scope }), ms);
     return () => clearTimeout(timer);
-  }, [value, ms]);
-  return settled;
+  }, [value, scope, ms]);
+  return settled.scope === scope ? settled.value : value;
 }
 
 /** One slider, with the saved plan's value marked on the track — the knob is
@@ -164,11 +168,49 @@ export function WhatIfScreen() {
   const runMonteCarloNow = usePlanStore((s) => s.runMonteCarloNow);
   const promoteToScenario = usePlanStore((s) => s.promoteToScenario);
 
-  const [overrides, setOverrides] = useState<WhatIfOverrides>(BASELINE);
+  // The saved plan can move underneath this screen in two ways, and they want
+  // opposite things.
+  //
+  // A different scenario: the knobs were dialled against a plan that is no
+  // longer here, so `whatIfStore` resets them. (This is also what a promotion
+  // lands in — the sandbox reopens on the scenario it just created, at rest.)
+  //
+  // The same scenario, edited since the knobs were last shown: the draft
+  // re-derives from the new plan with the same knobs, which is right but
+  // startling. The notice is what keeps "I didn't touch retirement, why did the
+  // draft change?" from being a mystery.
+  const kept = useWhatIfStore((s) => s.overrides);
+  const drift = useWhatIfStore((s) => s.drift);
+  const name = useWhatIfStore((s) => s.name);
+  const showBand = useWhatIfStore((s) => s.showBand);
+  const saving = useWhatIfStore((s) => s.saving);
+  const setOverrides = useWhatIfStore((s) => s.setOverrides);
+  const follow = useWhatIfStore((s) => s.follow);
+  const save = useWhatIfStore((s) => s.save);
+
+  // Content keys rather than object identity: a rename hands the screen a new
+  // plan and leaves every figure as it was, and dragging a slider back to
+  // where it was should show the answer it already has, not run it again.
+  const inputs = plan ? resultInputs(plan) : "";
+  // Fitted while rendering, so that no draft is built from a knob this plan
+  // can't take.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `inputs` stands for `plan`.
+  const fit = useMemo(
+    () => (plan ? fitOverrides(plan, kept) : { overrides: kept, moved: false }),
+    [inputs, kept],
+  );
+  const overrides = fit.overrides;
+  // Only while the screen shows something: a plan that can't project leaves it
+  // mounted and blank, and fitting to that plan would lose settings for good.
+  const showing = plan !== null && baseProjection !== null;
+  useEffect(() => {
+    if (showing) follow(inputs, fit);
+  }, [showing, inputs, fit, follow]);
+
   // What the readout describes: the knobs after they have stopped moving.
   // Promotion reads this too, so the scenario saved is always the one whose
   // numbers were on screen.
-  const draftOverrides = useSettled(overrides, SETTLE_MS);
+  const draftOverrides = useSettled(overrides, SETTLE_MS, plan?.id);
   const atRest = isBaseline(draftOverrides);
 
   // The last answer, and the scenario it was asked of: after a switch the one
@@ -181,41 +223,6 @@ export function WhatIfScreen() {
   } = draft.scenario === plan?.id ? draft : NO_DRAFT;
   const [projecting, setProjecting] = useState(false);
 
-  const [showBand, setShowBand] = useState(false);
-  const [name, setName] = useState("");
-  const [nameEdited, setNameEdited] = useState(false);
-  const [promoting, setPromoting] = useState(false);
-
-  // The saved plan can move underneath this screen in two ways, and they want
-  // opposite things.
-  //
-  // A different scenario: the knobs were dialled against a plan that is no
-  // longer here, so they reset. (This is also what a promotion lands in — the
-  // sandbox reopens on the scenario it just created, at rest.)
-  //
-  // The same scenario, edited elsewhere: the draft silently re-derives from
-  // the new plan with the same knobs, which is right but startling. The notice
-  // is what keeps "I didn't touch retirement, why did the draft change?" from
-  // being a mystery.
-  const [drift, setDrift] = useState(false);
-  const seenPlan = useRef<Plan | null>(null);
-  useEffect(() => {
-    const previous = seenPlan.current;
-    seenPlan.current = plan;
-    if (!previous || !plan || previous === plan) return;
-    if (previous.id !== plan.id) {
-      setOverrides(BASELINE);
-      setNameEdited(false);
-      setDrift(false);
-    } else if (!isBaseline(overrides) && !sameResults(previous, plan)) {
-      setDrift(true);
-    }
-  }, [plan, overrides]);
-
-  // Content keys rather than object identity: a rename hands the screen a new
-  // plan and leaves every figure as it was, and dragging a slider back to
-  // where it was should show the answer it already has, not run it again.
-  const inputs = plan ? resultInputs(plan) : "";
   // The name and dollar basis on this one may be old; nothing here reads them.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `inputs` stands for `plan`.
   const draftPlan = useMemo(
@@ -285,14 +292,12 @@ export function WhatIfScreen() {
 
   const changes = overrideLabels(plan, draftOverrides);
   const suggestedName = suggestScenarioName(plan, draftOverrides);
-  const scenarioName = nameEdited ? name : suggestedName;
+  const scenarioName = name ?? suggestedName;
 
   const setKnob = (patch: Partial<WhatIfOverrides>) => {
-    setDrift(false);
     setOverrides((current) => ({ ...current, ...patch }));
   };
   const setRetirementShift = (personId: string, value: number) => {
-    setDrift(false);
     setOverrides((current) => ({
       ...current,
       retirementShiftYears: { ...current.retirementShiftYears, [personId]: value },
@@ -324,20 +329,18 @@ export function WhatIfScreen() {
   );
   const draftDepletion = draftProjection ? computeDepletionYear(draftProjection) : null;
 
-  // Only what the engine has run can be saved. Until it answers for this draft,
-  // the answer at hand is about an earlier one.
-  const accepted = asked === draftPlan && draftError === null;
+  // Only what the engine has run can be saved, and only if it is what the
+  // knobs show. Until it answers for this draft, the answer at hand is about an
+  // earlier one, and until the knobs settle, so is the draft.
+  const accepted =
+    overrides === draftOverrides && asked === draftPlan && draftError === null;
 
-  const promote = async () => {
-    setPromoting(true);
-    try {
-      await promoteToScenario(scenarioName.trim(), (copy) =>
+  const promote = () =>
+    save(() =>
+      promoteToScenario(scenarioName.trim(), (copy) =>
         applyOverridesTo(copy, draftOverrides),
-      );
-    } finally {
-      setPromoting(false);
-    }
-  };
+      ),
+    );
 
   const ssPayable = overrides.ssPayableFraction ?? savedSsPayable(plan);
 
@@ -351,7 +354,7 @@ export function WhatIfScreen() {
             type="button"
             className="card-action"
             disabled={atRest && isBaseline(overrides)}
-            onClick={() => setOverrides(BASELINE)}
+            onClick={() => setOverrides(() => BASELINE)}
           >
             Reset
           </button>
@@ -363,8 +366,10 @@ export function WhatIfScreen() {
 
         {drift && (
           <p className="banner what-if-drift" role="status">
-            {plan.name} changed while this was open. The draft has been rebuilt from it,
-            with the same knobs.
+            {plan.name} changed while this was open. The draft has been rebuilt from it
+            {drift === "moved"
+              ? ", and knobs that no longer fit it have been moved."
+              : ", with the same knobs."}
           </p>
         )}
 
@@ -506,7 +511,7 @@ export function WhatIfScreen() {
             className="chart-switch"
             aria-checked={bandOn}
             disabled={draftMc === null}
-            onClick={() => setShowBand(!showBand)}
+            onClick={() => useWhatIfStore.setState({ showBand: !showBand })}
           >
             Monte Carlo
             <span className="chart-switch-track" aria-hidden="true">
@@ -592,14 +597,11 @@ export function WhatIfScreen() {
             id="what-if-name"
             type="text"
             value={scenarioName}
-            onChange={(e) => {
-              setNameEdited(true);
-              setName(e.currentTarget.value);
-            }}
+            onChange={(e) => useWhatIfStore.setState({ name: e.currentTarget.value })}
           />
           <button
             type="button"
-            disabled={atRest || !accepted || promoting || scenarioName.trim() === ""}
+            disabled={atRest || !accepted || saving || scenarioName.trim() === ""}
             onClick={() => void promote()}
           >
             Save
