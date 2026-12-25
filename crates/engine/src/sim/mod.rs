@@ -219,19 +219,20 @@ fn overlap_fraction(
 /// covers — so a four-month stub earns four months of growth rather than a
 /// full year of it.
 ///
-/// A whole period is returned untouched rather than raised to the power 1.0:
-/// the calendar-year grid is then bit-for-bit what it was before stub
-/// periods existed, which is what keeps the golden file still.
+/// A whole period's rate is not raised to the power 1.0: the calendar-year
+/// grid is then bit-for-bit what it was before stub periods existed, which
+/// is what keeps the golden file still.
 ///
-/// A rate at or below −100% — reachable only as a wild Monte Carlo draw —
-/// would leave a non-positive base, whose fractional power is `NaN`.
-/// Clamping reads it as a total loss, the only sane reading of it and a
-/// better one than the negative balance a whole period would produce.
+/// A rate below −100% — reachable only as a wild Monte Carlo draw — is read
+/// as a total loss, in a whole period and a stub alike (#231). An account
+/// can lose everything it holds and no more; past that the balance would go
+/// negative and keep compounding from there.
 fn compound(rate: f64, fraction: f64) -> f64 {
+    let rate = rate.max(-1.0);
     if fraction == 1.0 {
         return rate;
     }
-    (1.0 + rate).max(0.0).powf(fraction) - 1.0
+    (1.0 + rate).powf(fraction) - 1.0
 }
 
 fn growth_factor(rule: GrowthRule, prices: &PriceLevel, from: f64, years: f64) -> f64 {
