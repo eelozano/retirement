@@ -47,6 +47,12 @@
 //! - 20 CFR 404.338, 404.410 and 404.313(e)
 //! - SSA POMS RS 00615.301, .320 and .706 (widow(er)'s benefits)
 //!
+//! Verified against the Internal Revenue Bulletin on 2026-12-25:
+//! - IRS Rev. Proc. 2026-35 (2027 brackets, standard deduction, LTCG
+//!   breakpoints, additional deduction for the aged), IRB 2026-48
+//! - IRS Notice 2026-66 (2027 retirement plan limits), IRB 2026-48
+//! - IRS Rev. Proc. 2026-24 (2027 HSA limits), IRB 2026-25
+//!
 //! The state publications behind the state tax presets are listed in
 //! `state_tax.rs`.
 
@@ -60,8 +66,10 @@ mod social_security;
 mod state_tax;
 mod survivor;
 mod tax_figures_2026;
+mod tax_figures_2027;
 mod uniform_lifetime;
 mod worked_tax_years_2026;
+mod worked_tax_years_2027;
 
 /// Equality to the cent, which is as exact as any published figure is.
 #[track_caller]
