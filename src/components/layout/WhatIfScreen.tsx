@@ -75,11 +75,13 @@ const SETTLE_MS = 220;
 interface Draft {
   /** The scenario the knobs were applied to. */
   scenario: string | null;
+  /** The hypothetical it was asked about. */
+  asked: Plan | null;
   projection: Projection | null;
   error: string | null;
 }
 
-const NO_DRAFT: Draft = { scenario: null, projection: null, error: null };
+const NO_DRAFT: Draft = { scenario: null, asked: null, projection: null, error: null };
 
 /** The value once it has stopped changing for `ms`. */
 function useSettled<T>(value: T, ms: number): T {
@@ -172,8 +174,11 @@ export function WhatIfScreen() {
   // The last answer, and the scenario it was asked of: after a switch the one
   // before's must not stand beside this one's figures (#246).
   const [draft, setDraft] = useState<Draft>(NO_DRAFT);
-  const { projection: draftProjection, error: draftError } =
-    draft.scenario === plan?.id ? draft : NO_DRAFT;
+  const {
+    asked,
+    projection: draftProjection,
+    error: draftError,
+  } = draft.scenario === plan?.id ? draft : NO_DRAFT;
   const [projecting, setProjecting] = useState(false);
 
   const [showBand, setShowBand] = useState(false);
@@ -230,7 +235,13 @@ export function WhatIfScreen() {
     setProjecting(true);
     runProjection(draftPlan)
       .then((projection) => {
-        if (!cancelled) setDraft({ scenario: draftPlan.id, projection, error: null });
+        if (cancelled) return;
+        setDraft({
+          scenario: draftPlan.id,
+          asked: draftPlan,
+          projection,
+          error: null,
+        });
       })
       .catch((e: unknown) => {
         // The previous draft stays on screen behind the message. The sliders
@@ -241,6 +252,7 @@ export function WhatIfScreen() {
         if (cancelled) return;
         setDraft((last) => ({
           scenario: draftPlan.id,
+          asked: draftPlan,
           projection: last.scenario === draftPlan.id ? last.projection : null,
           error: String(e),
         }));
@@ -311,6 +323,10 @@ export function WhatIfScreen() {
     realDollars,
   );
   const draftDepletion = draftProjection ? computeDepletionYear(draftProjection) : null;
+
+  // Only what the engine has run can be saved. Until it answers for this draft,
+  // the answer at hand is about an earlier one.
+  const accepted = asked === draftPlan && draftError === null;
 
   const promote = async () => {
     setPromoting(true);
@@ -583,14 +599,15 @@ export function WhatIfScreen() {
           />
           <button
             type="button"
-            disabled={atRest || promoting || scenarioName.trim() === ""}
+            disabled={atRest || !accepted || promoting || scenarioName.trim() === ""}
             onClick={() => void promote()}
           >
             Save
           </button>
           <p className="knob-hint">
-            Copies {plan.name}, applies these changes to the copy, and switches to it. The
-            plan you started from is left exactly as it is.
+            {draftError
+              ? "Save is off: the engine won't run this combination. The reason is above the chart."
+              : `Copies ${plan.name}, applies these changes to the copy, and switches to it. The plan you started from is left exactly as it is.`}
           </p>
         </div>
       </section>

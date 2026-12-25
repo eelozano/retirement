@@ -247,8 +247,14 @@ export function setActivePlan(id: string): Promise<void> {
   return invoke<void>("set_active_plan", { id });
 }
 
-export function duplicatePlan(id: string, newName: string): Promise<Plan> {
-  return invoke<Plan>("duplicate_plan", { id, newName });
+/** A new scenario branched off `id`. With `changes`, that scenario's plan with
+ * other settings, the new one is written with those in one go. */
+export function duplicatePlan(
+  id: string,
+  newName: string,
+  changes?: Plan,
+): Promise<Plan> {
+  return invoke<Plan>("duplicate_plan", { id, newName, changes });
 }
 
 export function deletePlan(id: string): Promise<void> {
