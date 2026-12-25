@@ -1,7 +1,14 @@
 import { oneTimeName } from "../../lib/accountContribution";
 import { atOrAfter, isWorkingPeriod } from "../../lib/currentSpending";
-import { balanceDivisor, flowDivisor } from "../../lib/deflate";
+import {
+  balanceDivisor,
+  flowDivisor,
+  growthHelp,
+  growthLabel,
+  growthShown,
+} from "../../lib/deflate";
 import { phaseName, phaseTarget } from "../../lib/drawdown";
+import { unsignedZero } from "../../lib/format";
 import { yearBoundary } from "../../lib/yearBoundary";
 import type { MonteCarloResult } from "../../types/generated/MonteCarloResult";
 import type { PeriodSnapshot } from "../../types/generated/PeriodSnapshot";
@@ -440,11 +447,11 @@ export interface YearDetail {
   ages: PersonYear[];
   flows: FlowRow[];
   /**
-   * Market return for the year. Not a flow row: it never passes through
+   * Growth for the year, above inflation in today's dollars. Not a flow row: it never passes through
    * household cash, so it sits with net worth — the number it explains —
    * rather than in the middle of an equation it plays no part in.
    */
-  growth: { value: number; critical: boolean };
+  growth: { label: string; help: string; value: number; critical: boolean };
   /**
    * One-time contributions that landed this year, beside growth for the same
    * reason growth sits there: money from outside the plan never passes
@@ -512,6 +519,7 @@ export function yearDetail(
   // Flows deflate by the period-start factor, balances by the period-end one.
   const d = flowDivisor(s, realDollars);
   const dEnd = balanceDivisor(s, realDollars);
+  const growth = unsignedZero(growthShown(s, realDollars));
   const target = phaseTarget(plan, s.drawdown_phase);
 
   const withdrawals = Object.values(s.withdrawals).reduce<number>(
@@ -660,7 +668,12 @@ export function yearDetail(
     }),
     flows,
     phase: phaseName(plan, s.drawdown_phase),
-    growth: { value: s.growth / d, critical: s.growth < 0 },
+    growth: {
+      label: growthLabel(realDollars),
+      help: growthHelp(realDollars),
+      value: growth,
+      critical: growth < 0,
+    },
     moneyIn,
     leftOver,
     // While anyone is still earning, this is not money looking for a home —

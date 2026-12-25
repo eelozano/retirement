@@ -1,4 +1,5 @@
-import { balanceDivisor, flowDivisor } from "../../lib/deflate";
+import { balanceDivisor, flowDivisor, growthShown } from "../../lib/deflate";
+import type { PeriodSnapshot } from "../../types/generated/PeriodSnapshot";
 import type { Plan } from "../../types/generated/Plan";
 import type { Projection } from "../../types/generated/Projection";
 
@@ -6,9 +7,16 @@ import type { Projection } from "../../types/generated/Projection";
 // how much the market made on its own. Four figures per year, on two scales —
 // what went in and what grew *this* year, and the running totals of both.
 //
+// In both kinds of dollars, and in every year, the parts add up (#258):
+//
+//   opening balance + put in + growth − withdrawn = net worth
+//
+// so the running totals, less everything withdrawn, are net worth too.
+//
 // `PeriodSnapshot.growth` is the engine's own dollar figure for what `grow()`
 // added each period (#61) — nominal, and already reflecting every account's
-// compounding, so summing it needs no reconstruction. What went in is
+// compounding. In today's dollars growth is only what it added beyond
+// inflation; `growthShown` says why that is what closes the sum. What went in is
 // `contributions + employer_match + one_time_contributions`: the household's
 // own deposits, the employer's, and any lump sum from outside the plan — what
 // "money that arrived in the accounts" means, even though only the first of
@@ -19,22 +27,35 @@ import type { Projection } from "../../types/generated/Projection";
 // because the balance the household arrived with is doing the work — true,
 // and useless as a headline.
 //
-// Neither total is net of withdrawals, so after retirement they keep climbing
-// while the accounts are being spent down. `netWorth` is carried alongside for
-// exactly that reason: the gap that opens between it and the two totals is the
-// money that has left.
+// Neither total is net of withdrawals, so after retirement they stand above
+// the accounts being spent down. `netWorth` and `totalWithdrawn` are carried
+// alongside for exactly that reason: the gap that opens between net worth and
+// the two totals is the money that has left.
+//
+// Withdrawals here are net of what went straight back. A required
+// distribution the household didn't need is taken out of a pre-tax account and
+// invested again the same year: that is money moving between its own accounts,
+// neither spent nor newly put in. The year inspector and Cash flow show the
+// gross withdrawal, because there it is income the household had in hand. Tax
+// on the distribution did leave, and stays counted.
 
 export interface GrowthRow {
   year: number;
   /** Contributions, employer match and one-time contributions this year, in the
    * displayed basis. */
   added: number;
-  /** Market growth this year, in the displayed basis. */
+  /** Growth this year: above inflation in today's dollars, all of it in
+   * nominal ones. Below zero when prices rose faster. */
   growth: number;
+  /** Withdrawn this year, less what was put straight back, in the displayed
+   * basis. */
+  withdrawn: number;
   /** Running total of `added`, opened at the starting balance. */
   totalAdded: number;
   /** Running total of `growth`. */
   totalGrowth: number;
+  /** Running total of `withdrawn`. */
+  totalWithdrawn: number;
   /** End-of-year net worth, in the displayed basis. */
   netWorth: number;
 }
@@ -48,6 +69,24 @@ export function startingBalance(plan: Plan): number {
   return plan.accounts.reduce((sum, account) => sum + account.balance, 0);
 }
 
+/**
+ * How much of this period's required distribution went back into an account,
+ * nominal. The engine doesn't report it, but it is the only thing it leaves
+ * out: whatever else moved a balance is on the snapshot, so what the recorded
+ * figures don't explain of the change in net worth is money it reinvested.
+ */
+function putBack(s: PeriodSnapshot, openingNetWorth: number): number {
+  const recorded = moneyIn(s) + s.growth - grossWithdrawals(s);
+  const reinvested = s.net_worth - openingNetWorth - recorded;
+  return Math.max(0, Math.min(reinvested, s.required_distributions));
+}
+
+const moneyIn = (s: PeriodSnapshot) =>
+  s.contributions + s.employer_match + s.one_time_contributions;
+
+const grossWithdrawals = (s: PeriodSnapshot) =>
+  Object.values(s.withdrawals).reduce<number>((sum, v) => sum + (v ?? 0), 0);
+
 export function growthRows(
   projection: Projection,
   plan: Plan,
@@ -56,22 +95,28 @@ export function growthRows(
   // Each year's flows are deflated by that year's own deflator and *then*
   // accumulated, so a running total is the running sum of the bars above it
   // and never falls in a year nothing went in. Deflating the nominal running
-  // total instead — the stacked chart's convention, which needed the two
-  // series to add back to net worth — would do both.
-  let totalAdded = startingBalance(plan);
+  // total instead would do both.
+  let openingNetWorth = startingBalance(plan);
+  let totalAdded = openingNetWorth;
   let totalGrowth = 0;
+  let totalWithdrawn = 0;
   return projection.snapshots.map((s) => {
     const d = flowDivisor(s, realDollars);
-    const added = (s.contributions + s.employer_match + s.one_time_contributions) / d;
-    const growth = s.growth / d;
+    const added = moneyIn(s) / d;
+    const growth = growthShown(s, realDollars);
+    const withdrawn = (grossWithdrawals(s) - putBack(s, openingNetWorth)) / d;
+    openingNetWorth = s.net_worth;
     totalAdded += added;
     totalGrowth += growth;
+    totalWithdrawn += withdrawn;
     return {
       year: s.period_start.year,
       added,
       growth,
+      withdrawn,
       totalAdded,
       totalGrowth,
+      totalWithdrawn,
       netWorth: s.net_worth / balanceDivisor(s, realDollars),
     };
   });
@@ -82,7 +127,8 @@ export interface GrowthSummary {
   totalGrowth: number;
   /** Starting balance plus everything added, at the end of the projection. */
   totalAdded: number;
-  /** Dollars grown per dollar in, or null when nothing has gone in. */
+  /** Dollars grown per dollar in, or null when nothing has gone in. Below
+   * zero when the money in lost ground to inflation. */
   perDollar: number | null;
   /** First year the running growth total overtakes what went in, or null. */
   crossoverYear: number | null;

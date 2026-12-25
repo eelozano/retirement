@@ -163,8 +163,11 @@ describe("buildProjectionCsv", () => {
     const [growth, netWorth] = [cells[cells.length - 5], cells[cells.length - 4]];
     // Net worth is a year-end figure: 150000 / 1.08 (#146), rounded to cents.
     expect(Number(netWorth)).toBeCloseTo(150_000 / 1.08, 2);
-    // Growth is a flow: 8000 / 1.05.
-    expect(Number(growth)).toBeCloseTo(8_000 / 1.05, 2);
+    // Growth is what was earned above inflation (#258): the 142000 at work was
+    // worth 142000 / 1.05 at the start and 150000 / 1.08 at the end.
+    expect(Number(growth)).toBeCloseTo(150_000 / 1.08 - 142_000 / 1.05, 2);
+    expect(headerLine(csv)).toContain(",Growth above inflation,");
+    expect(headerLine(buildProjectionCsv(plan, projection, false))).toContain(",Growth,");
     // Neither deflator is itself deflated.
     expect(cells[cells.length - 2]).toBe("1.05");
     expect(cells[cells.length - 1]).toBe("1.08");

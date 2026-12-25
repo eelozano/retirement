@@ -10,7 +10,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { currency, currencyCompact } from "../../lib/format";
+import { growthLabel } from "../../lib/deflate";
+import { currency, currencyCompact, unsignedZero } from "../../lib/format";
 import type { Plan } from "../../types/generated/Plan";
 import type { GrowthRow } from "./growthData";
 
@@ -26,7 +27,11 @@ import type { GrowthRow } from "./growthData";
 // Net worth rides the lower panel as a thin neutral line. It is not one of the
 // four figures the chart is about; it is there so the gap that opens between
 // it and the totals — the money withdrawn and spent — is visible without a
-// fifth series.
+// fifth series. The tooltip gives that gap its figure, so the parts can be
+// added up.
+//
+// In today's dollars growth is what was earned above inflation (#258), so its
+// bars can point down and its total can fall.
 
 // Both panels must agree on where the plotting area starts, or the years stop
 // lining up between them.
@@ -38,17 +43,23 @@ const ADDED = "var(--series-1)";
 const GROWTH = "var(--series-3)";
 const NET_WORTH = "var(--text-primary)";
 
-const ROWS = [
-  { key: "added", label: "Put in this year", color: ADDED },
-  { key: "growth", label: "Grew this year", color: GROWTH },
-  { key: "totalAdded", label: "Total put in", color: ADDED },
-  { key: "totalGrowth", label: "Total growth", color: GROWTH },
-] as const;
+const rowsShown = (realDollars: boolean) =>
+  [
+    { key: "added", label: "Put in this year", color: ADDED },
+    {
+      key: "growth",
+      label: realDollars ? "Grew above inflation" : "Grew this year",
+      color: GROWTH,
+    },
+    { key: "totalAdded", label: "Total put in", color: ADDED },
+    { key: "totalGrowth", label: "Total growth", color: GROWTH },
+  ] as const;
 
 function GrowthTooltip(props: {
   active?: boolean;
   label?: string | number;
   payload?: { payload?: GrowthRow }[];
+  realDollars: boolean;
   /**
    * Whether this panel is the one under the pointer. `syncId` shares the
    * hovered year between the two charts, which is the point — but it shares
@@ -61,14 +72,19 @@ function GrowthTooltip(props: {
   return (
     <div className="chart-tooltip">
       <div className="chart-tooltip-label">{props.label}</div>
-      {ROWS.map((s) => (
+      {rowsShown(props.realDollars).map((s) => (
         <div className="chart-tooltip-row" key={s.key}>
           <span className="line-key" style={{ background: s.color }} />
           <span className="series-name">{s.label}</span>
-          <strong>{currency(row[s.key])}</strong>
+          <strong>{currency(unsignedZero(row[s.key]))}</strong>
         </div>
       ))}
       <div className="chart-tooltip-row chart-tooltip-aside">
+        <span className="line-key" />
+        <span className="series-name">Total withdrawn</span>
+        <strong>{currency(unsignedZero(row.totalWithdrawn))}</strong>
+      </div>
+      <div className="chart-tooltip-row">
         <span className="line-key" style={{ background: NET_WORTH, opacity: 0.35 }} />
         <span className="series-name">Net worth</span>
         <strong>{currency(row.netWorth)}</strong>
@@ -100,7 +116,11 @@ function retirementLines(plan: Plan, labelled: boolean) {
   ));
 }
 
-export function GrowthChart(props: { rows: GrowthRow[]; plan: Plan }) {
+export function GrowthChart(props: {
+  rows: GrowthRow[];
+  plan: Plan;
+  realDollars: boolean;
+}) {
   const [hovered, setHovered] = useState<"years" | "totals" | null>(null);
   const axis = {
     tick: { fill: "var(--muted)", fontSize: 11 },
@@ -116,7 +136,7 @@ export function GrowthChart(props: { rows: GrowthRow[]; plan: Plan }) {
         </span>
         <span>
           <span className="legend-key" style={{ background: GROWTH }} />
-          Market growth
+          {growthLabel(props.realDollars)}
         </span>
         <span>
           <span className="legend-rule" />
@@ -144,7 +164,12 @@ export function GrowthChart(props: { rows: GrowthRow[]; plan: Plan }) {
               {...axis}
             />
             <Tooltip
-              content={<GrowthTooltip hovered={hovered === "years"} />}
+              content={
+                <GrowthTooltip
+                  hovered={hovered === "years"}
+                  realDollars={props.realDollars}
+                />
+              }
               cursor={{ fill: "var(--surface-3)", opacity: 0.6 }}
             />
             {retirementLines(props.plan, true)}
@@ -176,7 +201,12 @@ export function GrowthChart(props: { rows: GrowthRow[]; plan: Plan }) {
               {...axis}
             />
             <Tooltip
-              content={<GrowthTooltip hovered={hovered === "totals"} />}
+              content={
+                <GrowthTooltip
+                  hovered={hovered === "totals"}
+                  realDollars={props.realDollars}
+                />
+              }
               cursor={{ stroke: "var(--axis)", strokeWidth: 1 }}
             />
             {retirementLines(props.plan, false)}

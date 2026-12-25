@@ -96,7 +96,8 @@ contributions.](docs/screenshots/cash-flow-sankey.png)
 
 **Growth.** How much of the plan is money you put in and how much is the
 market's, per year and as a running total — and the year compounding overtakes
-your own contributions.
+your own contributions. In today's dollars it counts only growth above
+inflation.
 
 ![The Growth screen: tiles for the year market growth overtakes what you put
 in, growth at plan end and growth per dollar, above a per-year bar chart and a
@@ -757,7 +758,8 @@ The fixtures under `fixtures/demo/` are generated from
 `src-tauri/tests/demo_fixtures.rs`, which also asserts they still parse,
 validate, and simulate — so a schema change fails CI rather than quietly
 rotting them. It also writes `fixtures/demo/screens/`, the engine's output the
-screen smoke tests render. Regenerate after an intentional change:
+screen smoke tests render, and `fixtures/demo/growth-cases.json`, which the
+growth tests add up. Regenerate after an intentional change:
 
 ```bash
 UPDATE_FIXTURES=1 cargo test -p retirement --test demo_fixtures

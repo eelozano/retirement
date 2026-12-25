@@ -1,5 +1,6 @@
 import type { Plan } from "../types/generated/Plan";
 import type { Projection } from "../types/generated/Projection";
+import { growthLabel, growthShown } from "./deflate";
 import { phaseName } from "./drawdown";
 import { dateStamp, sanitizedPlanName } from "./exportFilename";
 import { MAGI_LABEL } from "./names";
@@ -35,7 +36,9 @@ function money(nominal: number, deflator: number, realDollars: boolean): number 
  * displayed basis, plus both deflators so the other basis is always
  * recoverable from the file alone. Balances and net worth are end-of-period
  * figures and are divided by the end factor; every flow by the start factor
- * (#146) — which is why there are two columns and not one. The basis is also
+ * (#146) — which is why there are two columns and not one. Growth in today's
+ * dollars is what was earned above inflation, as on screen (#258), so its
+ * column is named for it. The basis is also
  * named in a metadata block up top — filename and header row are both easy
  * to lose track of once a file has been saved, forwarded, or opened in
  * something else.
@@ -76,7 +79,7 @@ export function buildProjectionCsv(
     "Surplus",
     ...plan.accounts.map((a) => `${a.name} withdrawal`),
     "Withdrawal phase",
-    "Growth",
+    realDollars ? growthLabel(true) : "Growth",
     "Net worth",
     MAGI_LABEL,
     "Deflator (start of year)",
@@ -105,7 +108,7 @@ export function buildProjectionCsv(
       m(s.surplus),
       ...plan.accounts.map((a) => m(s.withdrawals[a.id] ?? 0)),
       phaseName(plan, s.drawdown_phase) ?? "",
-      m(s.growth),
+      money(growthShown(s, realDollars), 1, false),
       balance(s.net_worth),
       m(s.magi),
       s.deflator,
