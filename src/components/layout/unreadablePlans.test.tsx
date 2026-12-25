@@ -119,7 +119,7 @@ beforeEach(() => {
   vi.mocked(api.getMonteCarloLimits).mockResolvedValue({
     min_paths: 100,
     max_paths: 100_000,
-    auto_run_max_paths: 5000,
+    auto_run_max_paths: 10_000,
   });
 });
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { exportTextFile } from "../../lib/api";
 import { buildProjectionCsv, projectionCsvFilename } from "../../lib/csvExport";
+import { exportBlock, NO_FIGURES } from "../../lib/exportGuard";
 import { usePlanStore } from "../../store/planStore";
 import { Modal } from "./Modal";
 
@@ -15,22 +16,27 @@ export function ReportMenu(props: {
   onOpenReport: () => void;
 }) {
   const plan = usePlanStore((s) => s.plan);
-  const projection = usePlanStore((s) => s.projection);
-  const cannotProject = usePlanStore((s) => s.projectionError !== null);
-  const realDollars = usePlanStore((s) => s.realDollars);
+  // Why the figures can't be exported right now, or null. Read from the store
+  // again when the file is made, too: the menu may be drawn from older figures.
+  const blocked = usePlanStore((s) => exportBlock(s));
 
   const [exporting, setExporting] = useState(false);
   const [exportedTo, setExportedTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleExportCsv = async () => {
-    if (!plan || !projection) return;
+    const now = usePlanStore.getState();
+    const reason = exportBlock(now);
+    if (reason || !now.plan || !now.projection) {
+      setError(reason ?? NO_FIGURES);
+      return;
+    }
     setExporting(true);
     setError(null);
     setExportedTo(null);
     try {
-      const csv = buildProjectionCsv(plan, projection, realDollars);
-      const name = projectionCsvFilename(plan, realDollars);
+      const csv = buildProjectionCsv(now.plan, now.projection, now.realDollars);
+      const name = projectionCsvFilename(now.plan, now.realDollars);
       const dest = await exportTextFile(name, csv);
       if (dest) setExportedTo(dest);
     } catch (e) {
@@ -51,23 +57,19 @@ export function ReportMenu(props: {
         Get this projection's numbers out of the app — as a spreadsheet, or as a printable
         document with the assumptions and charts behind them.
       </p>
-      {cannotProject && (
-        <p className="storage-badge">
-          This scenario can't be projected, so there is nothing to export.
-        </p>
-      )}
+      {plan && blocked && <p className="storage-badge">{blocked}</p>}
       <div className="storage-actions">
         <button
           type="button"
           onClick={handleExportCsv}
-          disabled={exporting || !plan || !projection}
+          disabled={exporting || !plan || blocked !== null}
         >
           {exporting ? "Exporting…" : "Export CSV…"}
         </button>
         <button
           type="button"
           onClick={props.onOpenReport}
-          disabled={!plan || !projection}
+          disabled={!plan || blocked !== null}
         >
           Open printable report
         </button>

@@ -234,12 +234,13 @@ pub const MAX_MONTE_CARLO_PATHS: u32 = 100_000;
 /// this an edit marks the last result stale and the user runs when ready.
 ///
 /// A constant rather than a measured budget, deliberately — predictable
-/// beats adaptive for a threshold the UI has to explain. 5,000 paths is
-/// ~70 ms in release against the seed plan, and a superseded run is
+/// beats adaptive for a threshold the UI has to explain. 10,000 paths is
+/// ~140 ms in release against the seed plan, and a superseded run is
 /// cancelled rather than left to finish, so the cost of a burst of edits is
-/// one run after the last keystroke. The default path count sits exactly
-/// here, so a fresh install stays always-on.
-pub const AUTO_RUN_MAX_MONTE_CARLO_PATHS: u32 = 5_000;
+/// one run after the last keystroke. A screen that runs several plans counts
+/// the paths of all of them, so at twice the default path count a fresh
+/// install stays always-on, comparing two plans included.
+pub const AUTO_RUN_MAX_MONTE_CARLO_PATHS: u32 = 10_000;
 
 /// Minimum: below this the success rate is too coarse to mean anything.
 pub const MIN_MONTE_CARLO_PATHS: u32 = 100;

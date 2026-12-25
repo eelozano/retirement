@@ -465,6 +465,11 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
                       <AmountInput
                         ariaLabel={`${rate.label} new amount`}
                         value={answer.typed}
+                        // Typing picks "It is now", so giving up on it goes
+                        // back to whichever answer stood before.
+                        remember={() => () =>
+                          setAnswer(rate.key, { mode: answer.mode, typed: answer.typed })
+                        }
                         onChange={(v) => setAnswer(rate.key, { mode: "new", typed: v })}
                       />
                     </fieldset>

@@ -184,7 +184,8 @@ retirement/
 │   │   ├── settings.rs        # settings.json; RETIREMENT_DATA_DIR
 │   │   ├── migrate.rs         # copy-forward migrations
 │   │   ├── released_files.rs  # test only: what released files project to
-│   │   └── pdf.rs             # macOS: headless paginated PDF of the report
+│   │   ├── pdf.rs             # macOS: headless paginated PDF of the report
+│   │   └── pdf_file.rs        # where it prints to, and how that reaches the chosen name
 │   ├── tests/demo_fixtures.rs # generates and checks fixtures/demo/
 │   └── tauri.conf.json
 ├── src/
@@ -1359,7 +1360,7 @@ A Monte Carlo run is `simulate` over `n_paths` values of `path_id`, in parallel 
 
 `RunControl` is the engine's whole interface to a run in flight: a progress counter of completed paths and a cancel flag, both plain atomics, so the engine stays free of IPC. The adapter samples the counter on a timer and sends it down a Tauri channel, and starting a run cancels the one before it.
 
-The path count is a user setting in `settings.json` (Settings → Simulation): 5,000 by default, clamped to 100–100,000. Up to 5,000 paths the frontend re-runs after every edit; above that an edit marks the last result stale and the user runs on demand (#91). `run_monte_carlos` measures one or more plans at the **same config, seed included** — common random numbers, so the difference between two success rates is far less noisy than either rate's own margin. It is the only Monte Carlo command: the Plan screen sends a batch of one, and the Scenarios table and the What-if sandbox send several. A batch's plans run one after another, sharing one `RunControl`, so batch progress is one climbing number. The frontend's seed starts at 1 and is never persisted, so the same saved plan shows the same success rate on every launch; Re-roll draws a new one.
+The path count is a user setting in `settings.json` (Settings → Simulation): 5,000 by default, clamped to 100–100,000. Up to 10,000 paths the frontend re-runs after every edit; above that an edit marks the last result stale and the user runs on demand (#91). `run_monte_carlos` measures one or more plans at the **same config, seed included** — common random numbers, so the difference between two success rates is far less noisy than either rate's own margin. It is the only Monte Carlo command: the Plan screen sends a batch of one, and the Scenarios table and the What-if sandbox send several. A batch's plans run one after another, sharing one `RunControl`, so batch progress is one climbing number. The frontend's seed starts at 1 and is never persisted, so the same saved plan shows the same success rate on every launch; Re-roll draws a new one.
 
 
 ### Historical backtest (`sim/historical.rs`)
@@ -1448,6 +1449,7 @@ Every command is registered in `generate_handler!` in `src-tauri/src/lib.rs`. A 
 - **Quitting.** `watch_quit(on_quit)` hands over the channel that asks the frontend to quit, and `answer_quit(quit)` is its answer (`quit.rs`; section 6).
 - **Storage.** `get_storage_info()`, `choose_storage_dir()` (a native folder picker), `set_storage_dir(path)` (opening the plans there, or copying the current ones if there are none; it returns which; with `get_storage_info`, one of the two commands that work while the folder is missing) and `reveal_storage_dir()`.
 - **Export.** `export_plans()` writes a timestamped backup to a folder the user picks: a copy of `plans/` with `tax-figures.yaml` beside it, laid out as a storage folder, so choosing it under "Change location…" opens it and makes it the folder in use (#300). Until everything is in it, the backup is named `… (unfinished)` and holds `UNFINISHED BACKUP.txt`; a failed export removes it, the marker last, and only a folder that export created. `export_text_file(suggested_name, contents)` is the CSV export's write side; the formatting lives on the frontend, which knows the display basis. `export_report_pdf(suggested_name)` (macOS only, `pdf.rs`) drives WKWebView's print pipeline headlessly — `@media print` in `App.css` decides what is isolated, how it is coloured and how it paginates — because there is no cross-platform print-to-file API. Two things WebKit does shape those rules: it washes out grey text and drops backgrounds unless `print-color-adjust: exact` asks it not to (#270), and it ignores `break-inside` on the children of a flex column, so the report prints as blocks (#274). It also never repeats a table's column headings on later pages, even for a bare table.
+  `pdf_file.rs` handles the file (#305). The print engine writes a temporary file beside the chosen name, created before anything is printed, so a folder that can't be written to is reported at once; a locked or read-only file there is refused, since a move would replace it anyway. The print job reports nothing back, and with the disk nearly full it stops short while macOS calls it a success, so the file is moved to the chosen name only once it starts and ends as a whole PDF. A save that fails leaves an old PDF as it was and removes the temporary file.
 
 ---
 

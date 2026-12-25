@@ -214,11 +214,11 @@ describe("run ids", () => {
 });
 
 describe("the auto-run threshold", () => {
-  const limits = { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 5000 };
+  const limits = { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 10_000 };
 
   it("runs unprompted at the ceiling and asks above it", () => {
-    expect(withinAutoRun(5000, limits)).toBe(true);
-    expect(withinAutoRun(5001, limits)).toBe(false);
+    expect(withinAutoRun(10_000, limits)).toBe(true);
+    expect(withinAutoRun(10_001, limits)).toBe(false);
   });
 
   it("treats every run as automatic until the limits have been read", () => {

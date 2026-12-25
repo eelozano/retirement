@@ -37,7 +37,8 @@ export function BoundaryDetail(props: {
         step={1}
         min={0}
         max={120}
-        onChange={(next) => onChange({ AtAge: [person, Math.round(next)] })}
+        accepts="whole"
+        onChange={(next) => onChange({ AtAge: [person, next] })}
       />
     );
   }

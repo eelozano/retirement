@@ -110,6 +110,7 @@ export function SocialSecurityFields(props: {
             step={1}
             min={60}
             max={70}
+            accepts="whole"
             onChange={(years) =>
               updatePlan((d) => {
                 const own = d.social_security[i].full_retirement_age;
@@ -123,6 +124,7 @@ export function SocialSecurityFields(props: {
             step={1}
             min={0}
             max={11}
+            accepts="whole"
             onChange={(months) =>
               updatePlan((d) => {
                 const own = d.social_security[i].full_retirement_age;

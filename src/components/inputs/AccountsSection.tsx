@@ -147,6 +147,15 @@ export function AccountsSection() {
   const selected = accounts.find((a) => a.id === selectedId) ?? accounts[0] ?? null;
   const selectedIndex = selected ? accounts.findIndex((a) => a.id === selected.id) : -1;
   const rule55Info = selected ? rule55Hint(plan, selected) : null;
+  // The basis box shows 0 for none entered, and giving up on an edit must
+  // leave none entered rather than a 0.
+  const rememberBasis = () => {
+    const before = selected?.cost_basis ?? null;
+    return () =>
+      updatePlan((d) => {
+        d.accounts[selectedIndex].cost_basis = before;
+      });
+  };
 
   // The household's own reading of this account's last balance, not the
   // plan's start date — a partially refreshed household can have accounts
@@ -356,6 +365,7 @@ export function AccountsSection() {
             <NumberField
               label="Cost basis ($)"
               value={selected.cost_basis ?? 0}
+              remember={rememberBasis}
               onChange={(basis) =>
                 updatePlan((d) => {
                   d.accounts[selectedIndex].cost_basis = basis;
@@ -367,6 +377,7 @@ export function AccountsSection() {
             <NumberField
               label="Contributions to date ($)"
               value={selected.cost_basis ?? 0}
+              remember={rememberBasis}
               tooltip="What you've put in, not what it has grown to. Before 59½ contributions come back tax- and penalty-free while earnings pay income tax and the 10% penalty, so this decides what the account can bridge. Left at 0, the whole balance counts as earnings."
               onChange={(contributions) =>
                 updatePlan((d) => {

@@ -7,13 +7,7 @@ import {
   SelectField,
   TextField,
 } from "./fields";
-import {
-  applyLifespan,
-  colaRate,
-  lifespanOf,
-  lifespanOptions,
-  monthlyBenefit,
-} from "./pension";
+import { applyLifespan, colaRate, lifespanOf, lifespanOptions } from "./pension";
 import type { UpdatePlan } from "./shared";
 import {
   boundaryDateHint,
@@ -53,11 +47,12 @@ export function PensionCard(props: {
       <NumberField
         label="Monthly benefit ($)"
         hint="The check at its first payment, as your pension statement quotes it."
-        value={monthlyBenefit(stream)}
+        value={stream.annual_amount}
+        monthly
         step={50}
-        onChange={(monthly) =>
+        onChange={(annual) =>
           updatePlan((d) => {
-            d.streams[i].annual_amount = monthly * 12;
+            d.streams[i].annual_amount = annual;
           })
         }
       />

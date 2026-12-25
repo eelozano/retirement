@@ -1,4 +1,3 @@
-import { perMonth } from "../../lib/format";
 import type { CashFlowStream } from "../../types/generated/CashFlowStream";
 import type { GrowthRule } from "../../types/generated/GrowthRule";
 import type { Plan } from "../../types/generated/Plan";
@@ -9,11 +8,6 @@ import { boundaryPhrase } from "./streamBoundary";
 // life it runs for — and these write them onto the stream fields the engine
 // already runs. Kept apart from the component so the mappings are testable
 // without rendering it.
-
-/** The monthly check, to the cent, for an amount stored per year. */
-export function monthlyBenefit(stream: CashFlowStream): number {
-  return perMonth(stream.annual_amount);
-}
 
 /**
  * The COLA rate a pension grows at, or `null` for none. A saved `Inflation`
