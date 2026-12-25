@@ -89,16 +89,21 @@ describe("two households with the same scenario ids", () => {
     expect(store().plan?.id).toBe("smiths/base-plan");
   });
 
-  it("lists and compares both, with one of them current", async () => {
+  it("lists both, and compares only the current one's household (#266)", async () => {
+    for (const key of KEYS) {
+      const id = key.replace("base-plan", "early");
+      disk.set(id, { ...structuredClone(demo.plan), id, name: "Early" });
+    }
+    usePlanStore.setState({ scenarios: await api.listPlans() });
     render(<ScenariosScreen />);
 
     expect(screen.getAllByText("Current")).toHaveLength(1);
     const theirs = screen.getByText("The parents").parentElement as HTMLElement;
-    expect(within(theirs).getByRole("button", { name: "Switch" })).toBeEnabled();
+    expect(within(theirs).getAllByRole("button", { name: "Switch" })).toHaveLength(2);
     await waitFor(() =>
       expect(
         vi.mocked(api.runProjections).mock.lastCall?.[0].map((plan) => plan.id),
-      ).toEqual(["smiths/base-plan", "parents/base-plan"]),
+      ).toEqual(["smiths/base-plan", "smiths/early"]),
     );
   });
 });

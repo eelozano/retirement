@@ -33,7 +33,9 @@ export function ComparisonView() {
   const taxFigures = usePlanStore((s) => s.taxFiguresRevision);
   const household = usePlanStore((s) => s.householdRevision);
 
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // What was ticked, and in which household: only that household's scenarios
+  // are offered, so a selection made in another one says nothing here.
+  const [selection, setSelection] = useState<{ household: string; ids: string[] }>();
   const [results, setResults] = useState<ScenarioResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,25 +54,37 @@ export function ComparisonView() {
   // new scenario can take a deleted one's.
   const keyFor = (r: ScenarioResult) => resultInputs(r.plan);
 
+  // Scenarios are comparable because they share one household's people and
+  // balances, so only the open one's household is offered (#266). The open
+  // scenario is off the list for a moment while it is being deleted, and then
+  // nothing is offered: what was last ticked may be another household's.
+  const householdId = scenarios.find((s) => s.id === activeId)?.household_id;
+  const offered = scenarios.filter((s) => s.household_id === householdId);
+  const selectedIds =
+    selection && selection.household === householdId ? selection.ids : [];
+
   // Default to the active scenario plus as many others as fit the cap —
-  // set once when scenarios first arrive, not on every list refresh, so a
-  // rename or a duplicate made elsewhere doesn't silently change what's
-  // selected here.
+  // set once per household, not on every list refresh, so a rename or a
+  // duplicate made elsewhere doesn't silently change what's selected here.
   useEffect(() => {
-    if (!activePlan || scenarios.length === 0 || selectedIds.length > 0) return;
-    const others = scenarios.map((s) => s.id).filter((id) => id !== activePlan.id);
-    setSelectedIds([activePlan.id, ...others].slice(0, MAX_COMPARE));
-  }, [activePlan, scenarios, selectedIds]);
+    if (!activeId || !householdId || offered.length < 2 || selectedIds.length > 0) {
+      return;
+    }
+    const others = offered.map((s) => s.id).filter((id) => id !== activeId);
+    setSelection({
+      household: householdId,
+      ids: [activeId, ...others].slice(0, MAX_COMPARE),
+    });
+  }, [activeId, householdId, offered, selectedIds]);
 
   // `selectedIds` is what was ticked; `compared` is what of it still exists.
   // Keyed by the joined ids so a list refresh that changes nothing doesn't
-  // rerun every projection.
-  const scenarioKey = scenarios.map((s) => s.id).join("\n");
-  const comparedKey = activeId
-    ? comparedIds(selectedIds, scenarioKey ? scenarioKey.split("\n") : [], activeId).join(
-        "\n",
-      )
-    : "";
+  // rerun every projection. A lone scenario has nothing to be compared with.
+  const offeredKey = offered.map((s) => s.id).join("\n");
+  const comparedKey =
+    activeId && offered.length > 1
+      ? comparedIds(selectedIds, offeredKey.split("\n"), activeId).join("\n")
+      : "";
   const compared = useMemo(
     () => (comparedKey ? comparedKey.split("\n") : []),
     [comparedKey],
@@ -116,10 +130,14 @@ export function ComparisonView() {
     };
   }, [activeInputs, compared, taxFigures, household]);
 
-  // The open scenario's name as it is now: renaming it loads nothing again.
-  const named = results.map((r) =>
-    activePlan && r.id === activePlan.id ? { ...r, name: activePlan.name } : r,
-  );
+  // Only what is still compared: after a switch of household the last one's
+  // figures are still held until the new ones land. The open scenario's name
+  // is as it is now, since renaming it loads nothing again.
+  const named = results
+    .filter((r) => compared.includes(r.id))
+    .map((r) =>
+      activePlan && r.id === activePlan.id ? { ...r, name: activePlan.name } : r,
+    );
   const projectable = named.filter((r) => r.projection);
 
   // Monte Carlo runs only once the deterministic table is on screen: the
@@ -135,15 +153,15 @@ export function ComparisonView() {
     return scenario ? batch.result(keyFor(scenario)) : null;
   };
 
-  if (!activePlan) return null;
+  if (!activePlan || !householdId || offered.length < 2) return null;
 
   const toggle = (id: string, checked: boolean) => {
     if (checked) {
       if (!compared.includes(id) && compared.length < MAX_COMPARE) {
-        setSelectedIds([...compared, id]);
+        setSelection({ household: householdId, ids: [...compared, id] });
       }
     } else {
-      setSelectedIds(compared.filter((x) => x !== id));
+      setSelection({ household: householdId, ids: compared.filter((x) => x !== id) });
     }
   };
 
@@ -162,6 +180,7 @@ export function ComparisonView() {
     ok.map((r) => ({
       id: r.id,
       name: r.name,
+      people: r.plan.people,
       projection: r.projection!,
       monteCarlo: monteCarloFor(r.id),
     })),
@@ -173,12 +192,19 @@ export function ComparisonView() {
 
   return (
     <section className="card compare-view">
-      <h2>Compare scenarios</h2>
+      <div className="card-head">
+        <h2>Compare scenarios</h2>
+        {/* The chart and table are both in these; worded as on the other
+            screens, since the switch is long scrolled past (#309). */}
+        <span className="card-note">
+          {realDollars ? "today's dollars · deflated" : "nominal dollars"}
+        </span>
+      </div>
       <p className="compare-hint">
         {baseFailed
           ? `${activePlan.name} is the base, but it can't be projected, so the others have nothing to be measured against.`
           : `${activePlan.name} is the base — other scenarios are shown relative to it.`}
-        {scenarios.length > MAX_COMPARE && ` Up to ${MAX_COMPARE} at a time.`}
+        {offered.length > MAX_COMPARE && ` Up to ${MAX_COMPARE} at a time.`}
       </p>
       {/* Every scenario compared here is a projection of the same household's
           balances (#110) — a record of what the numbers were computed from,
@@ -187,7 +213,7 @@ export function ComparisonView() {
         Balances as of {yearMonth(activePlan.sim_config.start)}
       </p>
       <div className="compare-picker">
-        {scenarios.map((s) => {
+        {offered.map((s) => {
           const checked = compared.includes(s.id);
           const isBase = s.id === activePlan.id;
           return (

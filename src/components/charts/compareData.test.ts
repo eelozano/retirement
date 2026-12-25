@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MonteCarloResult } from "../../types/generated/MonteCarloResult";
 import type { PeriodPercentiles } from "../../types/generated/PeriodPercentiles";
 import type { PeriodSnapshot } from "../../types/generated/PeriodSnapshot";
+import type { Person } from "../../types/generated/Person";
 import type { Projection } from "../../types/generated/Projection";
 import {
   comparedIds,
@@ -181,8 +182,14 @@ describe("comparisonSummary", () => {
 
     const summary = comparisonSummary(
       [
-        { id: "variant", name: "Variant", projection: variant, monteCarlo: null },
-        { id: "base", name: "Base", projection: base, monteCarlo: null },
+        {
+          id: "variant",
+          name: "Variant",
+          people: [],
+          projection: variant,
+          monteCarlo: null,
+        },
+        { id: "base", name: "Base", people: [], projection: base, monteCarlo: null },
       ],
       "base",
       false,
@@ -207,7 +214,15 @@ describe("comparisonSummary", () => {
       snapshot({ period_start: { year: 2025, month: 1 }, net_worth: 300 }),
     ]);
     const [row] = comparisonSummary(
-      [{ id: "variant", name: "Variant", projection: only, monteCarlo: null }],
+      [
+        {
+          id: "variant",
+          name: "Variant",
+          people: [],
+          projection: only,
+          monteCarlo: null,
+        },
+      ],
       "base",
       false,
     );
@@ -229,8 +244,20 @@ describe("comparisonSummary", () => {
 
     const summary = comparisonSummary(
       [
-        { id: "solvent", name: "Solvent", projection: solvent, monteCarlo: null },
-        { id: "depleted", name: "Depleted", projection: depleted, monteCarlo: null },
+        {
+          id: "solvent",
+          name: "Solvent",
+          people: [],
+          projection: solvent,
+          monteCarlo: null,
+        },
+        {
+          id: "depleted",
+          name: "Depleted",
+          people: [],
+          projection: depleted,
+          monteCarlo: null,
+        },
       ],
       "solvent",
       false,
@@ -238,6 +265,164 @@ describe("comparisonSummary", () => {
 
     expect(summary.find((s) => s.id === "solvent")!.depletionYear).toBeNull();
     expect(summary.find((s) => s.id === "depleted")!.depletionYear).toBe(2026);
+  });
+});
+
+describe("comparisonSummary — the year compared (#265)", () => {
+  /** A plan ending in a given month, with its net worth at the end of each
+   * year from 2025. */
+  const plan = (year: number, month: number, ...worth: number[]) => ({
+    people: [
+      { birth: { year: 1980, month }, life_expectancy_age: year - 1980 } as Person,
+    ],
+    projection: projection(
+      worth.map((net_worth, i) =>
+        snapshot({ period_start: { year: 2025 + i, month: 1 }, net_worth }),
+      ),
+    ),
+  });
+  const summarize = (
+    scenarios: Record<string, Pick<ReturnType<typeof plan>, "people" | "projection">>,
+    realDollars = false,
+  ) =>
+    Object.fromEntries(
+      comparisonSummary(
+        Object.entries(scenarios).map(([id, p]) => ({
+          id,
+          name: id,
+          ...p,
+          monteCarlo: null,
+        })),
+        "base",
+        realDollars,
+      ).map((row) => [row.id, row]),
+    );
+
+  it("keeps the last year, part or not, when both plans end in one month", () => {
+    const rows = summarize({
+      base: plan(2027, 9, 100, 200, 300),
+      other: plan(2027, 9, 100, 210, 330),
+    });
+    expect(rows.other).toMatchObject({
+      comparedYear: 2027,
+      comparedAs: "end",
+      deltaVsBase: 30,
+    });
+    expect(rows.base).toMatchObject({ endYear: 2027, finalNetWorth: 300 });
+  });
+
+  it("takes the last year both cover in full when they end in different years", () => {
+    const rows = summarize({
+      base: plan(2027, 9, 100, 200, 300),
+      longer: plan(2028, 9, 100, 210, 330, 900),
+      shorter: plan(2026, 9, 100, 180),
+    });
+    expect(rows.longer).toMatchObject({
+      endYear: 2028,
+      finalNetWorth: 900,
+      comparedYear: 2026,
+      comparedAs: "fullYear",
+      deltaVsBase: 10,
+    });
+    expect(rows.shorter).toMatchObject({
+      endYear: 2026,
+      finalNetWorth: 180,
+      comparedYear: 2025,
+      comparedAs: "fullYear",
+      deltaVsBase: 0,
+    });
+  });
+
+  it("does the same for two months of one year", () => {
+    const rows = summarize({
+      base: plan(2027, 9, 100, 200, 300),
+      later: plan(2027, 11, 100, 210, 330),
+    });
+    expect(rows.later).toMatchObject({
+      comparedYear: 2026,
+      comparedAs: "fullYear",
+      deltaVsBase: 10,
+    });
+  });
+
+  it("counts a year as full only for a plan ending after its December", () => {
+    const longer = plan(2029, 6, 100, 200, 300, 400, 500);
+    // The end month isn't counted: a January end has all of the year before,
+    // and a December end hasn't all of its own.
+    expect(
+      summarize({ base: plan(2028, 1, 100, 200, 300, 400), longer }).longer,
+    ).toMatchObject({ comparedYear: 2027 });
+    expect(
+      summarize({ base: plan(2027, 12, 100, 200, 300), longer }).longer,
+    ).toMatchObject({ comparedYear: 2026 });
+  });
+
+  it("counts the first year, begun mid-year by both, as one they cover", () => {
+    const midYear = (year: number, month: number, ...worth: number[]) => {
+      const made = plan(year, month, ...worth);
+      const first = made.projection.snapshots[0];
+      if (first) first.period_start.month = 7;
+      return made;
+    };
+    const rows = summarize({
+      base: midYear(2026, 3, 100, 200),
+      longer: midYear(2027, 3, 130, 250, 300),
+    });
+    expect(rows.longer).toMatchObject({
+      comparedYear: 2025,
+      comparedAs: "fullYear",
+      deltaVsBase: 30,
+    });
+  });
+
+  it("falls back to the last shared year when none is covered in full", () => {
+    const rows = summarize({
+      base: plan(2025, 9, 100),
+      longer: plan(2026, 9, 140, 300),
+    });
+    expect(rows.longer).toMatchObject({
+      comparedYear: 2025,
+      comparedAs: "partYear",
+      deltaVsBase: 40,
+    });
+  });
+
+  it("deflates both sides by their own factors at the year compared", () => {
+    const at = (year: number, net_worth: number, deflator_end: number) =>
+      snapshot({ period_start: { year, month: 1 }, net_worth, deflator_end });
+    const rows = summarize(
+      {
+        base: {
+          ...plan(2026, 9),
+          projection: projection([at(2025, 200, 2), at(2026, 1, 1)]),
+        },
+        longer: {
+          ...plan(2027, 9),
+          projection: projection([at(2025, 600, 4), at(2026, 999, 8)]),
+        },
+      },
+      true,
+    );
+    expect(rows.longer?.deltaVsBase).toBe(50);
+  });
+
+  it("measures nothing, not $0, with no year in common", () => {
+    const rows = summarize({ base: plan(2025, 1), other: plan(2027, 9, 500) });
+    expect(rows.other).toMatchObject({
+      deltaVsBase: null,
+      comparedYear: null,
+      comparedAs: null,
+    });
+    expect(rows.base).toMatchObject({ finalNetWorth: null, endYear: null });
+  });
+
+  it("names no year when there is no base", () => {
+    const rows = summarize({ other: plan(2027, 9, 500) });
+    expect(rows.other).toMatchObject({
+      deltaVsBase: null,
+      comparedYear: null,
+      comparedAs: null,
+    });
   });
 });
 
@@ -252,6 +437,7 @@ describe("comparisonSummary — Monte Carlo columns", () => {
         {
           id: "base",
           name: "Base",
+          people: [],
           projection: flat,
           monteCarlo: monteCarlo(0.9, 1000, [
             percentiles({ period_start: { year: 2025, month: 1 }, p10: 40 }),
@@ -282,7 +468,15 @@ describe("comparisonSummary — Monte Carlo columns", () => {
       }),
     ]);
     const [row] = comparisonSummary(
-      [{ id: "base", name: "Base", projection: flat, monteCarlo: withInflation }],
+      [
+        {
+          id: "base",
+          name: "Base",
+          people: [],
+          projection: flat,
+          monteCarlo: withInflation,
+        },
+      ],
       "base",
       true,
     );
@@ -295,10 +489,17 @@ describe("comparisonSummary — Monte Carlo columns", () => {
         {
           id: "variant",
           name: "Variant",
+          people: [],
           projection: flat,
           monteCarlo: monteCarlo(0.94, 1000),
         },
-        { id: "base", name: "Base", projection: flat, monteCarlo: monteCarlo(0.9, 1000) },
+        {
+          id: "base",
+          name: "Base",
+          people: [],
+          projection: flat,
+          monteCarlo: monteCarlo(0.9, 1000),
+        },
       ],
       "base",
       false,
@@ -313,7 +514,7 @@ describe("comparisonSummary — Monte Carlo columns", () => {
 
   it("leaves every Monte Carlo field null when a scenario has no result", () => {
     const [row] = comparisonSummary(
-      [{ id: "base", name: "Base", projection: flat, monteCarlo: null }],
+      [{ id: "base", name: "Base", people: [], projection: flat, monteCarlo: null }],
       "base",
       false,
     );
@@ -332,10 +533,11 @@ describe("comparisonSummary — Monte Carlo columns", () => {
         {
           id: "variant",
           name: "Variant",
+          people: [],
           projection: flat,
           monteCarlo: monteCarlo(0.94, 1000),
         },
-        { id: "base", name: "Base", projection: flat, monteCarlo: null },
+        { id: "base", name: "Base", people: [], projection: flat, monteCarlo: null },
       ],
       "base",
       false,

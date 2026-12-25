@@ -23,6 +23,7 @@ tauri-plugin-dialog = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = "0.10"
+ts-rs = { workspace = true }
 time = "0.3"
 
 # PDF export drives WKWebView's native print pipeline directly (see pdf.rs) —

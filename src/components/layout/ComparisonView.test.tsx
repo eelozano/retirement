@@ -20,6 +20,7 @@ import { ComparisonView } from "./ComparisonView";
 const base = {
   id: "base-plan",
   name: "Base plan",
+  people: [],
   sim_config: { start: { year: 2026, month: 1 } },
 } as unknown as Plan;
 const other = { ...base, id: "other-plan", name: "Other plan" } as Plan;
@@ -136,5 +137,167 @@ describe("the Monte Carlo batch", () => {
     unmount();
 
     expect(api.cancelMonteCarlo).toHaveBeenCalledWith(runId);
+  });
+});
+
+/** The names offered in the picker, in order. */
+function offered(): string[] {
+  return screen
+    .queryAllByRole("checkbox")
+    .map((box) => box.closest("label")?.textContent ?? "")
+    .filter((label) => !label.includes("percentile"));
+}
+
+/** The checkbox of one scenario in the picker. */
+const tick = (name: string) => screen.getByRole("checkbox", { name });
+
+describe("scenarios of one household (#266)", () => {
+  const mine = [
+    planSummary("base-plan", "Base plan"),
+    planSummary("other-plan", "Other plan"),
+    planSummary("third-plan", "Third plan"),
+  ];
+  const theirs = [
+    planSummary("their-base", "Their base", { household_id: "theirs" }),
+    planSummary("their-other", "Their other", { household_id: "theirs" }),
+  ];
+  const named = (id: string) => ({
+    ...base,
+    id,
+    name: [...mine, ...theirs].find((s) => s.id === id)?.name ?? id,
+  });
+
+  beforeEach(() => {
+    vi.mocked(api.loadPlanNamed).mockImplementation(async (id) => named(id));
+    vi.mocked(api.runProjections).mockImplementation(async (plans) =>
+      plans.map(() => ({ Ok: projection })),
+    );
+    usePlanStore.setState({ scenarios: [...mine, ...theirs] });
+  });
+
+  const lastProjected = () =>
+    vi.mocked(api.runProjections).mock.lastCall?.[0].map((p) => p.id);
+
+  it("lists and selects only the open scenario's household", async () => {
+    render(<ComparisonView />);
+    await settle();
+
+    expect(offered()).toEqual(["Base plan", "Other plan", "Third plan"]);
+    expect(lastProjected()).toEqual(["base-plan", "other-plan", "third-plan"]);
+    expect(screen.queryByText("Their base")).toBeNull();
+  });
+
+  it("starts again from the household switched to", async () => {
+    render(<ComparisonView />);
+    await settle();
+    fireEvent.click(tick("Third plan"));
+    await settle();
+
+    await act(async () => {
+      usePlanStore.setState({ plan: named("their-base") });
+    });
+    await settle();
+
+    expect(offered()).toEqual(["Their base", "Their other"]);
+    expect(tick("Their other")).toBeChecked();
+    expect(lastProjected()).toEqual(["their-base", "their-other"]);
+    expect(screen.queryByRole("cell", { name: /Other plan/ })).toBeNull();
+  });
+
+  it("never shows another household's rows while the new ones load", async () => {
+    render(<ComparisonView />);
+    await settle();
+    expect(screen.getByRole("cell", { name: /Other plan/ })).toBeTruthy();
+
+    vi.mocked(api.runProjections).mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      usePlanStore.setState({ plan: named("their-base") });
+    });
+
+    expect(screen.queryByRole("cell", { name: /Other plan/ })).toBeNull();
+    expect(screen.queryByRole("cell", { name: /Third plan/ })).toBeNull();
+  });
+
+  it("keeps the rest of the selection when a selected scenario is deleted", async () => {
+    render(<ComparisonView />);
+    await settle();
+    fireEvent.click(tick("Third plan"));
+    await settle();
+
+    await act(async () => {
+      usePlanStore.setState({ scenarios: [mine[0], mine[2], ...theirs] });
+    });
+    await settle();
+
+    expect(offered()).toEqual(["Base plan", "Third plan"]);
+    expect(tick("Third plan")).not.toBeChecked();
+  });
+
+  it("keeps the selection while the open scenario is being deleted", async () => {
+    render(<ComparisonView />);
+    await settle();
+    fireEvent.click(tick("Other plan"));
+    await settle();
+
+    // The store lists what is left first, and opens the next one after.
+    await act(async () => {
+      usePlanStore.setState({ scenarios: [mine[1], mine[2], ...theirs] });
+    });
+    await settle();
+    await act(async () => {
+      usePlanStore.setState({ plan: named("other-plan") });
+    });
+    await settle();
+
+    expect(tick("Third plan")).toBeChecked();
+    expect(offered()).toEqual(["Other plan", "Third plan"]);
+  });
+
+  it("isn't there while the only scenario of a household is deleted", async () => {
+    usePlanStore.setState({ scenarios: [...mine, theirs[0]] });
+    const { container } = render(<ComparisonView />);
+    await settle();
+    await act(async () => {
+      usePlanStore.setState({ plan: named("their-base") });
+    });
+    await settle();
+    expect(container).toBeEmptyDOMElement();
+    vi.mocked(api.runProjections).mockClear();
+
+    // The store lists what is left first, and opens the next one after.
+    await act(async () => {
+      usePlanStore.setState({ scenarios: mine });
+    });
+    await settle();
+
+    expect(container).toBeEmptyDOMElement();
+    expect(api.runProjections).not.toHaveBeenCalled();
+  });
+
+  it("isn't there for a household with one scenario", async () => {
+    usePlanStore.setState({ scenarios: [mine[0], ...theirs] });
+    const { container } = render(<ComparisonView />);
+    await settle();
+
+    expect(container).toBeEmptyDOMElement();
+    expect(api.runProjections).not.toHaveBeenCalled();
+    expect(api.runMonteCarlos).not.toHaveBeenCalled();
+  });
+});
+
+describe("the dollar basis (#309)", () => {
+  const besideTitle = () =>
+    screen.getByRole("heading", { name: "Compare scenarios" }).parentElement;
+
+  it("is named beside the title, and follows the switch", async () => {
+    render(<ComparisonView />);
+    await settle();
+    expect(besideTitle()).toHaveTextContent("nominal dollars");
+
+    await act(async () => {
+      usePlanStore.setState({ realDollars: true });
+    });
+    expect(besideTitle()).toHaveTextContent("today's dollars · deflated");
+    expect(besideTitle()).not.toHaveTextContent("nominal");
   });
 });

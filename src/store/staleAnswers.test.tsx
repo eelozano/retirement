@@ -183,7 +183,8 @@ const money = (millions: number) => currencyCompact(millions * 1_000_000);
 /** A results-table row: scenario, net worth at plan end, and success rate. */
 function row(name: string) {
   const cells = screen.getByRole("row", { name: new RegExp(`^${name}`) }).children;
-  return [cells[1]?.textContent, cells[5]?.textContent];
+  // The first piece of the net worth cell is the figure; its year follows.
+  return [cells[1]?.firstChild?.textContent, cells[5]?.textContent];
 }
 
 beforeEach(() => {
