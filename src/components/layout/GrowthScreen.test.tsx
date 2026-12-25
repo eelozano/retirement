@@ -74,10 +74,36 @@ describe("the Growth screen", () => {
 
   it("reads as a loss when they grow slower than prices", () => {
     const headline = show(true, ...invented("grows-slower-than-inflation"));
-    expect(headline).toHaveTextContent("grow more slowly than prices rise");
+    expect(headline).toHaveTextContent("don't keep up with prices");
     // "-$9K" or "-$9.0K": the spelling depends on the Node version's ICU.
     expect(headline).toHaveTextContent(/-\$9(\.0)?K/);
     expect(headline).toHaveTextContent("-$0.50");
+  });
+
+  it("says nothing about prices when they lose money in nominal dollars", () => {
+    const losing = demo.projection.snapshots.map((s) => ({
+      ...s,
+      growth: -Math.abs(s.growth),
+    }));
+    const headline = show(false, demo.plan, { ...demo.projection, snapshots: losing });
+    expect(headline).toHaveTextContent("Never");
+    expect(headline).toHaveTextContent("Your accounts lose money over the projection");
+  });
+
+  it("claims only what is true by the overtaking year, not for good", () => {
+    // A large inheritance in the last year puts growth behind again.
+    const snapshots = demo.projection.snapshots.map((s, i, all) =>
+      i === all.length - 1
+        ? {
+            ...s,
+            one_time_contributions: 1e8,
+            net_worth: s.net_worth + 1e8,
+          }
+        : s,
+    );
+    const headline = show(false, demo.plan, { ...demo.projection, snapshots });
+    expect(headline).toHaveTextContent("2042");
+    expect(headline).toHaveTextContent("had put in by then");
   });
 });
 

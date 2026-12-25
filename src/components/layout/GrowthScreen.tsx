@@ -30,7 +30,9 @@ export function GrowthScreen() {
 
   const neverNote =
     summary.totalGrowth < 0
-      ? "Your accounts grow more slowly than prices rise, so what you put in loses value."
+      ? realDollars
+        ? "Your accounts don't keep up with prices, so what you put in loses value."
+        : "Your accounts lose money over the projection, so growth never catches up."
       : realDollars
         ? "What you put in stays ahead of growth above inflation for the whole projection."
         : "What you put in stays ahead of compounding for the whole projection.";
@@ -50,8 +52,8 @@ export function GrowthScreen() {
             <div className="tile-sub">
               {summary.crossoverYear !== null
                 ? realDollars
-                  ? "The first year growth has added more, after inflation, than you and your employer ever did."
-                  : "The first year compounding has added more than you and your employer ever did."
+                  ? "The first year growth has added more, after inflation, than you and your employer had put in by then."
+                  : "The first year compounding has added more than you and your employer had put in by then."
                 : neverNote}
             </div>
           </div>

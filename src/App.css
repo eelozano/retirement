@@ -875,6 +875,10 @@ body {
   line-height: 1.4;
   text-align: left;
   white-space: normal;
+  /* A bubble is a sentence, whatever label it hangs from: a tile label is in
+     spaced capitals, and the bubble would inherit both. */
+  text-transform: none;
+  letter-spacing: normal;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
