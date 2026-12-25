@@ -85,6 +85,49 @@ describe("when withdrawals never overtake income", () => {
   });
 });
 
+describe("when the plan runs out of money", () => {
+  const { year } = demo.projection.snapshots[6].period_start;
+  const runsOut = `Runs out of money in ${year}.`;
+
+  /** Accounts empty from the seventh year, after which nothing is withdrawn
+   * and so income is never overtaken. */
+  function emptied(projection: Projection): Projection {
+    projection.warnings = [{ DepletedFunds: { period: 6 } }];
+    for (const s of projection.snapshots.slice(6)) s.withdrawals = {};
+    return projection;
+  }
+
+  it("says so on the Plan screen, in the status band's year", () => {
+    show(emptied(incomeAlwaysAhead()));
+
+    const card = planCard();
+
+    expect(card).toHaveTextContent(runsOut);
+    expect(card).not.toHaveTextContent("Income stays ahead");
+    expect(
+      screen.getByText(`Runs out of money in ${year} at average returns.`),
+    ).toBeInTheDocument();
+  });
+
+  it("says so on the Cash flow screen", () => {
+    show(emptied(incomeAlwaysAhead()));
+
+    const tiles = headline();
+
+    expect(tiles).toHaveTextContent(runsOut);
+    expect(tiles).not.toHaveTextContent("Income stays ahead");
+  });
+
+  it("says so on both when nothing was ever withdrawn", () => {
+    const projection = emptied(incomeAlwaysAhead());
+    for (const s of projection.snapshots) s.withdrawals = {};
+    show(projection);
+
+    expect(planCard()).toHaveTextContent(runsOut);
+    expect(headline()).toHaveTextContent(runsOut);
+  });
+});
+
 describe("the Plan screen's outflow", () => {
   it("is everything the year details list as money out", () => {
     const projection = structuredClone(demo.projection);

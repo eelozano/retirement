@@ -102,18 +102,23 @@ export function PlanScreen(props: {
   const summary = cashFlowSummary(flows);
   const atCrossover = flows.find((f) => f.year === summary.crossoverYear);
   // Withdrawals that never overtake income still happen, so the third number
-  // is then the largest of them (#260).
+  // is then the largest of them (#260). Emptied accounts pay out nothing,
+  // which is not income staying ahead: a plan that runs out says so.
+  const runsOut =
+    depletionYear !== null ? `Runs out of money in ${depletionYear}.` : null;
   const drawn = atCrossover
     ? { label: `Withdrawals ${atCrossover.year}`, value: atCrossover.withdrawals }
     : summary.peakWithdrawalYear !== null
       ? {
           label: `Largest withdrawal ${summary.peakWithdrawalYear}`,
           value: summary.peakWithdrawal,
-          note: summary.withdrawalsPassedIncome
-            ? "Income stays ahead, RMDs aside."
-            : "Income stays ahead.",
+          note:
+            runsOut ??
+            (summary.withdrawalsPassedIncome
+              ? "Income stays ahead, RMDs aside."
+              : "Income stays ahead."),
         }
-      : { label: "Withdrawals", value: 0 };
+      : { label: "Withdrawals", value: 0, note: runsOut };
   const cashPeek = [
     {
       label: `Income ${firstFlow?.year ?? ""}`,
@@ -306,8 +311,7 @@ export function PlanScreen(props: {
               <span className="entry-card-text">
                 <span className="entry-card-title">Cash flow</span>
                 <span className="entry-card-sub">
-                  Where money comes from and where it goes — and how that inverts at
-                  retirement.
+                  Where money comes from and where it goes, year by year.
                 </span>
               </span>
               <span className="card-spacer" />
@@ -318,7 +322,9 @@ export function PlanScreen(props: {
                     <span className="entry-card-value" style={{ color: c.color }}>
                       {currencyCompact(c.value)}
                     </span>
-                    {"note" in c && <span className="entry-card-note">{c.note}</span>}
+                    {"note" in c && c.note && (
+                      <span className="entry-card-note">{c.note}</span>
+                    )}
                   </span>
                 ))}
               </span>
