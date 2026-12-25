@@ -9,7 +9,7 @@ import { usePlanStore } from "../../store/planStore";
 import type { FilingStatus } from "../../types/generated/FilingStatus";
 import type { Plan } from "../../types/generated/Plan";
 import type { StateCode } from "../../types/generated/StateCode";
-import { unofferedAccount } from "./accountContribution";
+import { takesOutsideMoney, unofferedAccount } from "./accountContribution";
 import { BoundaryDetail } from "./BoundaryDetail";
 import {
   CheckboxField,
@@ -134,28 +134,24 @@ const SWEEP_OPTIONS = (plan: Plan) => [
 
 /**
  * Where the sweep and any RMD remainder land, offered as the plan's taxable
- * accounts plus a sentinel for "unset" — `reinvest_into: null`, which means
- * the first taxable account in plan order (#58). All taxable accounts are
- * offered, not just the account owner's: today, receiving reinvested cash
- * has no owner-specific consequence the way RMD age or contribution limits
- * do.
+ * and savings accounts plus a sentinel for "unset" — `reinvest_into: null`,
+ * which means the first of either kind in plan order (#58), as the engine's
+ * `reinvest_target` resolves it (#251). Everyone's accounts are offered:
+ * receiving reinvested cash has no owner-specific consequence the way RMD
+ * age or contribution limits do.
  */
 const DEFAULT_DESTINATION = "Default";
 
 const REINVEST_OPTIONS = (plan: Plan) => {
-  const taxable = plan.accounts.filter((a) => a.kind === "Taxable");
-  const firstName = taxable[0]?.name || "the first taxable account";
-  // The engine pays into a savings account too. One is not offered, but it is
-  // named when a plan file chose it.
-  const savings = plan.accounts.filter(
-    (a) => a.kind === "Savings" && a.id === plan.assumptions.reinvest_into,
-  );
+  const accounts = plan.accounts.filter(takesOutsideMoney);
+  const first = accounts[0];
+  const firstName = first ? first.name || "Untitled account" : "none yet";
   return [
-    { value: DEFAULT_DESTINATION, label: `First taxable account (${firstName})` },
-    ...[...taxable, ...savings].map((a) => ({
-      value: a.id,
-      label: a.name || "Untitled account",
-    })),
+    {
+      value: DEFAULT_DESTINATION,
+      label: `First taxable or savings account (${firstName})`,
+    },
+    ...accounts.map((a) => ({ value: a.id, label: a.name || "Untitled account" })),
   ];
 };
 
@@ -233,8 +229,15 @@ export function AssumptionsSection() {
           )}
           onChange={(state: StateCode) =>
             updatePlan((d) => {
-              // Prefill from the preset for this filing status; the brackets
-              // below stay fully editable afterward regardless of this pick.
+              // "Other / custom" keeps the figures already there: the person
+              // is adjusting them, and a preset's schedule would erase them
+              // (#255). Any other state prefills from its preset for this
+              // filing status. The brackets below stay fully editable either
+              // way.
+              if (state === "Other") {
+                d.assumptions.state_tax = { ...d.assumptions.state_tax, state };
+                return;
+              }
               const preset = presets?.state_tax_presets[state];
               d.assumptions.state_tax = preset
                 ? presetFor(preset, d.assumptions.filing_status)
@@ -280,7 +283,7 @@ export function AssumptionsSection() {
         )}
         <SelectField
           label="Reinvest leftover cash into"
-          tooltip="Where swept surplus and the after-tax remainder of a required minimum distribution land. Left at the default, it's the first taxable account in plan order — whichever happens to be listed first. With more than one taxable account, naming one directly keeps that from being an accident: which account it is changes how the money grows and what later withdrawals cost in tax."
+          tooltip="Where swept surplus and the after-tax remainder of a required minimum distribution land. Left at the default, it's the first taxable or savings account in plan order — whichever happens to be listed first. With more than one, naming one directly keeps that from being an accident: which account it is changes how the money grows and what later withdrawals cost in tax."
           value={reinvestChoice}
           options={REINVEST_OPTIONS(plan)}
           otherLabel={unofferedAccount(plan, reinvestChoice)}

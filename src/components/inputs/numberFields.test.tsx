@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoJson from "../../../fixtures/demo/screens/demo-base.json";
@@ -295,6 +295,25 @@ describe("a half-typed or erased number", () => {
     expect(box).toHaveValue(0);
     const roth = store().plan?.accounts.find((a) => a.id === "jordan-roth-ira");
     expect(roth?.cost_basis).toBeNull();
+  });
+
+  it("leaves a pension's COLA following inflation when one is typed and erased", async () => {
+    // Only a hand-edited file can say this; the box shows the plan's rate.
+    store().updatePlan((draft) => {
+      const found = draft.streams.find((s) => s.id === "pension");
+      if (found) found.growth = "Inflation";
+    });
+    render(<PeopleSection />);
+    const clicks = user();
+    // Not the Social Security box of the same name.
+    const card = screen.getByText("State pension", { selector: "legend" }).parentElement;
+    const box = within(card as HTMLElement).getByLabelText("COLA (%)");
+    await clicks.clear(box);
+    await clicks.type(box, "2");
+    await clicks.clear(box);
+
+    const pension = store().plan?.streams.find((s) => s.id === "pension");
+    expect(pension?.growth).toBe("Inflation");
   });
 
   it("puts a pension's yearly figure back, not twelve of its rounded month", async () => {

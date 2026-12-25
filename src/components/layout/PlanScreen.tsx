@@ -8,6 +8,7 @@ import { chartRows, seriesDefs } from "../charts/chartData";
 import { DataTable } from "../charts/DataTable";
 import { HeadlineTiles } from "../charts/HeadlineTiles";
 import { fanRows } from "../charts/monteCarloData";
+import { NetWorthLegend } from "../charts/NetWorthLegend";
 import { mergeFan, ProjectionChart } from "../charts/ProjectionChart";
 import {
   DETERMINISTIC_LINE_NOTE,
@@ -238,40 +239,7 @@ export function PlanScreen(props: {
                       : "Monte Carlo percentile band hidden."}
                   </span>
                 </div>
-                <div className="chart-legend">
-                  {series.map((s) => (
-                    <span className="legend-item" key={s.key}>
-                      <span className="row-swatch" style={{ background: s.color }} />
-                      {s.label}
-                    </span>
-                  ))}
-                  <span className="legend-item">
-                    <span className="legend-rule" />
-                    Net worth
-                  </span>
-                  {bandOn && (
-                    <>
-                      <span className="legend-item">
-                        <span
-                          className="legend-swatch"
-                          style={{ background: "var(--band)" }}
-                        />
-                        10th–90th percentile
-                      </span>
-                      <span className="legend-item">
-                        <span
-                          className="legend-swatch"
-                          style={{ background: "var(--band-inner)" }}
-                        />
-                        25th–75th percentile
-                      </span>
-                      <span className="legend-item">
-                        <span className="legend-rule legend-rule-dashed" />
-                        Median (p50)
-                      </span>
-                    </>
-                  )}
-                </div>
+                <NetWorthLegend series={series} showBand={bandOn} />
                 <ProjectionChart
                   rows={chartData}
                   series={series}

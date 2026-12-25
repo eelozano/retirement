@@ -21,10 +21,11 @@ import {
  * list it lives in is entirely determined by `owner`, set by the caller when
  * the stream is created; this component never edits it.
  *
- * The survivor share is offered only where it can do anything: an owned
- * stream, in a household with someone to outlive that owner, that is still
- * running when they die — which rules out the salaries that make up most
- * owned streams, since they stop at retirement.
+ * A new survivor share is offered on an owned stream, in a household with
+ * someone to outlive that owner, whose end can be at their death or later —
+ * which keeps it off the salaries that make up most owned streams, since
+ * they stop at retirement. A share that is already set is always shown: the
+ * engine pays it from the death whatever the end says (#252).
  */
 export function StreamCard(props: {
   plan: Plan;
@@ -34,12 +35,12 @@ export function StreamCard(props: {
 }) {
   const { plan, streamIndex: i, updatePlan } = props;
   const stream = plan.streams[i];
-  // A stream that has already stopped by its owner's death has no share to
-  // pass on: "ends at retirement" is the common case, and the degenerate
-  // "ends at plan start" the other.
   const runsUntilItsOwnerDies =
     stream.end === "PlanEnd" ||
     (typeof stream.end === "object" && ("Date" in stream.end || "AtDeath" in stream.end));
+  const offersSurvivorShare =
+    stream.survivor_percentage !== null ||
+    (stream.owner !== null && plan.people.length > 1 && runsUntilItsOwnerDies);
 
   return (
     <fieldset>
@@ -132,11 +133,11 @@ export function StreamCard(props: {
           })
         }
       />
-      {stream.owner !== null && plan.people.length > 1 && runsUntilItsOwnerDies && (
+      {offersSurvivorShare && (
         <>
           <CheckboxField
             label="Continues for a survivor"
-            tooltip="For a pension or annuity with a survivor benefit. The full amount stops at this stream's owner's death — whatever its end date says — and the share below carries on for whoever outlives them."
+            tooltip="For a pension or annuity with a survivor benefit. The full amount never runs past this stream's owner's death. The share below is paid from that death, or from the stream's start if that is later, to the end of the plan, even when the stream had ended before the death."
             checked={stream.survivor_percentage !== null}
             onChange={(checked) =>
               updatePlan((d) => {

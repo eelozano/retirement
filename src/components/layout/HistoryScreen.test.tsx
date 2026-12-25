@@ -263,3 +263,167 @@ describe("the History screen", () => {
     expect(ledger.textContent).toContain("−10.0%");
   });
 });
+
+/** Holds each start year's replay until the test answers it, so answers can
+ * land in any order. Call `replays` gives the requests in the order made. */
+function deferReplays() {
+  const replays: { year: number; answer: () => void; fail: (why: string) => void }[] = [];
+  vi.mocked(api.runBacktestCohort).mockImplementation(
+    (_plan, year) =>
+      new Promise((resolve, reject) => {
+        replays.push({
+          year,
+          answer: () => resolve(detail(year)),
+          fail: (why) => reject(why),
+        });
+      }),
+  );
+  return replays;
+}
+
+const ledger = (year: number) =>
+  screen.queryByRole("region", { name: `Starting in ${year}` });
+const next = () => screen.getByRole("button", { name: "Next start year" });
+const exportButton = () => screen.getByRole("button", { name: "Export CSV" });
+
+/** History open on 1966, its ledger in. */
+async function open1966() {
+  const replays = deferReplays();
+  render(<HistoryScreen />);
+  await settle();
+  replays[0]?.answer();
+  await settle();
+  return replays;
+}
+
+describe("changing the start year (#273)", () => {
+  it("keeps the old ledger, dimmed and under its own year, until the new one arrives", async () => {
+    const replays = await open1966();
+    const card = ledger(1966);
+    fireEvent.click(next());
+    await settle();
+
+    expect(ledger(1966)).toBe(card);
+    expect(card).toHaveClass("refreshing");
+    expect(card).toHaveTextContent("Still showing 1966 while 1967 is replayed");
+    expect(ledger(1967)).toBeNull();
+    expect(screen.queryByText(/Loading/)).toBeNull();
+    expect(exportButton()).toBeDisabled();
+    // The arrows step from the year picked, not the one still on screen.
+    expect(next()).toHaveTextContent("1968 →");
+
+    await act(async () => replays[1]?.answer());
+    // The same element, so nothing was swapped out and the scroll stays put.
+    expect(ledger(1967)).toBe(card);
+    expect(card).not.toHaveClass("refreshing");
+    expect(exportButton()).toBeEnabled();
+    await act(async () => fireEvent.click(exportButton()));
+    expect(vi.mocked(api.exportTextFile).mock.calls[0]?.[0]).toContain("-history-1967-");
+  });
+
+  it("shows the year picked last when answers arrive out of order", async () => {
+    const replays = await open1966();
+    fireEvent.click(next());
+    await settle();
+    fireEvent.click(next());
+    await settle();
+
+    await act(async () => replays[2]?.answer());
+    expect(ledger(1968)).not.toBeNull();
+    await act(async () => replays[1]?.answer());
+    expect(ledger(1968)).not.toBeNull();
+    expect(ledger(1967)).toBeNull();
+    expect(exportButton()).toBeEnabled();
+  });
+
+  it("keeps the old ledger, says why and blocks the CSV when the new year fails", async () => {
+    const replays = await open1966();
+    fireEvent.click(next());
+    await settle();
+    await act(async () => replays[1]?.fail("The data ran out."));
+
+    expect(ledger(1966)).toHaveClass("refreshing");
+    expect(ledger(1966)).toHaveTextContent("1967 couldn't be replayed");
+    expect(screen.getByRole("alert")).toHaveTextContent("The data ran out.");
+    expect(exportButton()).toBeDisabled();
+
+    fireEvent.click(next());
+    await settle();
+    await act(async () => replays[2]?.answer());
+    expect(ledger(1968)).not.toHaveClass("refreshing");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops an answer for the plan as it was before an edit", async () => {
+    const replays = await open1966();
+    fireEvent.click(next());
+    await settle();
+    act(() => usePlanStore.setState({ projection: { ...projection } }));
+    await settle();
+
+    await act(async () => replays[1]?.answer());
+    expect(ledger(1967)).toBeNull();
+    expect(exportButton()).toBeDisabled();
+    await act(async () => replays[2]?.answer());
+    expect(ledger(1967)).not.toBeNull();
+    expect(exportButton()).toBeEnabled();
+  });
+
+  it("never leaves another scenario's ledger on screen", async () => {
+    const replays = await open1966();
+    act(() =>
+      usePlanStore.setState({
+        plan: { ...plan, id: "other-plan" },
+        projection: { ...projection },
+      }),
+    );
+    await settle();
+    expect(ledger(1966)).toBeNull();
+    expect(screen.getByText("Loading 1966…")).toBeTruthy();
+    await act(async () => replays[1]?.answer());
+    expect(ledger(1966)).not.toBeNull();
+  });
+});
+
+describe("a failed History export (#301)", () => {
+  async function exportOnce() {
+    await act(async () => fireEvent.click(exportButton()));
+  }
+
+  it("shows the reason and drops the earlier saved note", async () => {
+    await open1966();
+    vi.mocked(api.exportTextFile).mockResolvedValueOnce("/exports/a.csv");
+    await exportOnce();
+    expect(screen.getByText("Saved to /exports/a.csv")).toBeTruthy();
+
+    vi.mocked(api.exportTextFile).mockRejectedValueOnce("Permission denied");
+    await exportOnce();
+    expect(screen.getByRole("alert")).toHaveTextContent("Permission denied");
+    expect(screen.queryByText(/Saved to/)).toBeNull();
+  });
+
+  it("says nothing when the dialog is cancelled, after an error too", async () => {
+    await open1966();
+    vi.mocked(api.exportTextFile).mockRejectedValueOnce("Disk full");
+    await exportOnce();
+    vi.mocked(api.exportTextFile).mockResolvedValueOnce(null);
+    await exportOnce();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/Saved to/)).toBeNull();
+  });
+});
+
+describe("History's Monte Carlo figure while a rerun is in flight", () => {
+  it("is marked as from before the latest change until the run lands", async () => {
+    render(<HistoryScreen />);
+    await settle();
+    act(() =>
+      usePlanStore.setState({ monteCarloRun: { runId: 1, completed: 1, total: 2 } }),
+    );
+    expect(
+      screen.getByText("Monte Carlo: 41% (from before the latest change)"),
+    ).toBeTruthy();
+    act(() => usePlanStore.setState({ monteCarloRun: null }));
+    expect(screen.getByText("Monte Carlo: 41%")).toBeTruthy();
+  });
+});

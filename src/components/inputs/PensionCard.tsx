@@ -96,6 +96,14 @@ export function PensionCard(props: {
               d.streams[i].growth = { Fixed: rate };
             })
           }
+          // "Follows inflation" shows as a rate here, and isn't one.
+          remember={() => {
+            const { growth } = stream;
+            return () =>
+              updatePlan((d) => {
+                d.streams[i].growth = growth;
+              });
+          }}
         />
       )}
       <SelectField

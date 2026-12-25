@@ -32,14 +32,24 @@ export const REPLAYING =
 export const REPLAY_FAILED =
   "This start year couldn't be replayed, so there is nothing to export.";
 
-/** Why a start year's ledger can't be written: its replay is running again, or
- * the last one failed. The figures held meanwhile are the previous replay's
- * (#275). */
+/** Why a start year's ledger can't be written: the year picked is not the one
+ * on screen, or its replay is running again, or the last one failed. The
+ * figures held meanwhile are an earlier replay's (#273, #275). */
 export function replayBlock(replay: {
   loading: boolean;
   error: string | null;
+  /** The start year on screen, and the one picked. */
+  shown: number;
+  wanted: number;
 }): string | null {
-  if (replay.error !== null) return REPLAY_FAILED;
-  if (replay.loading) return REPLAYING;
-  return null;
+  const { shown, wanted } = replay;
+  if (replay.error !== null) {
+    return shown === wanted
+      ? REPLAY_FAILED
+      : `${wanted} couldn't be replayed, so this is still ${shown}. There is nothing to export.`;
+  }
+  if (shown !== wanted) {
+    return `Still showing ${shown} while ${wanted} is replayed. Export is available once it is ready.`;
+  }
+  return replay.loading ? REPLAYING : null;
 }

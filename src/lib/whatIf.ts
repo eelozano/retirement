@@ -9,9 +9,10 @@ import { SS_TRUST_FUND_DEPLETION_YEAR } from "./socialSecurity";
 // Deliberately a plain function over a `Plan`, with no store, no IPC and no
 // persistence: the sandbox's one invariant is that a hypothetical never
 // reaches disk, and the cheapest way to keep it is for the code that builds
-// one to have no way of writing anything. `WhatIfScreen` holds the overrides
-// in component state and feeds the draft to `runProjection`; the only path
-// from here to a file is `promoteToScenario`, which the user asks for by name.
+// one to have no way of writing anything. The overrides are held in memory
+// (`store/whatIfStore.ts`) and `WhatIfScreen` feeds the draft to
+// `runProjection`; the only path from here to a file is `promoteToScenario`,
+// which the user asks for by name.
 
 /** How far each knob can travel. Ranges, not validity: the retirement and
  * longevity knobs are clamped further per plan (see the bounds functions
@@ -300,6 +301,71 @@ export function lifeExpectancyShiftBounds(plan: Plan): ShiftBounds {
   }
 
   return { min: Math.min(0, min), max: MAX_LIFE_SHIFT_YEARS };
+}
+
+export interface WhatIfFit {
+  overrides: WhatIfOverrides;
+  /** True when a setting had to be dropped or changed. */
+  moved: boolean;
+}
+
+/**
+ * Knobs dialled against an earlier version of the plan, as far as `plan` can
+ * still take them: a retirement shift for someone no longer on it is dropped,
+ * and a knob now past its limit is pulled back to it. A range input shows such
+ * a value at its limit while the draft goes on using the old one.
+ *
+ * Returns `o` itself when nothing needs doing.
+ */
+export function fitOverrides(plan: Plan, o: WhatIfOverrides): WhatIfFit {
+  let moved = false;
+  let changed = false;
+  const within = (value: number, { min, max }: ShiftBounds) => {
+    const fitted = Math.min(max, Math.max(min, value));
+    if (fitted !== value) moved = changed = true;
+    return fitted;
+  };
+
+  const retirementShiftYears: Record<string, number> = {};
+  for (const [personId, years] of Object.entries(o.retirementShiftYears)) {
+    if (plan.people.some((p) => p.id === personId)) {
+      retirementShiftYears[personId] = within(
+        years,
+        retirementShiftBounds(plan, personId),
+      );
+    } else {
+      changed = true;
+      if (years !== 0) moved = true;
+    }
+  }
+
+  const lifeExpectancyShiftYears = within(
+    o.lifeExpectancyShiftYears,
+    lifeExpectancyShiftBounds(plan),
+  );
+
+  let ssPayableFraction = o.ssPayableFraction;
+  if (ssPayableFraction !== null) {
+    const saved = savedSsPayable(plan);
+    const fitted = within(ssPayableFraction, {
+      min: Math.min(MIN_SS_PAYABLE, saved),
+      max: 1,
+    });
+    // The plan may now say what the knob did, which is the knob at rest.
+    ssPayableFraction = fitted === saved ? null : fitted;
+    if (ssPayableFraction !== o.ssPayableFraction) changed = true;
+  }
+
+  if (!changed) return { overrides: o, moved };
+  return {
+    overrides: {
+      ...o,
+      retirementShiftYears,
+      lifeExpectancyShiftYears,
+      ssPayableFraction,
+    },
+    moved,
+  };
 }
 
 /** A signed whole-percent reading of a multiplier: 0.9 → "−10%". Clearer
