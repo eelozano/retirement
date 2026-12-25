@@ -13,11 +13,12 @@ import { successMargin } from "./planData";
 export const MAX_COMPARE = 5;
 
 /** What is actually compared, given what was ticked: the ticked scenarios
- * that still exist, led by the active one, which is always the base. The
- * selection outlives the scenario list — deleting a scenario (the active one
- * included, which also hands "active" to another) would otherwise leave an
- * id behind that no longer loads. An empty list is read as "not loaded yet",
- * not "everything was deleted", so a list refresh can't wipe the selection. */
+ * among `scenarioIds`, which are those on offer, led by the active one, which
+ * is always the base. The selection outlives the scenario list — deleting a
+ * scenario (the active one included, which also hands "active" to another)
+ * would otherwise leave an id behind that no longer loads. An empty list is
+ * read as "not loaded yet", not "everything was deleted", so a list refresh
+ * can't wipe the selection. */
 export function comparedIds(
   selected: readonly string[],
   scenarioIds: readonly string[],

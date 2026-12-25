@@ -86,8 +86,8 @@ in without refactoring core state, and they did.
     is git-ignored for anyone who keeps files there.
 12. **Scenarios have stable identity.** Each carries an `id` distinct from
     its editable `name`; the adapter lists, duplicates, deletes and switches
-    them, and the Scenarios screen overlays up to five with a comparison
-    table.
+    them, and the Scenarios screen overlays up to five of one household's
+    with a comparison table.
 13. **Recharts and Zustand.** Recharts draws ~60 annual points of stacked
     areas and the Monte Carlo fan comfortably. Chart components consume
     pure view-model builders, not the charting library's shapes, so the
