@@ -25,6 +25,24 @@ impl Person {
         self.birth.add_years(age as i32)
     }
 
+    /// The month this person is expected to die — the first month they are
+    /// not alive.
+    pub fn death_month(&self) -> YearMonth {
+        self.month_at_age(self.life_expectancy_age)
+    }
+
+    /// The first month this person no longer works: retirement, or death if
+    /// that comes first (#234). What they earn and save stops here.
+    /// `StreamBoundary::AtRetirement` still means the retirement date.
+    pub fn work_end(&self) -> YearMonth {
+        self.retirement.min(self.death_month())
+    }
+
+    /// Whether this person's death cuts their working life short.
+    pub fn dies_before_retiring(&self) -> bool {
+        self.death_month() < self.retirement
+    }
+
     /// The month this person reaches 59½ — six calendar months after the
     /// 59th birthday, as the IRS counts it — and their withdrawals stop
     /// being early. Statute, so it lives here rather than in `TaxFigures`.

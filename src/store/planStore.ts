@@ -1389,27 +1389,24 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     }
   },
 
-  restoreSnapshot: async (timestamp) => {
-    try {
-      await leavePlan(set, get, "restore the snapshot", "this scenario", async (late) => {
-        const current = get().plan;
-        if (!current) return;
-        const restored = await restoreSnapshotApi(current.id, timestamp);
-        // The switcher is refreshed before activating, not after: restoring a
-        // household restores its scenario *list* too, so one branched since
-        // the snapshot is gone and one deleted since is back.
-        // What edits to accounts had changed is as it was, too.
-        const scenarios = await listPlans();
-        set({
-          scenarios,
-          accountEffects: null,
-          allocationsBeforeSavings: {},
-          ...rewritten(get),
-        });
-        await openReplacement(set, get, late, restored);
+  // Rejects rather than setting `error`: Settings says why beside the button
+  // that asked, and a banner behind it would outlast the dialog (#281).
+  restoreSnapshot: (timestamp) =>
+    leavePlan(set, get, "restore the snapshot", "this scenario", async (late) => {
+      const current = get().plan;
+      if (!current) return;
+      const restored = await restoreSnapshotApi(current.id, timestamp);
+      // The switcher is refreshed before activating, not after: restoring a
+      // household restores its scenario *list* too, so one branched since
+      // the snapshot is gone and one deleted since is back.
+      // What edits to accounts had changed is as it was, too.
+      const scenarios = await listPlans();
+      set({
+        scenarios,
+        accountEffects: null,
+        allocationsBeforeSavings: {},
+        ...rewritten(get),
       });
-    } catch (e) {
-      set({ error: String(e) });
-    }
-  },
+      await openReplacement(set, get, late, restored);
+    }),
 }));

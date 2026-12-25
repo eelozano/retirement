@@ -2,8 +2,8 @@
 //! volatility actually widens the outcome fan.
 
 use engine::model::{
-    AccountKind, DrawdownPhase, DrawdownPolicy, PhaseRule, PhaseStart, PriceLevel, StackEntry,
-    StackSource, StreamBoundary, StreamDirection, TaxFigures,
+    Account, AccountKind, AllocationRef, DrawdownPhase, DrawdownPolicy, PhaseRule, PhaseStart,
+    PlanType, PriceLevel, StackEntry, StackSource, StreamBoundary, StreamDirection, TaxFigures,
 };
 use engine::presets::seed_plan;
 use engine::strategies::{BracketTax, ProportionalDrawdown, StochasticReturns};
@@ -809,6 +809,21 @@ fn early_retirement(rule: PhaseRule) -> Plan {
 fn monte_carlo_matches_the_same_paths_run_one_at_a_time() {
     let mut stub = early_retirement(PhaseRule::Stack);
     stub.sim_config.start = engine::YearMonth::new(2026, 9);
+    // Savings interest is part of a path's growth, apart from the market's.
+    stub.accounts.push(Account {
+        id: "savings".into(),
+        owner: "alex".into(),
+        kind: AccountKind::Savings,
+        name: "Savings".into(),
+        balance: 200_000.0,
+        cost_basis: None,
+        allocation: AllocationRef::FixedRate(0.04),
+        plan_type: PlanType::None,
+        contributions: vec![],
+        one_time_contributions: vec![],
+        employer_match: None,
+        rule_of_55: false,
+    });
     for (name, plan) in [
         ("seed", seed_plan()),
         ("phased", early_retirement(PhaseRule::Stack)),
@@ -816,7 +831,7 @@ fn monte_carlo_matches_the_same_paths_run_one_at_a_time() {
             "MAGI target",
             early_retirement(PhaseRule::MagiTarget { target: 60_000.0 }),
         ),
-        ("phased from September", stub),
+        ("phased from September, with savings", stub),
     ] {
         for (n_paths, seed) in [(5, 1), (5, 2), (5, 3), (120, 7)] {
             let config = MonteCarloConfig { n_paths, seed };

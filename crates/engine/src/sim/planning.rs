@@ -22,7 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::{
     Account, AccountId, AccountKind, CashFlowStream, Contribution, GrowthRule, OneTimeContribution,
-    PersonId, Plan, PriceLevel, StreamDirection, StreamId, StreamKind, TaxFigures, YearMonth,
+    Person, PersonId, Plan, PriceLevel, StreamBoundary, StreamDirection, StreamId, StreamKind,
+    TaxFigures, YearMonth,
 };
 use crate::strategies::PeriodIndex;
 
@@ -452,6 +453,10 @@ fn resolve_streams<'a>(
                     Some(death) => e.min(death),
                     None => e,
                 };
+                let e = match pay_until_retirement(plan, stream) {
+                    Some(person) => e.min(person.work_end()),
+                    None => e,
+                };
                 resolved_streams.push(ResolvedStream {
                     stream,
                     start: s,
@@ -468,6 +473,21 @@ fn resolve_streams<'a>(
     resolved_streams
 }
 
+/// The person whose pay this is, if it runs until their own retirement: a
+/// death before then ends it too (#234). Only the owner's own income —
+/// spending, and anyone else's pay, tied to the same retirement keep its
+/// date, and an end the user typed is left alone.
+fn pay_until_retirement<'a>(plan: &'a Plan, stream: &CashFlowStream) -> Option<&'a Person> {
+    match (stream.direction, &stream.owner, &stream.end) {
+        (StreamDirection::Income, Some(owner), StreamBoundary::AtRetirement(retiring))
+            if owner == retiring =>
+        {
+            plan.person(owner)
+        }
+        _ => None,
+    }
+}
+
 /// Every account's contribution entries, with their windows resolved.
 fn resolve_contributions<'a>(
     plan: &'a Plan,
@@ -479,6 +499,13 @@ fn resolve_contributions<'a>(
     // to resolve; it contributes nothing and says so, once per account.
     let mut resolved_contributions: Vec<ResolvedContribution> = Vec::new();
     for (idx, account) in plan.accounts.iter().enumerate() {
+        // Nothing more is saved into the accounts of someone who dies before
+        // retiring, however long the entry was to run (#234). A death after
+        // retirement leaves every window as written.
+        let death = plan
+            .person(&account.owner)
+            .filter(|owner| owner.dies_before_retiring())
+            .map(Person::death_month);
         for entry in &account.contributions {
             match (
                 resolve_boundary(plan, &entry.start, start, end),
@@ -488,7 +515,7 @@ fn resolve_contributions<'a>(
                     account: idx,
                     entry,
                     start: s,
-                    end: e,
+                    end: death.map_or(e, |death| e.min(death)),
                 }),
                 _ => warnings.push(SimWarning::ContributionBoundaryUnresolved {
                     account: account.id.clone(),
@@ -628,7 +655,21 @@ fn accrue_streams(run: &PlanInputs, ctx: &PeriodContext, flows: &mut PlannedFlow
                 if resolved.source == StreamSource::SocialSecurity {
                     flows.ss_income += amount;
                 } else if let Some(owner) = &stream.owner {
-                    *flows.salary.entry(owner.clone()).or_insert(0.0) += amount;
+                    // What percentage contributions and the match are a
+                    // share of. Pay with a typed end date runs on past an
+                    // early death, but nothing is saved out of those months
+                    // (#234).
+                    let earned = match run.plan.person(owner) {
+                        Some(person) if person.dies_before_retiring() => {
+                            stream.annual_amount
+                                * growth
+                                * ctx
+                                    .overlap(resolved.start, resolved.end.min(person.death_month()))
+                                * ctx.fraction
+                        }
+                        _ => amount,
+                    };
+                    *flows.salary.entry(owner.clone()).or_insert(0.0) += earned;
                 }
             }
             StreamDirection::Expense => {
@@ -670,7 +711,7 @@ fn contribute(
         .map(|p| {
             (
                 p.id.clone(),
-                ctx.overlap(plan.sim_config.start, p.retirement),
+                ctx.overlap(plan.sim_config.start, p.work_end()),
             )
         })
         .collect();

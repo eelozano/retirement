@@ -9,7 +9,8 @@
 //! how much of the period its window covers (`active`), sums the entries per
 //! account, and clamps the account. Nothing here asks whether the owner is
 //! still working: the entry's `end` is the single source of truth for when
-//! the owner's own contributions stop, and the migrated default
+//! the owner's own contributions stop (`sim::planning` cuts it short only
+//! for an owner who dies before retiring, #234), and the migrated default
 //! (`AtRetirement(owner)`) reproduces the old behaviour exactly. The
 //! working share survives only where salary is genuinely the thing being
 //! bounded — the percent-of-salary ratio below, the employer match, and the

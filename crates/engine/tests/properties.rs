@@ -2,9 +2,13 @@
 //! a deliberate sweep of the knobs users will actually turn.
 
 use engine::model::TaxFigures;
-use engine::model::{GrowthRule, OneTimeContribution, Plan, StreamBoundary, YearMonth};
+use engine::model::{
+    AccountKind, GrowthRule, OneTimeContribution, Plan, PriceLevel, StrategyRates, StreamBoundary,
+    YearMonth,
+};
 use engine::presets::seed_plan;
-use engine::{run_deterministic, SimWarning};
+use engine::strategies::{PeriodIndex, ReturnModel, StochasticReturns, StrategyReturns};
+use engine::{run_deterministic, run_monte_carlo, run_with, MonteCarloConfig, SimWarning};
 
 /// Variations of the seed plan: spending level × retirement shift × returns.
 fn plan_grid() -> Vec<Plan> {
@@ -224,4 +228,111 @@ fn seed_plan_is_solvent_through_plan_end() {
     // the later of the two people's own expectancies, and the plan's
     // horizon; annual periods from 2026-01 → ceil(689 / 12) = 58 snapshots.
     assert_eq!(projection.snapshots.len(), 58);
+}
+
+/// The seed plan with every strategy at one volatility, starting in `month`,
+/// so both a partial and a full first year are covered.
+fn volatile_plan(volatility: f64, month: u8) -> Plan {
+    let mut plan = seed_plan();
+    plan.sim_config.start.month = month;
+    plan.assumptions.dividend_yield = 0.015;
+    plan.assumptions.strategy_volatility = plan.assumptions.strategy_volatility.map(|_| volatility);
+    plan
+}
+
+/// At high volatility a year can be drawn below −100% (#231). An account can
+/// lose everything it holds and no more, so nothing goes below zero.
+#[test]
+fn no_balance_goes_below_zero_at_high_volatility() {
+    let figures = TaxFigures::tax_year_2026();
+    let seed = 1;
+    for (volatility, month) in [(0.6, 1), (0.6, 9), (1.0, 1)] {
+        let plan = volatile_plan(volatility, month);
+        let assumptions = &plan.assumptions;
+        let prices = PriceLevel::Constant(assumptions.inflation);
+        let returns = StochasticReturns::new(
+            &assumptions.strategy_returns,
+            &assumptions.strategy_volatility,
+            u64::from(seed),
+        );
+
+        let mut total_losses = 0;
+        for path in 0..200 {
+            let projection = run_with(&plan, &figures, &prices, &returns, path);
+            for snapshot in &projection.snapshots {
+                let drawn = returns.returns_for(snapshot.period, path);
+                total_losses += usize::from(drawn.moderate < -1.0);
+                for (id, balance) in &snapshot.balances {
+                    assert!(
+                        *balance >= 0.0,
+                        "volatility {volatility}, path {path}, period {}: {id} holds {balance}",
+                        snapshot.period
+                    );
+                }
+            }
+        }
+        assert!(total_losses > 0, "no year was drawn below −100%");
+
+        // The figures the app shows, over the same paths.
+        let config = MonteCarloConfig { n_paths: 200, seed };
+        let result = run_monte_carlo(&plan, &figures, &config);
+        assert!(result.percentiles.iter().all(|p| p.p10 >= 0.0));
+        let groups = [result.diagnostics.failed, result.diagnostics.succeeded];
+        for group in groups.iter().flatten() {
+            assert!(group.min_net_worth.p10 >= 0.0);
+            let early = group.early_retirement_return.expect("the plan retires");
+            assert!(early.p10 >= -1.0, "early return {}", early.p10);
+        }
+    }
+}
+
+/// The plan's own returns, except for one bad year.
+struct OneBadYear {
+    usual: StrategyRates,
+    period: PeriodIndex,
+    rate: f64,
+}
+
+impl ReturnModel for OneBadYear {
+    fn returns_for(&self, period: PeriodIndex, _path_id: u64) -> StrategyReturns {
+        self.usual.map(|usual| {
+            if period == self.period {
+                self.rate
+            } else {
+                usual
+            }
+        })
+    }
+}
+
+/// Every figure of the projection, recorded growth included, reads a return
+/// below −100% as exactly −100%.
+#[test]
+fn a_return_below_a_total_loss_is_a_total_loss() {
+    for month in [1, 9] {
+        let plan = volatile_plan(0.0, month);
+        for period in [0, 3] {
+            let run = |rate| {
+                let returns = OneBadYear {
+                    usual: plan.assumptions.strategy_returns,
+                    period,
+                    rate,
+                };
+                let prices = PriceLevel::Constant(plan.assumptions.inflation);
+                run_with(&plan, &TaxFigures::tax_year_2026(), &prices, &returns, 0)
+            };
+            let total_loss = run(-1.0);
+            for account in &plan.accounts {
+                let left = total_loss.snapshots[period].balances[&account.id];
+                if account.kind != AccountKind::Savings {
+                    assert_eq!(left, 0.0, "{} after losing everything", account.id);
+                }
+            }
+            assert_eq!(
+                format!("{:?}", run(-1.3)),
+                format!("{total_loss:?}"),
+                "start month {month}, bad year {period}"
+            );
+        }
+    }
 }

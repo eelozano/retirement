@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import { exportTextFile } from "../../lib/api";
 import { dateStamp, sanitizedPlanName } from "../../lib/exportFilename";
+import { exportBlock, replayBlock } from "../../lib/exportGuard";
 import { currency, ratePercent } from "../../lib/format";
 import { depletionYear } from "../../lib/projection";
+import { usePlanStore } from "../../store/planStore";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
 import type { Plan } from "../../types/generated/Plan";
 import {
@@ -36,6 +38,9 @@ export function CohortLedger(props: {
   horizon: number;
   realDollars: boolean;
   loading: boolean;
+  /** Why the last replay of this start year failed, if it did. The ledger
+   * still shows the replay before it, so the CSV must not be written. */
+  error: string | null;
   onPrevious: (() => void) | null;
   onNext: (() => void) | null;
 }) {
@@ -44,6 +49,11 @@ export function CohortLedger(props: {
   const [hoverYear, setHoverYear] = useState<number | null>(null);
   const [pinnedYear, setPinnedYear] = useState<number | null>(null);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  // The ledger is drawn from the projection, which is held while a
+  // recalculation runs and gone after a failed one, so it is blocked the same
+  // way as the other exports (#275).
+  const storeBlock = usePlanStore((s) => exportBlock(s));
+  const blocked = storeBlock ?? replayBlock(props);
 
   const series = useMemo(() => seriesDefs(plan), [plan]);
   const rows = useMemo(
@@ -70,6 +80,11 @@ export function CohortLedger(props: {
     : "nominal dollars";
 
   async function exportCsv() {
+    const reason = exportBlock(usePlanStore.getState()) ?? replayBlock(props);
+    if (reason) {
+      setExportNote(reason);
+      return;
+    }
     const name = `${sanitizedPlanName(plan)}-history-${detail.start_year}-${dateStamp()}.csv`;
     const written = await exportTextFile(name, ledgerCsv(plan, detail, realDollars));
     setExportNote(written ? `Saved to ${written}` : null);
@@ -107,14 +122,23 @@ export function CohortLedger(props: {
         >
           {detail.start_year + 1} →
         </button>
-        <button type="button" className="card-action" onClick={() => void exportCsv()}>
+        <button
+          type="button"
+          className="card-action"
+          disabled={blocked !== null}
+          onClick={() => void exportCsv()}
+        >
           Export CSV
         </button>
       </div>
       <p className="cohort-verdict">
         {cohortVerdict(plan, detail, props.horizon, realDollars)}
       </p>
-      {exportNote && <p className="card-note">{exportNote}</p>}
+      {blocked ? (
+        <p className="card-note">{blocked}</p>
+      ) : (
+        exportNote && <p className="card-note">{exportNote}</p>
+      )}
 
       <div className="projection-zone cohort-zone">
         <div className="projection-card">
