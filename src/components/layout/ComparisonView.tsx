@@ -56,10 +56,9 @@ export function ComparisonView() {
 
   // Scenarios are comparable because they share one household's people and
   // balances, so only the open one's household is offered (#266). The open
-  // scenario is off the list for a moment while it is being deleted, and what
-  // was last ticked still says which household that is.
-  const householdId =
-    scenarios.find((s) => s.id === activeId)?.household_id ?? selection?.household;
+  // scenario is off the list for a moment while it is being deleted, and then
+  // nothing is offered: what was last ticked may be another household's.
+  const householdId = scenarios.find((s) => s.id === activeId)?.household_id;
   const offered = scenarios.filter((s) => s.household_id === householdId);
   const selectedIds =
     selection && selection.household === householdId ? selection.ids : [];

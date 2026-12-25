@@ -20,6 +20,7 @@ import { ComparisonView } from "./ComparisonView";
 const base = {
   id: "base-plan",
   name: "Base plan",
+  people: [],
   sim_config: { start: { year: 2026, month: 1 } },
 } as unknown as Plan;
 const other = { ...base, id: "other-plan", name: "Other plan" } as Plan;
@@ -250,6 +251,27 @@ describe("scenarios of one household (#266)", () => {
 
     expect(tick("Third plan")).toBeChecked();
     expect(offered()).toEqual(["Other plan", "Third plan"]);
+  });
+
+  it("isn't there while the only scenario of a household is deleted", async () => {
+    usePlanStore.setState({ scenarios: [...mine, theirs[0]] });
+    const { container } = render(<ComparisonView />);
+    await settle();
+    await act(async () => {
+      usePlanStore.setState({ plan: named("their-base") });
+    });
+    await settle();
+    expect(container).toBeEmptyDOMElement();
+    vi.mocked(api.runProjections).mockClear();
+
+    // The store lists what is left first, and opens the next one after.
+    await act(async () => {
+      usePlanStore.setState({ scenarios: mine });
+    });
+    await settle();
+
+    expect(container).toBeEmptyDOMElement();
+    expect(api.runProjections).not.toHaveBeenCalled();
   });
 
   it("isn't there for a household with one scenario", async () => {
