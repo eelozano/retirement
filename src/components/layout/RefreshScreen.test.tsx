@@ -203,6 +203,31 @@ describe("RefreshScreen", () => {
     expect(sent().rates[0].amount).toBe(152_000);
   });
 
+  it("keeps a Grow answer when the box beside it is only passed through", async () => {
+    render(<RefreshScreen />);
+    const grow = screen.getByRole("radio", { name: "Grow to $143,205" });
+    await userEvent.click(grow);
+    await userEvent.click(screen.getByLabelText("Alex salary new amount"));
+    await userEvent.tab();
+
+    expect((grow as HTMLInputElement).checked).toBe(true);
+    await record();
+    expect(sent().rates[0]?.amount).toBe(143_205);
+  });
+
+  it("goes back to the answer it had when the new amount is left empty", async () => {
+    render(<RefreshScreen />);
+    const grow = screen.getByRole("radio", { name: "Grow to $143,205" });
+    await userEvent.click(grow);
+    const field = screen.getByLabelText("Alex salary new amount");
+    await userEvent.click(field);
+    await userEvent.keyboard("{End}{Backspace>6/}");
+    await userEvent.tab();
+
+    expect((grow as HTMLInputElement).checked).toBe(true);
+    expect(field).toHaveValue(140_000);
+  });
+
   it("keeps the sibling offer out of a household with one scenario", () => {
     render(<RefreshScreen />);
     expect(screen.queryByText(/Apply to the/)).toBeNull();

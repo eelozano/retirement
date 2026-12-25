@@ -138,9 +138,10 @@ export function PeopleSection() {
               step={1}
               min={1}
               max={120}
+              accepts="whole"
               onChange={(age) =>
                 updatePlan((d) => {
-                  d.people[i].life_expectancy_age = Math.round(age);
+                  d.people[i].life_expectancy_age = age;
                 })
               }
             />

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -69,6 +69,38 @@ describe("TaxFiguresEditor", () => {
     expect(saved.contribution_limits.hsa).toBe(4400);
     expect(onClose).toHaveBeenCalled();
     expect(taxFiguresChanged).toHaveBeenCalled();
+  });
+
+  it("saves the figures as the file had them after a look at every box", async () => {
+    const user = userEvent.setup();
+    const file = taxFigures();
+    // Shown as 12.35%.
+    file.federal.ordinary_brackets.married_filing_jointly[0].rate = 0.12345;
+    fileSays(file);
+    render(<TaxFiguresEditor open onClose={() => {}} />);
+
+    await screen.findByLabelText("Tax year");
+    for (const box of screen.getAllByRole("spinbutton")) {
+      act(() => box.focus());
+      act(() => box.blur());
+    }
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(vi.mocked(api.saveTaxFigures).mock.calls[0]?.[0]).toEqual(file);
+  });
+
+  it("keeps the tax year when one is left half typed", async () => {
+    const user = userEvent.setup();
+    fileSays();
+    render(<TaxFiguresEditor open onClose={() => {}} />);
+
+    const year = await screen.findByLabelText("Tax year");
+    await user.clear(year);
+    await user.type(year, "202");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(vi.mocked(api.saveTaxFigures).mock.calls[0]?.[0].tax_year).toBe(2026);
+    expect(year).toHaveValue(2026);
   });
 
   it("keeps the draft open and says why when the save is refused", async () => {

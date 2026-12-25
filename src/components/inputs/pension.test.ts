@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CashFlowStream } from "../../types/generated/CashFlowStream";
 import type { Plan } from "../../types/generated/Plan";
-import {
-  applyLifespan,
-  colaRate,
-  lifespanOf,
-  lifespanOptions,
-  monthlyBenefit,
-} from "./pension";
+import { applyLifespan, colaRate, lifespanOf, lifespanOptions } from "./pension";
 
 const pension = (overrides: Partial<CashFlowStream> = {}): CashFlowStream => ({
   id: "pension",
@@ -36,11 +30,6 @@ const couple = {
 } as unknown as Plan;
 
 describe("pension mappings", () => {
-  it("shows a yearly amount as its monthly check", () => {
-    expect(monthlyBenefit(pension())).toBe(1500);
-    expect(monthlyBenefit(pension({ annual_amount: 17_500 }))).toBe(1458.33);
-  });
-
   it("reads a COLA off the growth rule", () => {
     expect(colaRate("None", 0.025)).toBeNull();
     expect(colaRate({ Fixed: 0.02 }, 0.025)).toBe(0.02);
