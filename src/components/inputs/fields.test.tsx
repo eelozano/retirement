@@ -1,9 +1,15 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { type ReactElement, useState } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { YearMonth } from "../../types/generated/YearMonth";
-import { AmountField, NumberField, PercentField, YearMonthField } from "./fields";
+import {
+  AmountField,
+  AmountInput,
+  NumberField,
+  PercentField,
+  YearMonthField,
+} from "./fields";
 
 // These cover the "input fights the user while typing" class of bug: the
 // fields are controlled and re-derived from the store on every keystroke, so
@@ -225,5 +231,222 @@ describe("a figure that is blank", () => {
     expect(screen.getByLabelText("Amount")).toHaveValue(null);
     await clickInAndTabOut("Amount");
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+// Leaving a field used to write what it showed back (#253), and it shows less
+// than it holds: two decimals of a percent, a month of a year to the cent.
+describe("leaving a field nothing was typed into", () => {
+  const onChange = vi.fn();
+  beforeEach(() => onChange.mockReset());
+
+  async function clickInAndTabOut(label: string) {
+    const user = userEvent.setup();
+    await user.click(screen.getByLabelText(label));
+    await user.tab();
+  }
+
+  const fields: [string, string, () => ReactElement][] = [
+    ["a number", "F", () => <NumberField label="F" value={1234.5} onChange={onChange} />],
+    [
+      "a figure under its minimum",
+      "F",
+      () => <NumberField label="F" value={10} min={50} onChange={onChange} />,
+    ],
+    [
+      "a percentage",
+      "F (%)",
+      () => <PercentField label="F" rate={0.03125} onChange={onChange} />,
+    ],
+    ["an amount", "F", () => <AmountField label="F" value={1} onChange={onChange} />],
+    [
+      "a bare amount",
+      "F",
+      () => <AmountInput ariaLabel="F" value={5} onChange={onChange} />,
+    ],
+    [
+      "a year",
+      "F year",
+      () => (
+        <YearMonthField label="F" value={{ year: 1983, month: 8 }} onChange={onChange} />
+      ),
+    ],
+  ];
+
+  it.each(fields)("stores nothing for %s", async (_, label, field) => {
+    render(field());
+    await clickInAndTabOut(label);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("shows a yearly figure as its month, to the cent", () => {
+    render(<NumberField label="F" value={17_500} monthly onChange={onChange} />);
+    expect(screen.getByLabelText("F")).toHaveValue(1458.33);
+  });
+
+  it("stores nothing for an amount per month", async () => {
+    render(<AmountField label="F" value={10_000} onChange={onChange} />);
+    await userEvent.selectOptions(screen.getByLabelText("F unit"), "month");
+    expect(screen.getByLabelText("F")).toHaveValue(833.33);
+    await clickInAndTabOut("F");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+/** What a field holds after each change, starting from `initial`. */
+function holding(
+  initial: number,
+  field: (value: number, set: (n: number) => void) => ReactElement,
+) {
+  const held = { value: initial };
+  function Harness() {
+    const [value, setValue] = useState(initial);
+    held.value = value;
+    return field(value, setValue);
+  }
+  render(<Harness />);
+  return held;
+}
+
+describe("a field left empty, half typed or refused", () => {
+  it("holds the figure it had while the box is empty, and shows it on leaving", async () => {
+    const user = userEvent.setup();
+    const held = holding(150_000, (value, set) => (
+      <NumberField label="F" value={value} onChange={set} />
+    ));
+    const box = screen.getByLabelText("F");
+    await user.click(box);
+    await user.keyboard("{End}{Backspace>6/}");
+    expect(box).toHaveValue(null);
+    expect(held.value).toBe(150_000);
+
+    await user.tab();
+    expect(box).toHaveValue(150_000);
+    expect(held.value).toBe(150_000);
+  });
+
+  it("takes a figure typed after the box was emptied", async () => {
+    const user = userEvent.setup();
+    const held = holding(150_000, (value, set) => (
+      <NumberField label="F" value={value} onChange={set} />
+    ));
+    const box = screen.getByLabelText("F");
+    await user.clear(box);
+    await user.type(box, "0");
+    await user.tab();
+    expect(held.value).toBe(0);
+  });
+
+  it.each(["204", "2500", "1", "1990.5", ""])(
+    "keeps the year that was there when '%s' is left in the box",
+    async (typed) => {
+      const user = userEvent.setup();
+      const held = holding(1983, (year, set) => (
+        <YearMonthField
+          label="F"
+          value={{ year, month: 8 }}
+          onChange={(next) => set(next.year)}
+        />
+      ));
+      const box = screen.getByLabelText("F year");
+      await user.clear(box);
+      if (typed !== "") await user.type(box, typed);
+      expect(held.value).toBe(1983);
+      await user.tab();
+      expect(box).toHaveValue(1983);
+      expect(held.value).toBe(1983);
+    },
+  );
+
+  it("goes back to the year before the edit when a typed one is cut short", async () => {
+    const user = userEvent.setup();
+    const held = holding(2040, (year, set) => (
+      <YearMonthField
+        label="F"
+        value={{ year, month: 1 }}
+        onChange={(next) => set(next.year)}
+      />
+    ));
+    const box = screen.getByLabelText("F year");
+    await user.clear(box);
+    await user.type(box, "2045");
+    expect(held.value).toBe(2045);
+
+    await user.keyboard("{Backspace}");
+    expect(held.value).toBe(2040);
+    await user.tab();
+    expect(box).toHaveValue(2040);
+  });
+
+  it("limits a figure that is not a year, as before", async () => {
+    const user = userEvent.setup();
+    const held = holding(10, (value, set) => (
+      <NumberField label="F" value={value} min={0} max={100} onChange={set} />
+    ));
+    const box = screen.getByLabelText("F");
+    await user.clear(box);
+    await user.type(box, "500");
+    await user.tab();
+    expect(held.value).toBe(100);
+
+    await user.clear(box);
+    await user.type(box, "-5");
+    await user.tab();
+    expect(held.value).toBe(0);
+  });
+
+  // A half-typed or pasted "$1,000" is not a number to the box, which gives
+  // the field an empty string for it.
+  it("keeps the figure when something that is not a number is pasted", async () => {
+    const user = userEvent.setup();
+    const held = holding(150_000, (value, set) => (
+      <NumberField label="F" value={value} onChange={set} />
+    ));
+    await user.clear(screen.getByLabelText("F"));
+    await user.paste("$1,000");
+    await user.tab();
+    expect(held.value).toBe(150_000);
+    expect(screen.getByLabelText("F")).toHaveValue(150_000);
+  });
+
+  it("puts back a percentage as it was stored, not as it was shown", async () => {
+    const user = userEvent.setup();
+    const held = holding(0.03125, (rate, set) => (
+      <PercentField label="F" rate={rate} onChange={set} />
+    ));
+    const box = screen.getByLabelText("F (%)");
+    await user.clear(box);
+    await user.tab();
+    expect(held.value).toBe(0.03125);
+  });
+
+  it("puts back the stored figure when the one shown is typed again", async () => {
+    const user = userEvent.setup();
+    const held = holding(10_000, (value, set) => (
+      <AmountField label="F" value={value} onChange={set} />
+    ));
+    await user.selectOptions(screen.getByLabelText("F unit"), "month");
+    const box = screen.getByLabelText("F");
+    await user.clear(box);
+    await user.type(box, "900");
+    expect(held.value).toBe(10_800);
+
+    await user.clear(box);
+    await user.type(box, "833.33");
+    await user.tab();
+    expect(held.value).toBe(10_000);
+  });
+
+  it("leaves a blank figure blank when it is typed into and emptied", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <PercentField label="F" rate={null as unknown as number} onChange={onChange} />,
+    );
+    const box = screen.getByLabelText("F (%)");
+    await user.type(box, "0");
+    expect(onChange).toHaveBeenLastCalledWith(0);
+    await user.clear(box);
+    expect(onChange).toHaveBeenLastCalledWith(null);
   });
 });
