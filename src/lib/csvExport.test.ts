@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Plan } from "../types/generated/Plan";
 import type { Projection } from "../types/generated/Projection";
+import { CSV_BOM } from "./csv";
 import { buildProjectionCsv, projectionCsvFilename } from "./csvExport";
 
 const plan = {
@@ -199,5 +200,89 @@ describe("projectionCsvFilename", () => {
   it("falls back to a generic name when the plan name sanitizes to nothing", () => {
     const blank = { name: "///" } as unknown as Plan;
     expect(projectionCsvFilename(blank, false)).toMatch(/^plan-projection-nominal-/);
+  });
+});
+
+/** Writes `run` with the clock stopped, so the "Generated" line is the same every time. */
+function atFixedTime(run: () => string): string {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-03-04T05:06:07.000Z"));
+  try {
+    return run();
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+describe("the file's bytes (#278)", () => {
+  // Account and plan names holding a comma, a quote and a line break: the
+  // cases the shared writer must quote exactly as it always has.
+  const tricky = {
+    ...plan,
+    name: 'Plan, "quoted"',
+    accounts: [
+      { id: "acct-1", name: 'Alex "Ace", 403(b)\nRoth' },
+      { id: "acct-2", name: "Taxable, Alex" },
+    ],
+  } as unknown as Plan;
+
+  it("starts with the UTF-8 byte-order mark, so Excel reads the file as UTF-8", () => {
+    expect(buildProjectionCsv(plan, projection, false).startsWith(CSV_BOM)).toBe(true);
+  });
+
+  // Expected text is what the writer produced before it was shared, captured
+  // from that version on this same fixture. Only the marker is new, and in
+  // today's dollars the growth column, which is growth above inflation since
+  // #258: 150000 / 1.08 - 142000 / 1.05 = 138888.89 - 135238.10 = 3650.79.
+  it("writes the same bytes as before apart from the marker and growth, real dollars", () => {
+    const expected = [
+      "# Retirement Planner projection export",
+      '# Plan: Plan, "quoted"',
+      "# Basis: Today's dollars (real, deflated)",
+      "# Generated: 2026-03-04T05:06:07.000Z",
+      "",
+      'Year,"Alex ""Ace"", 403(b)\nRoth balance","Taxable, Alex balance",Income,Salary income,Alex\'s Social Security income,Expenses,Household spending expense,Taxes,Tax on withdrawals,Early-withdrawal penalty (in taxes),Contributions,"Alex ""Ace"", 403(b)\nRoth contribution","Taxable, Alex contribution",Employer contributions,One-time contributions,House sale (one-time),Required distributions,Surplus,"Alex ""Ace"", 403(b)\nRoth withdrawal","Taxable, Alex withdrawal",Withdrawal phase,Growth above inflation,Net worth,MAGI (ACA),Deflator (start of year),Deflator (end of year)',
+      "2026,92592.59,46296.3,76190.48,66666.67,9523.81,38095.24,38095.24,11428.57,285.71,0,19047.62,19047.62,0,4761.9,333333.33,333333.33,0,2857.14,0,1175.78,,3650.79,138888.89,60000,1.05,1.08",
+    ].join("\r\n");
+    expect(atFixedTime(() => buildProjectionCsv(tricky, projection, true))).toBe(
+      CSV_BOM + expected,
+    );
+  });
+
+  it("writes the same bytes as before apart from the marker, nominal dollars", () => {
+    const expected = [
+      "# Retirement Planner projection export",
+      '# Plan: Plan, "quoted"',
+      "# Basis: Nominal dollars",
+      "# Generated: 2026-03-04T05:06:07.000Z",
+      "",
+      'Year,"Alex ""Ace"", 403(b)\nRoth balance","Taxable, Alex balance",Income,Salary income,Alex\'s Social Security income,Expenses,Household spending expense,Taxes,Tax on withdrawals,Early-withdrawal penalty (in taxes),Contributions,"Alex ""Ace"", 403(b)\nRoth contribution","Taxable, Alex contribution",Employer contributions,One-time contributions,House sale (one-time),Required distributions,Surplus,"Alex ""Ace"", 403(b)\nRoth withdrawal","Taxable, Alex withdrawal",Withdrawal phase,Growth,Net worth,MAGI (ACA),Deflator (start of year),Deflator (end of year)',
+      "2026,100000,50000,80000,70000,10000,40000,40000,12000,300,0,20000,20000,0,5000,350000,350000,0,3000,0,1234.57,,8000,150000,63000,1.05,1.08",
+    ].join("\r\n");
+    expect(atFixedTime(() => buildProjectionCsv(tricky, projection, false))).toBe(
+      CSV_BOM + expected,
+    );
+  });
+});
+
+describe("an example household (#277)", () => {
+  const example = { ...plan, sample: true } as unknown as Plan;
+  const LABEL = "# Example household: invented data — not your finances";
+
+  it("says the household is invented in the metadata block, above the header row", () => {
+    const lines = buildProjectionCsv(example, projection, false).split("\r\n");
+    const label = lines.indexOf(LABEL);
+    expect(label).toBeGreaterThan(-1);
+    // Above the blank line that ends the metadata, so the header row is untouched.
+    expect(label).toBeLessThan(lines.indexOf(""));
+    expect(lines[lines.indexOf("") + 1]).toBe(
+      buildProjectionCsv(plan, projection, false).split("\r\n")[5],
+    );
+  });
+
+  it("adds nothing to a real plan's file", () => {
+    expect(buildProjectionCsv(plan, projection, false)).not.toContain(
+      "Example household",
+    );
   });
 });

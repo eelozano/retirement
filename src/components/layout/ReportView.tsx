@@ -129,6 +129,19 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
               <p className="report-meta">
                 Balances as of {yearMonth(plan.sim_config.start)}
               </p>
+              {/* A printed report is what people keep, so it says the
+                  household is invented wherever the plan is (#103, #277). */}
+              {plan.sample && (
+                <p className="report-meta">
+                  <span
+                    className="sample-badge"
+                    title="Invented data — not your finances"
+                  >
+                    Example
+                  </span>{" "}
+                  Invented data — not your finances
+                </p>
+              )}
               <p className="report-meta">
                 Generated {generated} · {basisLabel}
                 {/* A printed report outlives the session it came from, so it

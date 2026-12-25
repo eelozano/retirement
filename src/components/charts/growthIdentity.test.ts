@@ -148,16 +148,18 @@ describe("everything that shows growth agrees", () => {
     it.each([true, false])("with today's dollars %s", (realDollars) => {
       const rows = growthRows(projection, demo.plan, realDollars);
       const lines = buildProjectionCsv(demo.plan, projection, realDollars).split("\r\n");
-      const column = lines[5]
+      // Below the metadata, whose length depends on the plan (#277).
+      const header = lines.findIndex((line) => line.startsWith("Year,"));
+      const column = lines[header]
         .split(",")
         .indexOf(realDollars ? "Growth above inflation" : "Growth");
       rows.forEach((row, i) => {
         const detail = yearDetail(demo.plan, projection, row.year, [], realDollars);
         expect(detail?.growth.value, `${row.year}`).toBeCloseTo(row.growth, 6);
-        expect(Number(lines[6 + i].split(",")[column]), `${row.year}`).toBeCloseTo(
-          row.growth,
-          1,
-        );
+        expect(
+          Number(lines[header + 1 + i].split(",")[column]),
+          `${row.year}`,
+        ).toBeCloseTo(row.growth, 1);
       });
     });
   });
