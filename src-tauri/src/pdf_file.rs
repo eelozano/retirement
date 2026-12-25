@@ -250,7 +250,8 @@ mod tests {
         let (folder, target) = Folder::with_old_report("replaced");
         let file = PdfFile::create(&target).unwrap();
         print(&file, WHOLE);
-        file.finish_with(QUICK).unwrap();
+        // As the app calls it. Where CI runs there is no other caller.
+        file.finish().unwrap();
         assert_eq!(fs::read(&target).unwrap(), WHOLE);
         assert_eq!(folder.names(), ["report.pdf"]);
     }
