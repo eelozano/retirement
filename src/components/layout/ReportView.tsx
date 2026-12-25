@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { exportReportPdf } from "../../lib/api";
 import { dateStamp, sanitizedPlanName } from "../../lib/exportFilename";
+import { exportBlock, NO_FIGURES } from "../../lib/exportGuard";
 import { ratePercent, rateToPercent, yearMonth } from "../../lib/format";
 import { depletionYear as computeDepletionYear } from "../../lib/projection";
 import { realReturn } from "../../lib/returns";
@@ -37,19 +38,33 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
   const projection = usePlanStore((s) => s.projection);
   const monteCarlo = usePlanStore((s) => s.monteCarlo);
   const monteCarloStale = usePlanStore((s) => s.monteCarloStale);
+  // A rerun in flight answers for the plan on screen, not the one the rate
+  // was measured on, so until it lands the rate is stale too (#275).
+  const monteCarloRunning = usePlanStore((s) => s.monteCarloRun !== null);
+  const rateStale = monteCarloStale || monteCarloRunning;
   const realDollars = usePlanStore((s) => s.realDollars);
+  // Why the report can't be shown or saved right now, or null. While this is
+  // set the figures are not drawn at all, so the PDF (which is printed from
+  // what is on screen) cannot carry them either (#275).
+  const blocked = usePlanStore((s) => exportBlock(s));
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savingPdf, setSavingPdf] = useState(false);
 
   const handleSavePdf = async () => {
-    if (!plan) return;
+    // Read again now: an edit may have started or failed since this was drawn.
+    const now = usePlanStore.getState();
+    const reason = exportBlock(now);
+    if (!now.plan || reason) {
+      setActionError(reason ?? NO_FIGURES);
+      return;
+    }
     setActionError(null);
     setSavingPdf(true);
     try {
-      const basis = realDollars ? "real" : "nominal";
-      const name = `${sanitizedPlanName(plan)}-report-${basis}-${dateStamp()}.pdf`;
+      const basis = now.realDollars ? "real" : "nominal";
+      const name = `${sanitizedPlanName(now.plan)}-report-${basis}-${dateStamp()}.pdf`;
       await exportReportPdf(name);
     } catch (e) {
       setActionError(String(e));
@@ -77,10 +92,10 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
             monteCarlo,
             depletionYear,
             realDollars,
-            monteCarloStale,
+            rateStale,
           )
         : null,
-    [plan, projection, monteCarlo, depletionYear, realDollars, monteCarloStale],
+    [plan, projection, monteCarlo, depletionYear, realDollars, rateStale],
   );
   const warnings = useMemo(
     () => (plan && projection ? readableWarnings(plan, projection) : []),
@@ -101,8 +116,11 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
       title="Printable report"
       size="lg"
     >
-      {!plan || !projection || !metrics ? (
-        <p className="empty-state">Nothing to report yet.</p>
+      {blocked || !plan || !projection || !metrics ? (
+        <>
+          <p className="empty-state">Nothing to report yet.</p>
+          {blocked && <p className="storage-badge">{blocked}</p>}
+        </>
       ) : (
         <div className="report">
           <header className="report-header">
@@ -235,7 +253,7 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
               <WhyPathsFail
                 result={monteCarlo}
                 depletionYear={depletionYear}
-                stale={monteCarloStale}
+                stale={rateStale}
                 heading={false}
               />
             </section>

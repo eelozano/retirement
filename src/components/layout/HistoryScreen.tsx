@@ -252,6 +252,7 @@ export function HistoryScreen() {
             horizon={headline.horizon}
             realDollars={realDollars}
             loading={cohort.loading}
+            error={cohort.error}
             onPrevious={step(-1)}
             onNext={step(1)}
           />
