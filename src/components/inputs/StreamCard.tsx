@@ -1,11 +1,6 @@
-import {
-  boundaryDateHint,
-  boundaryOptions,
-  boundaryToChoice,
-  choiceToBoundary,
-} from "../../lib/streamBoundary";
+import { boundaryOptions } from "../../lib/streamBoundary";
 import type { Plan } from "../../types/generated/Plan";
-import { BoundaryDetail } from "./BoundaryDetail";
+import { BoundaryField } from "./BoundaryField";
 import {
   CheckboxField,
   NumberField,
@@ -78,43 +73,27 @@ export function StreamCard(props: {
           })
         }
       />
-      <SelectField
+      <BoundaryField
+        plan={plan}
         label="Starts"
-        value={boundaryToChoice(stream.start)}
-        options={boundaryOptions(plan, "start")}
-        tooltip={boundaryDateHint(stream.start, plan)}
-        onChange={(choice) =>
-          updatePlan((d) => {
-            d.streams[i].start = choiceToBoundary(choice, d.streams[i].start);
-          })
-        }
-      />
-      <BoundaryDetail
-        label="Start"
+        detailLabel="Start"
         boundary={stream.start}
-        onChange={(boundary) =>
+        options={boundaryOptions(plan, "start")}
+        onChange={(change) =>
           updatePlan((d) => {
-            d.streams[i].start = boundary;
+            d.streams[i].start = change(d.streams[i].start);
           })
         }
       />
-      <SelectField
+      <BoundaryField
+        plan={plan}
         label="Ends"
-        value={boundaryToChoice(stream.end)}
-        options={boundaryOptions(plan, "end")}
-        tooltip={boundaryDateHint(stream.end, plan)}
-        onChange={(choice) =>
-          updatePlan((d) => {
-            d.streams[i].end = choiceToBoundary(choice, d.streams[i].end);
-          })
-        }
-      />
-      <BoundaryDetail
-        label="End"
+        detailLabel="End"
         boundary={stream.end}
-        onChange={(boundary) =>
+        options={boundaryOptions(plan, "end")}
+        onChange={(change) =>
           updatePlan((d) => {
-            d.streams[i].end = boundary;
+            d.streams[i].end = change(d.streams[i].end);
           })
         }
       />
