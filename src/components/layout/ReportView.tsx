@@ -12,6 +12,7 @@ import { cashFlowRows } from "../charts/cashFlowData";
 import { chartRows, seriesDefs } from "../charts/chartData";
 import { DataTable } from "../charts/DataTable";
 import { HeadlineTiles } from "../charts/HeadlineTiles";
+import { NetWorthLegend } from "../charts/NetWorthLegend";
 import { ProjectionChart } from "../charts/ProjectionChart";
 import {
   DETERMINISTIC_LINE_NOTE,
@@ -269,6 +270,7 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
               {hasVolatility(plan) && (
                 <p className="chart-note">{DETERMINISTIC_LINE_NOTE}</p>
               )}
+              <NetWorthLegend series={series} showBand={false} />
               <ProjectionChart
                 rows={rows}
                 series={series}
