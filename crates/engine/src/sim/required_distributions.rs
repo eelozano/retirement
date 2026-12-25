@@ -52,7 +52,7 @@ use std::collections::BTreeMap;
 use crate::model::{AccountKind, Plan};
 use crate::presets::{rmd_age, uniform_lifetime_divisor};
 
-use super::period::PeriodContext;
+use super::planning::PeriodContext;
 
 /// Gross required distribution per account this period, indexed parallel to
 /// `plan.accounts`. `prior_balances` is the previous period's closing

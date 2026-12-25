@@ -139,10 +139,7 @@ fn household(
 /// Untaxed, at the plan's own drawdown.
 fn untaxed(plan: &Plan) -> Projection {
     assert!(plan.validate().is_empty(), "{:?}", plan.validate());
-    let returns = FixedReturns::new(
-        &plan.assumptions.strategy_returns,
-        plan.sim_config.period.months(),
-    );
+    let returns = FixedReturns::new(&plan.assumptions.strategy_returns);
     let drawdown = PhasedDrawdown::new(plan, PriceLevel::Constant(plan.assumptions.inflation))
         .expect("a phased plan");
     simulate(

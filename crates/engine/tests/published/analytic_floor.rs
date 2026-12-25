@@ -89,10 +89,7 @@ fn floor_plan() -> Plan {
 #[test]
 fn a_million_at_forty_thousand_a_year_lasts_exactly_25_years() {
     let plan = floor_plan();
-    let returns = FixedReturns::new(
-        &plan.assumptions.strategy_returns,
-        plan.sim_config.period.months(),
-    );
+    let returns = FixedReturns::new(&plan.assumptions.strategy_returns);
     let projection = simulate(
         &plan,
         &TaxFigures::tax_year_2026(),

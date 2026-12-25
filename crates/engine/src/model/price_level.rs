@@ -124,11 +124,6 @@ impl PricePath {
         }
     }
 
-    /// The annual rates, one per period.
-    pub fn rates(&self) -> &[f64] {
-        &self.rates
-    }
-
     /// Years from the plan start to period `n`'s start.
     fn period_start(&self, n: usize) -> f64 {
         match n {

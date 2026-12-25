@@ -29,10 +29,7 @@ use engine::{simulate, Projection};
 /// directly with the trivial flat-rate `FlatTax`, matching the plan's old
 /// "20% flat tax" framing exactly.
 fn run_with_flat_tax(plan: &Plan, rate: f64) -> Projection {
-    let returns = FixedReturns::new(
-        &plan.assumptions.strategy_returns,
-        plan.sim_config.period.months(),
-    );
+    let returns = FixedReturns::new(&plan.assumptions.strategy_returns);
     simulate(
         plan,
         &TaxFigures::tax_year_2026(),

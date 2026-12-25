@@ -25,14 +25,6 @@ use strategies::{
     StochasticReturns, SurvivorTax,
 };
 
-/// What a return model scales its annual rates to. A period is a calendar
-/// year by construction (#106) — the loop lays its grid on calendar
-/// boundaries and does not read `SimConfig::period` at all — so this is 12
-/// rather than the schema's unsupported `PeriodLength`. A stub first period
-/// takes its share of the year's return inside the loop, where the
-/// period's `fraction` is known; a return model has no way to know it.
-const MONTHS_PER_PERIOD: i64 = 12;
-
 /// The plan's tax model, with the household's filing status switching to
 /// Single after the first death (#34).
 ///
@@ -100,7 +92,7 @@ fn drawdown(plan: &Plan, prices: &PriceLevel) -> Box<dyn DrawdownStrategy + Sync
 /// bracket tax, and the plan's drawdown policy — all read from the plan's
 /// assumptions, under the given yearly tax `figures`.
 pub fn run_deterministic(plan: &Plan, figures: &TaxFigures) -> Projection {
-    let returns = FixedReturns::new(&plan.assumptions.strategy_returns, MONTHS_PER_PERIOD);
+    let returns = FixedReturns::new(&plan.assumptions.strategy_returns);
     let prices = PriceLevel::Constant(plan.assumptions.inflation);
     run_with(plan, figures, &prices, &returns, 0)
 }
@@ -203,7 +195,6 @@ fn stochastic_returns(plan: &Plan, config: &MonteCarloConfig) -> StochasticRetur
     StochasticReturns::new(
         &plan.assumptions.strategy_returns,
         &plan.assumptions.strategy_volatility,
-        MONTHS_PER_PERIOD,
         config.seed as u64,
     )
 }

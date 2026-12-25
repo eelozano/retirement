@@ -103,7 +103,7 @@ fn replayed(plan: &Plan) -> Projection {
         RATES.to_vec(),
         plan.assumptions.inflation,
     ));
-    let returns = FixedReturns::new(&StrategyRates::default(), 12);
+    let returns = FixedReturns::new(&StrategyRates::default());
     run_with(plan, &TaxFigures::tax_year_2026(), &prices, &returns, 0)
 }
 

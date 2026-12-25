@@ -227,7 +227,7 @@ pub const DEFAULT_MONTE_CARLO_PATHS: u32 = 5_000;
 /// progress, and can be cancelled (#91), so the ceiling is set by memory and
 /// patience rather than by edit latency: the engine keeps one `f64` per path
 /// per period for the percentile pass, ~48 MB at this count, and a run takes
-/// several seconds in release against the seed plan.
+/// over a second in release against the seed plan.
 pub const MAX_MONTE_CARLO_PATHS: u32 = 100_000;
 
 /// The most paths that still re-run automatically after every edit. Above
@@ -235,7 +235,7 @@ pub const MAX_MONTE_CARLO_PATHS: u32 = 100_000;
 ///
 /// A constant rather than a measured budget, deliberately — predictable
 /// beats adaptive for a threshold the UI has to explain. 5,000 paths is
-/// ~180 ms in release against the seed plan, and a superseded run is
+/// ~70 ms in release against the seed plan, and a superseded run is
 /// cancelled rather than left to finish, so the cost of a burst of edits is
 /// one run after the last keystroke. The default path count sits exactly
 /// here, so a fresh install stays always-on.
