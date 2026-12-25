@@ -159,3 +159,47 @@ fn gains_straddling_the_zero_rate_boundary() {
     );
     assert_cents(tax, 10_475.0, "MFJ gains across 98,900");
 }
+
+/// Publication 915 (2026), Worksheet 1, for a single filer under 65: base
+/// amount $25,000 (line 9), then $9,000 more (line 11) to $34,000. The 2026
+/// Single deduction is $16,100 and Table 3 is 10% to $12,400, 12% to
+/// $50,400, then 22% (Rev. Proc. 2025-32), so each tax below is
+/// (other income + taxable benefits - 16,100) through those rates.
+///
+/// Example 1 of the publication: $28,990 of other income and $5,980 of
+/// benefits, taxable benefits $2,990 (half, line 2).
+///   31,980 - 16,100 = 15,880 -> 1,240 + 12% x 3,480 = 1,657.60
+///
+/// At the base: other 20,000, benefits 10,000. Line 8 is 25,000, so none are
+/// taxable: 3,900 x 10% = 390. One thousand more of other income: line 10 is
+/// 1,000 and half of it, 500, is taxable: 5,400 x 10% = 540.
+///
+/// At $34,000: other 24,000, benefits 20,000. Line 10 is 9,000, so taxable
+/// benefits are 4,500: 12,400 x 10% = 1,240. One thousand more: line 12 is
+/// 1,000, so 4,500 + 85% x 1,000 = 5,350: 14,250 -> 1,240 + 12% x 1,850 =
+/// 1,462.
+///
+/// The 85% ceiling (line 18): other 60,000, benefits 20,000, taxable 17,000:
+///   60,900 -> 5,800 + 22% x 10,500 = 8,110
+#[test]
+fn single_filers_taxable_social_security() {
+    for (other, benefits, tax) in [
+        (28_990.0, 5_980.0, 1_657.60),
+        (20_000.0, 10_000.0, 390.0),
+        (21_000.0, 10_000.0, 540.0),
+        (24_000.0, 20_000.0, 1_240.0),
+        (25_000.0, 20_000.0, 1_462.0),
+        (60_000.0, 20_000.0, 8_110.0),
+    ] {
+        let paid = federal_tax(
+            FilingStatus::Single,
+            vec![1980],
+            IncomeBreakdown {
+                ordinary: other,
+                social_security: benefits,
+                ..Default::default()
+            },
+        );
+        assert_cents(paid, tax, &format!("other {other}, benefits {benefits}"));
+    }
+}

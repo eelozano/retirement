@@ -1214,6 +1214,15 @@ A `SimWarning` for an unequal pair was considered and dropped: the engine
 cannot tell a deliberate small benefit from a forgotten top-up, so it would
 fire on plans that are right.
 
+**The earnings test is not modelled (#237).** Before full retirement age SSA
+withholds $1 of benefits for every $2 of earnings over an annual exempt amount,
+and $1 for every $3 over a higher one in the year that age is reached (20 CFR
+404.430); the engine pays the full benefit beside a salary. It affects only
+someone who claims while still working. It is mostly timing: months withheld
+are taken out of the early-claiming reduction once the person reaches full
+retirement age (404.412), so the benefit is higher from then on. The app
+therefore overstates income in the working years and understates it later.
+
 **An assumed cut** (`Assumptions::social_security_reduction`) is the
 trust-fund-depletion question: from a month on, every benefit pays a share
 of what it otherwise would, for life. It is scenario policy, not a household
