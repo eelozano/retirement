@@ -92,3 +92,41 @@ describe("deleting a scenario", () => {
     expect(dialog).toHaveTextContent("The app can't bring it back");
   });
 });
+
+describe("the scenario the others are compared with", () => {
+  beforeEach(() => {
+    usePlanStore.setState(usePlanStore.getInitialState(), true);
+    vi.mocked(api.loadPlanNamed).mockImplementation(async (id) => {
+      const plan = { ...basePlan(), id };
+      if (id === "early") plan.social_security[0].claiming_age = 62;
+      return plan;
+    });
+  });
+
+  /** The row of the scenario called `name`. */
+  function row(name: string) {
+    const cell = screen.getByText(name, { selector: ".scenario-name" }).closest("li");
+    return within(cell as HTMLElement);
+  }
+
+  it.each(["Base plan", "Current plan"])(
+    "is the household's first, when that one is called %s",
+    async (name) => {
+      // Listed by name, as the app lists them: after the rename the first in
+      // the file is no longer the first here.
+      const rows = [
+        planSummary("base-plan", name, { first: true }),
+        planSummary("early", "Claim at 62"),
+      ].sort((a, b) => a.name.localeCompare(b.name));
+
+      open(rows);
+
+      expect(
+        await row("Claim at 62").findByRole("button", {
+          name: "1 change: Alex's Social Security claiming age",
+        }),
+      ).toBeInTheDocument();
+      expect(row(name).getByText("The others are compared with this one")).toBeVisible();
+    },
+  );
+});
