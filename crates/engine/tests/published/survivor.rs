@@ -151,9 +151,11 @@ fn the_82_5_percent_limit_applies_after_the_age_reduction() {
 ///   $37,200; a survivor born March 1974 takes it at 60, x .715 = $26,598,
 ///   or at 67 in full
 /// - planned to claim at 70 but died at 68 (March 2030), never having
-///   claimed: 12 credits, up to the month of death, 108% = $32,400; a
-///   survivor born March 1970 takes it at 60, x .715 = $23,166, or at 67 in
-///   full
+///   claimed: 12 credits, up to but not including the month of death, 108% =
+///   $32,400; a survivor born March 1970 takes it at 60, x .715 = $23,166,
+///   or at 67 in full
+/// - the same, but died at 69½ (September 2031): 30 credits, 120% =
+///   $36,000, to that survivor at 67
 #[test]
 fn delayed_credits_pass_to_the_survivor() {
     let cases = [
@@ -161,6 +163,7 @@ fn delayed_credits_pass_to_the_survivor() {
         ((2034, 3), 1974, 2041, 37_200.0),
         ((2030, 3), 1970, 2030, 23_166.0),
         ((2030, 3), 1970, 2037, 32_400.0),
+        ((2031, 9), 1970, 2037, 36_000.0),
     ];
     for (death, born, year, expected) in cases {
         let paid = paid((1962, 3), 30_000.0, 70, death, (born, 3), (year, 3));

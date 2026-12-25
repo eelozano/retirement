@@ -1218,11 +1218,16 @@ fire on plans that are right.
 **The earnings test is not modelled (#237).** Before full retirement age SSA
 withholds $1 of benefits for every $2 of earnings over an annual exempt amount,
 and $1 for every $3 over a higher one in the year that age is reached (20 CFR
-404.430); the engine pays the full benefit beside a salary. It affects only
-someone who claims while still working. It is mostly timing: months withheld
-are taken out of the early-claiming reduction once the person reaches full
-retirement age (404.412), so the benefit is higher from then on. The app
-therefore overstates income in the working years and understates it later.
+404.430); the engine pays the full benefit beside a salary. It affects anyone
+paid a benefit before full retirement age while still working, including a
+survivor, whose benefit the engine can start at 60 with no claiming age entered
+(`survivor::social_security_streams`). For most people it is mostly timing:
+months withheld are taken out of the early-claiming reduction once the person
+reaches full retirement age (404.412), so the benefit is higher from then on,
+though it can take until about 81 to come out even. A survivor whose benefit is
+already capped because the person who died claimed early (rule 3 under "The
+survivor transition") may get none of it back. The app therefore overstates
+income before full retirement age, and usually understates it after.
 
 **An assumed cut** (`Assumptions::social_security_reduction`) is the
 trust-fund-depletion question: from a month on, every benefit pays a share
@@ -1284,7 +1289,7 @@ Almost everything the transition does is expressed as `CashFlowStream`s the main
 
 **Social Security.** The household stops drawing two benefits, and the survivor draws the larger of their own and a widow(er)'s benefit on the decedent's record. That benefit is SSA's figure, not the decedent's own check (#171). `widow_benefit` applies SSA's three rules in SSA's order:
 
-1. **The original benefit** (POMS RS 00615.301, .706): the decedent's PIA, plus the delayed credits they earned. Credits count by their claim if they claimed late, or through the death month if they died past FRA without claiming.
+1. **The original benefit** (POMS RS 00615.301, .706): the decedent's PIA, plus the delayed credits they earned. Credits count by their claim if they claimed late, or up to but not including the death month if they died past FRA without claiming.
 2. **The age reduction** (Handbook §724): up to 28.5% off, spread over the months from 60 to the survivor's *survivor* FRA. That table runs two birth years behind the retirement one (`FullRetirementAge::survivor_for_birth_year`).
 3. **RIB-LIM** (POMS RS 00615.320): a decedent who claimed before FRA leaves no more than the larger of their reduced benefit and 82.5% of PIA. Since the age reduction comes first, at survivor FRA the 82.5% acts as a floor under the early claimer's reduced check.
 

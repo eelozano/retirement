@@ -562,11 +562,14 @@ than the return assumption you spent an afternoon on.
 - **The Social Security earnings test.** Before full retirement age, SSA
   withholds $1 of benefits for every $2 earned over a yearly limit ($24,480 in
   2026), and $1 for every $3 over a higher one ($65,160) in the year full
-  retirement age is reached. The app pays the full benefit. It only affects
-  someone who claims while still working, and it is mostly timing: from full
-  retirement age SSA raises the benefit to make up for the months withheld. So
-  such a plan shows more income than it would get while working, and less than
-  it would get afterwards.
+  retirement age is reached. The app pays the full benefit. This affects anyone
+  paid a benefit before full retirement age while still working, including a
+  survivor, whose benefit the app can start at 60 by itself. For most people it
+  is mostly timing: from full retirement age SSA raises the benefit to make up
+  for the months withheld, though it can take until about 81 to come out even. A
+  survivor whose benefit is already capped because the person who died claimed
+  early may get none of it back. So such a plan shows too much income before
+  full retirement age, and usually too little after it.
 - **The 2026 Roth catch-up mandate.** Anyone with more than $150,000 of
   prior-year wages from one employer must make catch-up contributions as Roth;
   the app still treats them as pre-tax, which overstates the deduction in those
