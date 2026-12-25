@@ -85,4 +85,22 @@ describe("the History ledger's file (#277, #278)", () => {
     ].join("\r\n");
     expect(ledgerCsv(plan, detail, false)).toBe(CSV_BOM + expected);
   });
+
+  it("says the household is invented, above the header row, for an example household", () => {
+    const sample = { ...plan, sample: true } as unknown as Plan;
+    const lines = ledgerCsv(sample, detail, true).split("\n");
+    const label = lines.indexOf("# Example household: invented data — not your finances");
+    expect(label).toBeGreaterThan(-1);
+    const header = lines.findIndex((l) => l.startsWith("Historical year,"));
+    expect(label).toBeLessThan(header);
+    expect(lines[header]).toBe(
+      ledgerCsv(plan, detail, true)
+        .split("\n")
+        .find((l) => l.startsWith("Historical year,")),
+    );
+  });
+
+  it("adds nothing to a real plan's ledger", () => {
+    expect(ledgerCsv(plan, detail, true)).not.toContain("Example household");
+  });
 });

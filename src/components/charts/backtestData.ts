@@ -283,6 +283,8 @@ export function ledgerCsv(
   const lines = [
     "# Retirement Planner historical backtest",
     `# Plan: ${plan.name}`,
+    // Same wording as the projection CSV and the on-screen badge (#277).
+    ...(plan.sample ? ["# Example household: invented data — not your finances"] : []),
     `# Start year: ${detail.start_year} (${STATUS_LABEL[detail.status]})`,
     `# Basis: ${realDollars ? "Today's dollars (deflated by this start year's own CPI)" : "Nominal dollars"}`,
     "Historical year,Plan year,Ages,Inflation,Stocks,Bonds,Portfolio return,Portfolio real return,Income,Spending,Taxes,Withdrawals,Net worth,Shortfall",

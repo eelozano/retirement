@@ -49,6 +49,9 @@ export function buildProjectionCsv(
   const meta = [
     "# Retirement Planner projection export",
     `# Plan: ${plan.name}`,
+    // Same wording as the on-screen badge (#103, #277): a sample plan's
+    // numbers are invented, and the file has to say so on its own.
+    ...(plan.sample ? ["# Example household: invented data — not your finances"] : []),
     `# Basis: ${basisLabel}`,
     `# Generated: ${new Date().toISOString()}`,
   ];

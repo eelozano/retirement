@@ -259,3 +259,25 @@ describe("the file's bytes (#278)", () => {
     );
   });
 });
+
+describe("an example household (#277)", () => {
+  const example = { ...plan, sample: true } as unknown as Plan;
+  const LABEL = "# Example household: invented data — not your finances";
+
+  it("says the household is invented in the metadata block, above the header row", () => {
+    const lines = buildProjectionCsv(example, projection, false).split("\r\n");
+    const label = lines.indexOf(LABEL);
+    expect(label).toBeGreaterThan(-1);
+    // Above the blank line that ends the metadata, so the header row is untouched.
+    expect(label).toBeLessThan(lines.indexOf(""));
+    expect(lines[lines.indexOf("") + 1]).toBe(
+      buildProjectionCsv(plan, projection, false).split("\r\n")[5],
+    );
+  });
+
+  it("adds nothing to a real plan's file", () => {
+    expect(buildProjectionCsv(plan, projection, false)).not.toContain(
+      "Example household",
+    );
+  });
+});
