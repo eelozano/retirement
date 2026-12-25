@@ -188,7 +188,7 @@ describe("Reinvest leftover cash into (#227)", () => {
 
     await userEvent.selectOptions(select(), "Default");
     expect(usePlanStore.getState().plan?.assumptions.reinvest_into).toBeNull();
-    expect(shown()).toBe("First taxable account (The brokerage)");
+    expect(shown()).toBe("First taxable or savings account (The brokerage)");
   });
 
   it("says when the account is gone", () => {
@@ -204,6 +204,60 @@ describe("Reinvest leftover cash into (#227)", () => {
     ]);
     render(<AssumptionsSection />);
     expect(shown()).toBe("The savings");
+  });
+});
+
+describe("Reinvest leftover cash into, with savings accounts (#251)", () => {
+  function accounts(list: { id: string; kind: string }[]) {
+    usePlanStore.setState((s) => {
+      const draft = structuredClone(s.plan) as Plan;
+      draft.accounts = list.map((a) => ({
+        ...a,
+        name: `The ${a.id}`,
+      })) as unknown as Plan["accounts"];
+      return { plan: draft };
+    });
+  }
+  const select = () =>
+    screen.getByLabelText("Reinvest leftover cash into") as HTMLSelectElement;
+  const offered = () => [...select().options].map((o) => o.text);
+  const chosen = () => usePlanStore.getState().plan?.assumptions.reinvest_into;
+
+  // The engine's default is the first of either kind in plan order.
+  it("names a savings account listed first as the default", () => {
+    accounts([
+      { id: "savings", kind: "Savings" },
+      { id: "brokerage", kind: "Taxable" },
+    ]);
+    render(<AssumptionsSection />);
+    expect(select().selectedOptions[0]?.text).toBe(
+      "First taxable or savings account (The savings)",
+    );
+  });
+
+  it("offers every taxable and savings account, in plan order, and no other", async () => {
+    accounts([
+      { id: "savings", kind: "Savings" },
+      { id: "roth", kind: "Roth" },
+      { id: "brokerage", kind: "Taxable" },
+    ]);
+    render(<AssumptionsSection />);
+    expect(offered()).toEqual([
+      "First taxable or savings account (The savings)",
+      "The savings",
+      "The brokerage",
+    ]);
+
+    await userEvent.selectOptions(select(), "brokerage");
+    expect(chosen()).toBe("brokerage");
+    await userEvent.selectOptions(select(), "savings");
+    expect(chosen()).toBe("savings");
+  });
+
+  it("says there is none yet when the household has no such account", () => {
+    accounts([{ id: "roth", kind: "Roth" }]);
+    render(<AssumptionsSection />);
+    expect(offered()).toEqual(["First taxable or savings account (none yet)"]);
   });
 });
 
