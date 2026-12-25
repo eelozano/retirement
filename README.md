@@ -571,10 +571,11 @@ than the return assumption you spent an afternoon on.
   early may get none of it back. So such a plan shows too much income before
   full retirement age, and usually too little after it.
 - **The 2026 Roth catch-up mandate.** Anyone with more than $150,000 of
-  prior-year wages from one employer must make catch-up contributions as Roth;
+  prior-year wages from one employer ($155,000 for contributions made in 2027)
+  must make catch-up contributions as Roth;
   the app still treats them as pre-tax, which overstates the deduction in those
   years and understates it in retirement. It touches only high earners over 50
-  contributing the maximum, by at most $8,000 a year each ($11,250 at ages 60–63).
+  contributing the maximum, by at most $8,500 a year each ($11,750 at ages 60–63).
 - **The 3.8% net investment income tax.** It is added to investment income,
   such as dividends and capital gains, once modified adjusted gross income
   passes $250,000 for a joint return or $200,000 for a single filer ($125,000

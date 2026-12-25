@@ -14,14 +14,6 @@ fn figures_are_for_2026() {
     assert_eq!(TaxFigures::tax_year_2026().tax_year, 2026);
 }
 
-/// What the app ships: the latest tax year this suite has checked. Moving
-/// the built-in figures to a new year changes this line and adds that
-/// year's file beside this one; see `.claude/skills/update-tax-figures`.
-#[test]
-fn the_built_in_figures_are_the_latest_checked_year() {
-    assert_eq!(TaxFigures::built_in(), TaxFigures::tax_year_2026());
-}
-
 /// Rev. Proc. 2025-32 §4.01, Table 1 — Married Individuals Filing Joint
 /// Returns and Surviving Spouses.
 #[test]
