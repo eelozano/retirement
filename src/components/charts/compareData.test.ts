@@ -268,16 +268,21 @@ describe("comparisonSummary", () => {
   });
 });
 
-describe("comparisonSummary — scenarios ending in different years (#265)", () => {
-  /** A projection of one snapshot a year, from 2025. */
-  const worth = (...values: number[]) =>
-    projection(
-      values.map((net_worth, i) =>
+describe("comparisonSummary — the year compared (#265)", () => {
+  /** A plan ending in a given month, with its net worth at the end of each
+   * year from 2025. */
+  const plan = (year: number, month: number, ...worth: number[]) => ({
+    people: [
+      { birth: { year: 1980, month }, life_expectancy_age: year - 1980 } as Person,
+    ],
+    projection: projection(
+      worth.map((net_worth, i) =>
         snapshot({ period_start: { year: 2025 + i, month: 1 }, net_worth }),
       ),
-    );
+    ),
+  });
   const summarize = (
-    scenarios: Record<string, ReturnType<typeof projection>>,
+    scenarios: Record<string, Pick<ReturnType<typeof plan>, "people" | "projection">>,
     realDollars = false,
   ) =>
     Object.fromEntries(
@@ -285,8 +290,7 @@ describe("comparisonSummary — scenarios ending in different years (#265)", () 
         Object.entries(scenarios).map(([id, p]) => ({
           id,
           name: id,
-          people: [],
-          projection: p,
+          ...p,
           monteCarlo: null,
         })),
         "base",
@@ -294,78 +298,131 @@ describe("comparisonSummary — scenarios ending in different years (#265)", () 
       ).map((row) => [row.id, row]),
     );
 
-  it("compares each scenario with the base at the last year the two share", () => {
+  it("keeps the last year, part or not, when both plans end in one month", () => {
     const rows = summarize({
-      base: worth(100, 200, 300),
-      longer: worth(100, 210, 330, 900),
-      shorter: worth(100, 180),
+      base: plan(2027, 9, 100, 200, 300),
+      other: plan(2027, 9, 100, 210, 330),
     });
-
-    expect(rows.longer).toMatchObject({
-      endYear: 2028,
-      finalNetWorth: 900,
+    expect(rows.other).toMatchObject({
       comparedYear: 2027,
+      comparedAs: "end",
       deltaVsBase: 30,
-    });
-    expect(rows.shorter).toMatchObject({
-      endYear: 2026,
-      finalNetWorth: 180,
-      comparedYear: 2026,
-      deltaVsBase: -20,
     });
     expect(rows.base).toMatchObject({ endYear: 2027, finalNetWorth: 300 });
   });
 
-  it("deflates both sides by their own factors at the shared year", () => {
+  it("takes the last year both cover in full when they end in different years", () => {
+    const rows = summarize({
+      base: plan(2027, 9, 100, 200, 300),
+      longer: plan(2028, 9, 100, 210, 330, 900),
+      shorter: plan(2026, 9, 100, 180),
+    });
+    expect(rows.longer).toMatchObject({
+      endYear: 2028,
+      finalNetWorth: 900,
+      comparedYear: 2026,
+      comparedAs: "fullYear",
+      deltaVsBase: 10,
+    });
+    expect(rows.shorter).toMatchObject({
+      endYear: 2026,
+      finalNetWorth: 180,
+      comparedYear: 2025,
+      comparedAs: "fullYear",
+      deltaVsBase: 0,
+    });
+  });
+
+  it("does the same for two months of one year", () => {
+    const rows = summarize({
+      base: plan(2027, 9, 100, 200, 300),
+      later: plan(2027, 11, 100, 210, 330),
+    });
+    expect(rows.later).toMatchObject({
+      comparedYear: 2026,
+      comparedAs: "fullYear",
+      deltaVsBase: 10,
+    });
+  });
+
+  it("counts a year as full only for a plan ending after its December", () => {
+    const longer = plan(2029, 6, 100, 200, 300, 400, 500);
+    // The end month isn't counted: a January end has all of the year before,
+    // and a December end hasn't all of its own.
+    expect(
+      summarize({ base: plan(2028, 1, 100, 200, 300, 400), longer }).longer,
+    ).toMatchObject({ comparedYear: 2027 });
+    expect(
+      summarize({ base: plan(2027, 12, 100, 200, 300), longer }).longer,
+    ).toMatchObject({ comparedYear: 2026 });
+  });
+
+  it("counts the first year, begun mid-year by both, as one they cover", () => {
+    const midYear = (year: number, month: number, ...worth: number[]) => {
+      const made = plan(year, month, ...worth);
+      const first = made.projection.snapshots[0];
+      if (first) first.period_start.month = 7;
+      return made;
+    };
+    const rows = summarize({
+      base: midYear(2026, 3, 100, 200),
+      longer: midYear(2027, 3, 130, 250, 300),
+    });
+    expect(rows.longer).toMatchObject({
+      comparedYear: 2025,
+      comparedAs: "fullYear",
+      deltaVsBase: 30,
+    });
+  });
+
+  it("falls back to the last shared year when none is covered in full", () => {
+    const rows = summarize({
+      base: plan(2025, 9, 100),
+      longer: plan(2026, 9, 140, 300),
+    });
+    expect(rows.longer).toMatchObject({
+      comparedYear: 2025,
+      comparedAs: "partYear",
+      deltaVsBase: 40,
+    });
+  });
+
+  it("deflates both sides by their own factors at the year compared", () => {
     const at = (year: number, net_worth: number, deflator_end: number) =>
       snapshot({ period_start: { year, month: 1 }, net_worth, deflator_end });
     const rows = summarize(
       {
-        base: projection([at(2025, 200, 2)]),
-        longer: projection([at(2025, 600, 4), at(2026, 999, 8)]),
+        base: {
+          ...plan(2026, 9),
+          projection: projection([at(2025, 200, 2), at(2026, 1, 1)]),
+        },
+        longer: {
+          ...plan(2027, 9),
+          projection: projection([at(2025, 600, 4), at(2026, 999, 8)]),
+        },
       },
       true,
     );
     expect(rows.longer?.deltaVsBase).toBe(50);
   });
 
-  it("measures nothing, not $0, against a base with no years", () => {
-    const rows = summarize({ base: projection([]), other: worth(500) });
-    expect(rows.other).toMatchObject({ deltaVsBase: null, comparedYear: null });
+  it("measures nothing, not $0, with no year in common", () => {
+    const rows = summarize({ base: plan(2025, 1), other: plan(2027, 9, 500) });
+    expect(rows.other).toMatchObject({
+      deltaVsBase: null,
+      comparedYear: null,
+      comparedAs: null,
+    });
     expect(rows.base).toMatchObject({ finalNetWorth: null, endYear: null });
   });
 
   it("names no year when there is no base", () => {
-    const rows = summarize({ other: worth(500) });
-    expect(rows.other).toMatchObject({ deltaVsBase: null, comparedYear: null });
-  });
-});
-
-describe("comparisonSummary — the month each plan ends", () => {
-  const born = (month: number, life_expectancy_age: number) =>
-    ({ birth: { year: 1980, month }, life_expectancy_age }) as Person;
-  const end = (people: Person[]) =>
-    comparisonSummary(
-      [
-        {
-          id: "base",
-          name: "Base",
-          people,
-          projection: projection([]),
-          monteCarlo: null,
-        },
-      ],
-      "base",
-      false,
-    )[0]?.planEndMonth;
-
-  it("is the last death in the household, to the month", () => {
-    expect(end([born(9, 92), born(3, 90)])).toBe(2072 * 12 + 8);
-    expect(end([born(12, 92), born(3, 90)])).toBe(2072 * 12 + 11);
-  });
-
-  it("is unknown for a plan with no people", () => {
-    expect(end([])).toBeNull();
+    const rows = summarize({ other: plan(2027, 9, 500) });
+    expect(rows.other).toMatchObject({
+      deltaVsBase: null,
+      comparedYear: null,
+      comparedAs: null,
+    });
   });
 });
 

@@ -43,8 +43,17 @@ export function ComparisonTable(props: {
   // With no base there is no difference to wait for.
   const base = props.rows.find((row) => row.isBase);
   const hasBase = base !== undefined;
-  const endsDiffer =
-    hasBase && props.rows.some((row) => row.planEndMonth !== base.planEndMonth);
+  // What the note under the table has to explain about the years compared.
+  const others = props.rows.filter((row) => !row.isBase);
+  const inFull = others.some((row) => row.comparedAs === "fullYear");
+  const partYear = others.some((row) => row.comparedAs === "partYear");
+  const yearsAfter =
+    hasBase &&
+    others.some(
+      (row) =>
+        row.comparedYear !== null &&
+        row.comparedYear < Math.max(row.endYear ?? 0, base.endYear ?? 0),
+    );
   const year = (value: number | null) =>
     value === null ? null : (
       <>
@@ -151,12 +160,13 @@ export function ComparisonTable(props: {
       </table>
       {hasBase && props.rows.length > 1 && (
         <p className="compare-hint comparison-note">
-          The net worth “Vs. base” is measured at the last year a scenario and the base
-          both reach. Every other figure covers that scenario's own whole plan.
-          {/* The year compared is then the shorter plan's last, which its
-              income and spending need not fill. */}
-          {endsDiffer &&
-            " A plan's last year has income and spending only up to the last death, so the difference there includes any months only the longer plan goes on."}
+          Each net worth “Vs. base” is taken in the year shown with it.
+          {inFull &&
+            " Where two plans end at different times, that is the last year both cover in full."}
+          {partYear &&
+            " Where two plans have no full year in common, it is the last both reach: a plan's last year has income and spending only up to the last death, so the difference includes any months only the longer plan goes on."}
+          {yearsAfter && " Years after the one compared aren't in that figure."} Every
+          other figure covers that scenario's own whole plan.
         </p>
       )}
     </div>

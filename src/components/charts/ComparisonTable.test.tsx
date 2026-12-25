@@ -10,9 +10,9 @@ const row = (overrides: Partial<ComparisonSummaryRow>): ComparisonSummaryRow => 
   isBase: true,
   finalNetWorth: 10_000_000,
   endYear: 2072,
-  planEndMonth: 2072 * 12 + 8,
   deltaVsBase: 0,
   comparedYear: 2072,
+  comparedAs: "end",
   depletionYear: null,
   lifetimeTaxes: 1_000,
   lifetimePenalty: 0,
@@ -29,8 +29,9 @@ const longer = row({
   isBase: false,
   finalNetWorth: 13_600_000,
   endYear: 2082,
-  planEndMonth: 2082 * 12 + 8,
   deltaVsBase: 45_000,
+  comparedYear: 2071,
+  comparedAs: "fullYear",
   successRate: 0.675,
   successDeltaVsBase: -0.135,
 });
@@ -51,7 +52,7 @@ describe("the comparison table's years (#265)", () => {
     // Amounts are never typed out: Node versions disagree on whether a round
     // one keeps its ".0".
     expect(netWorth).toBe(`${money(13_600_000)} in 2082`);
-    expect(versus).toBe(`+${money(45_000)} in 2072`);
+    expect(versus).toBe(`+${money(45_000)} in 2071`);
     expect(cells("Base plan")[1]).toBe(`${money(10_000_000)} in 2072`);
     expect(cells("Base plan")[2]).toBe("—");
   });
@@ -60,34 +61,64 @@ describe("the comparison table's years (#265)", () => {
     render(<ComparisonTable rows={[row({}), longer]} />);
 
     expect(screen.getByText(/Monte Carlo, whole plan/)).toBeInTheDocument();
-    expect(
-      screen.getByText(/last year a scenario and the base both reach/),
-    ).toHaveTextContent("Every other figure covers that scenario's own whole plan");
+    expect(screen.getByText(/taken in the year shown with it/)).toHaveTextContent(
+      "Every other figure covers that scenario's own whole plan",
+    );
     // Success is never given the compared year.
-    expect(cells("Ten years longer").slice(5).join()).not.toMatch(/2072/);
+    expect(cells("Ten years longer").slice(5).join()).not.toMatch(/2071/);
   });
 
-  it("says the shorter plan's last year may be only partly paid for", () => {
-    const { rerender } = render(<ComparisonTable rows={[row({}), longer]} />);
-    expect(screen.getByText(/only up to the last death/)).toBeInTheDocument();
+  /** The note under the table. */
+  const note = () => screen.getByText(/taken in the year shown with it/);
 
-    // Neither plan stops short of the other.
-    const together = { ...longer, endYear: 2072, planEndMonth: 2072 * 12 + 8 };
-    rerender(<ComparisonTable rows={[row({}), together]} />);
-    expect(screen.queryByText(/only up to the last death/)).toBeNull();
+  it("says why that year, and that later ones are left out", () => {
+    render(<ComparisonTable rows={[row({}), longer]} />);
+
+    expect(note()).toHaveTextContent("the last year both cover in full");
+    expect(note()).toHaveTextContent(
+      "Years after the one compared aren't in that figure",
+    );
+    expect(note()).not.toHaveTextContent("up to the last death");
   });
 
-  it("says so when the plans end in different months of one year", () => {
-    const later = { ...longer, endYear: 2072, planEndMonth: 2072 * 12 + 11 };
-    render(<ComparisonTable rows={[row({}), later]} />);
-    expect(screen.getByText(/only up to the last death/)).toBeInTheDocument();
+  it("has nothing to add when the plans end together", () => {
+    const together = {
+      ...longer,
+      endYear: 2072,
+      comparedYear: 2072,
+      comparedAs: "end" as const,
+    };
+    render(<ComparisonTable rows={[row({}), together]} />);
+
+    expect(note()).not.toHaveTextContent(/in full|Years after|last death/);
+  });
+
+  it("explains the part year only where there is no full one", () => {
+    const short = {
+      ...longer,
+      comparedYear: 2072,
+      comparedAs: "partYear" as const,
+    };
+    render(<ComparisonTable rows={[row({}), short]} />);
+
+    expect(note()).toHaveTextContent("no full year in common");
+    expect(note()).toHaveTextContent("only up to the last death");
+    expect(note()).not.toHaveTextContent("both cover in full");
+    // The longer plan still goes on past 2072.
+    expect(note()).toHaveTextContent("Years after the one compared");
   });
 
   it("shows a dash, with no run to wait for, when there is no base", () => {
     render(
       <ComparisonTable
         rows={[
-          { ...longer, deltaVsBase: null, comparedYear: null, successDeltaVsBase: null },
+          {
+            ...longer,
+            deltaVsBase: null,
+            comparedYear: null,
+            comparedAs: null,
+            successDeltaVsBase: null,
+          },
         ]}
         monteCarloPending
       />,
@@ -96,6 +127,6 @@ describe("the comparison table's years (#265)", () => {
     const all = screen.getAllByRole("cell").map((cell) => cell.textContent);
     expect(all[2]).toBe("—");
     expect(all[6]).toBe("—");
-    expect(screen.queryByText(/both reach/)).toBeNull();
+    expect(screen.queryByText(/taken in the year shown/)).toBeNull();
   });
 });

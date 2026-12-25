@@ -119,6 +119,11 @@ export function mergeActiveBand(
   });
 }
 
+/** How the year a difference from the base is taken in was chosen: the two
+ * plans' last, both ending in one month; the last year both cover in full; or,
+ * with no full year in common, the last both reach, which only part covers. */
+export type ComparedAs = "end" | "fullYear" | "partYear";
+
 export interface ComparisonSummaryRow {
   id: string;
   name: string;
@@ -128,17 +133,15 @@ export interface ComparisonSummaryRow {
   /** The last year of this scenario's own plan, which `finalNetWorth` and
    * `p10AtEnd` are read at. */
   endYear: number | null;
-  /** The month this scenario's own plan ends, counted from year zero. Two
-   * plans can end in one year and still be paid for over different months. */
-  planEndMonth: number | null;
   /** Net worth less the base's, both at `comparedYear`: not the difference of
    * the two `finalNetWorth`s when the plans end in different years. Null when
    * there is no base to measure against. */
   deltaVsBase: number | null;
-  /** The last year this scenario and the base both reach (#265). Two plans of
-   * different lengths measured at their own ends would differ by the years
-   * one of them has and the other hasn't. */
+  /** The year `deltaVsBase` is taken in (#265), chosen as `comparedAs` says.
+   * Two plans of different lengths measured at their own ends would differ by
+   * the years one of them has and the other hasn't. */
   comparedYear: number | null;
+  comparedAs: ComparedAs | null;
   depletionYear: number | null;
   /** Income tax only; the early-withdrawal penalty is `lifetimePenalty`. */
   lifetimeTaxes: number;
@@ -195,7 +198,7 @@ function lifetimePenalty(projection: Projection, realDollars: boolean): number {
 
 /** The 10th-percentile net worth at this scenario's own last period — "at
  * end" means each scenario's end, as for `finalNetWorth`; only the difference
- * from the base is taken at a shared year. Deflated by that period's own
+ * from the base is taken in a year both have. Deflated by that period's own
  * end-of-period factor, since scenarios can carry different inflation
  * assumptions. */
 function p10AtEnd(monteCarlo: MonteCarloResult, realDollars: boolean): number | null {
@@ -206,11 +209,32 @@ function p10AtEnd(monteCarlo: MonteCarloResult, realDollars: boolean): number | 
 
 /** Mirrors the engine's `Plan::end_month`: the last death in the household,
  * which income and spending stop before. */
-function planEndMonth(people: readonly Person[]): number | null {
-  if (people.length === 0) return null;
+function planEndMonth(people: readonly Person[]): number {
   return Math.max(
     ...people.map((p) => (p.birth.year + p.life_expectancy_age) * 12 + p.birth.month - 1),
   );
+}
+
+/** The year two plans are compared in, out of those both reach, given the
+ * month each ends. */
+function comparedAt(
+  shared: readonly number[],
+  end: number,
+  baseEnd: number,
+): { year: number; as: ComparedAs } | null {
+  if (shared.length === 0) return null;
+  const last = Math.max(...shared);
+  // Plans ending in one month cover the same months of their last year, so it
+  // compares fairly though it may not be a whole one.
+  if (end === baseEnd) return { year: last, as: "end" };
+  // A year is covered in full when neither plan ends before the next January.
+  // The first year counts, though it may begin mid-year: every scenario
+  // compared starts in the household's as-of month, so both have the same
+  // months of it.
+  const full = shared.filter((year) => (year + 1) * 12 <= Math.min(end, baseEnd));
+  return full.length > 0
+    ? { year: Math.max(...full), as: "fullYear" }
+    : { year: last, as: "partYear" };
 }
 
 interface ScenarioSummaryInput {
@@ -231,7 +255,7 @@ interface ScenarioSummaryInput {
  * one.
  *
  * Every figure covers the scenario's own whole plan except `deltaVsBase`,
- * which is taken at `comparedYear`. */
+ * which is taken in `comparedYear`. */
 export function comparisonSummary(
   scenarios: readonly ScenarioSummaryInput[],
   baseId: string,
@@ -240,13 +264,16 @@ export function comparisonSummary(
   const base = scenarios.find((s) => s.id === baseId);
   const baseByYear = base ? netWorthByYear(base.projection, realDollars) : null;
   const baseSuccess = base?.monteCarlo?.success_rate ?? null;
+  const baseEnd = base ? planEndMonth(base.people) : null;
 
   return scenarios.map((s) => {
     const byYear = netWorthByYear(s.projection, realDollars);
     const years = [...byYear.keys()];
     const endYear = years.length > 0 ? Math.max(...years) : null;
     const shared = years.filter((year) => baseByYear?.has(year));
-    const comparedYear = shared.length > 0 ? Math.max(...shared) : null;
+    const compared =
+      baseEnd === null ? null : comparedAt(shared, planEndMonth(s.people), baseEnd);
+    const comparedYear = compared?.year ?? null;
     const at = (values: Map<number, number> | null, year: number | null) =>
       year === null ? undefined : values?.get(year);
     const own = at(byYear, comparedYear);
@@ -259,9 +286,9 @@ export function comparisonSummary(
       isBase,
       finalNetWorth: at(byYear, endYear) ?? null,
       endYear,
-      planEndMonth: planEndMonth(s.people),
       deltaVsBase: own === undefined || theirs === undefined ? null : own - theirs,
       comparedYear,
+      comparedAs: compared?.as ?? null,
       depletionYear: depletionYear(s.projection),
       lifetimeTaxes: lifetimeTaxes(s.projection, realDollars),
       lifetimePenalty: lifetimePenalty(s.projection, realDollars),
