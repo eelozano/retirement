@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { currencyCompact } from "../../lib/format";
+import { currencyCompact, successPercent } from "../../lib/format";
 import type { BacktestResult } from "../../types/generated/BacktestResult";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
 import type { CohortSummary } from "../../types/generated/CohortSummary";
 import type { Plan } from "../../types/generated/Plan";
 import type { Projection } from "../../types/generated/Projection";
+import { successMargin } from "../charts/planData";
 
 vi.mock("../../lib/api", () => ({
   runBacktest: vi.fn(),
@@ -160,7 +161,7 @@ beforeEach(() => {
     plan,
     projection,
     presets: { strategy_stock_share: { ...rates(0.6), aggressive: 0.8 } } as never,
-    monteCarlo: { success_rate: 0.41 } as never,
+    monteCarlo: { success_rate: 0.41, n_paths: 5000 } as never,
     monteCarloStale: false,
     realDollars: true,
   });
@@ -170,7 +171,7 @@ describe("the History screen", () => {
   it("never shows another scenario's replay while its own runs (#246)", async () => {
     render(<HistoryScreen />);
     await settle();
-    expect(screen.getByText("67%")).toBeTruthy();
+    expect(screen.getByText("66.7%")).toBeTruthy();
 
     vi.mocked(api.runBacktest).mockReturnValue(new Promise(() => {}));
     act(() =>
@@ -179,7 +180,7 @@ describe("the History screen", () => {
         projection: { ...projection },
       }),
     );
-    expect(screen.queryByText("67%")).toBeNull();
+    expect(screen.queryByText("66.7%")).toBeNull();
     expect(screen.getByText(/Replaying your plan/)).toBeTruthy();
   });
 
@@ -188,21 +189,41 @@ describe("the History screen", () => {
     await settle();
     vi.mocked(api.runBacktest).mockReturnValue(new Promise(() => {}));
     act(() => usePlanStore.setState({ projection: { ...projection } }));
-    expect(screen.getByText("67%")).toBeTruthy();
+    expect(screen.getByText("66.7%")).toBeTruthy();
   });
 
   it("leads with the decided rate and says what it leaves out", async () => {
     render(<HistoryScreen />);
     await settle();
-    expect(screen.getByText("67%")).toBeTruthy();
+    expect(screen.getByText("66.7%")).toBeTruthy();
     expect(screen.getByText("1 of 3 start years ran out")).toBeTruthy();
     expect(screen.getByText(/1 recent ones are still going/)).toBeTruthy();
+  });
+
+  it("shows Monte Carlo the way the Plan screen does, so 99.6% never reads as 100% (#276)", async () => {
+    usePlanStore.setState({
+      monteCarlo: { success_rate: 0.996, n_paths: 5000 } as never,
+    });
+    render(<HistoryScreen />);
+    await settle();
+    const planText = successPercent(0.996, successMargin(0.996, 5000));
+    expect(planText).toBe("99.6%");
+    expect(screen.getByText(`Monte Carlo: ${planText}`)).toBeTruthy();
+    expect(screen.queryByText(/Monte Carlo: 100%/)).toBeNull();
+  });
+
+  it("does not round the historical rate up to 100% either (#276)", async () => {
+    vi.mocked(api.runBacktest).mockResolvedValue({ ...result, success_rate: 0.996 });
+    render(<HistoryScreen />);
+    await settle();
+    expect(screen.getByText("99.6%")).toBeTruthy();
+    expect(screen.queryByText("100%")).toBeNull();
   });
 
   it("sets the two rates side by side, with what history paid against the plan", async () => {
     render(<HistoryScreen />);
     await settle();
-    expect(screen.getByText("History: 67%")).toBeTruthy();
+    expect(screen.getByText("History: 66.7%")).toBeTruthy();
     expect(screen.getByText("Monte Carlo: 41%")).toBeTruthy();
     expect(screen.getByText(/the Aggressive mix \(80\/20\)/)).toBeTruthy();
     expect(screen.getByText("6.4%")).toBeTruthy();

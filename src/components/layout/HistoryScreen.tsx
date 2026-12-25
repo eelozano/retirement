@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useBacktest, useCohort } from "../../lib/backtest";
-import { currencyCompact, ratePercent } from "../../lib/format";
+import { currencyCompact, ratePercent, successPercent } from "../../lib/format";
 import { stockBondMix } from "../../lib/returns";
 import { usePlanStore } from "../../store/planStore";
 import type { CohortSummary } from "../../types/generated/CohortSummary";
@@ -15,6 +15,7 @@ import {
   yearsLasted,
 } from "../charts/backtestData";
 import { CohortChart, STATUS_COLOR } from "../charts/CohortChart";
+import { successMargin } from "../charts/planData";
 import { CohortLedger } from "./CohortLedger";
 
 // The History destination (#178): the plan replayed against every start
@@ -113,7 +114,7 @@ export function HistoryScreen() {
             <span className="tile-label">Lasted through history</span>
             <div className="tile-hero-row">
               <span className="tile-hero">
-                {headline.rate === null ? "—" : `${Math.round(headline.rate * 100)}%`}
+                {headline.rate === null ? "—" : successPercent(headline.rate, null)}
               </span>
               <span className="tile-aside">
                 {headline.failed} of {headline.decided} start years ran out
@@ -159,12 +160,15 @@ export function HistoryScreen() {
               <p className="why-fail-sentence">
                 <strong>
                   History:{" "}
-                  {headline.rate === null ? "—" : `${Math.round(headline.rate * 100)}%`}
+                  {headline.rate === null ? "—" : successPercent(headline.rate, null)}
                 </strong>{" "}
                 asks whether your plan would have survived the years that actually
                 happened, in the order they came.{" "}
                 <strong>
-                  Monte Carlo: {mcRate === null ? "—" : `${Math.round(mcRate * 100)}%`}
+                  Monte Carlo:{" "}
+                  {mcRate === null || !monteCarlo
+                    ? "—"
+                    : successPercent(mcRate, successMargin(mcRate, monteCarlo.n_paths))}
                   {mcRate !== null &&
                     monteCarloRunning &&
                     " (from before the latest change)"}

@@ -38,6 +38,22 @@ export const Modal = forwardRef<
     if (!props.open && dialog.open) dialog.close();
   }, [props.open]);
 
+  // Where the last press began, on the backdrop or not. A click on the
+  // backdrop closes the dialog only when the press began there too: a drag
+  // that starts on a number and ends outside the dialog (selecting text)
+  // reaches the dialog as a click, and must not throw away the edits (#280).
+  const pressedOutside = useRef(false);
+  const outside = (e: React.MouseEvent) => {
+    const box = ref.current?.getBoundingClientRect();
+    if (!box) return false;
+    return (
+      e.clientX < box.left ||
+      e.clientX > box.right ||
+      e.clientY < box.top ||
+      e.clientY > box.bottom
+    );
+  };
+
   const close = (
     <button type="button" className="modal-close" onClick={props.onClose}>
       {props.closeLabel ?? "Close"}
@@ -55,8 +71,15 @@ export const Modal = forwardRef<
       onClose={props.onClose}
       // A click landing on the dialog element itself came from ::backdrop —
       // clicks on the content hit a child and stop here.
+      onMouseDown={(e) => {
+        pressedOutside.current = outside(e);
+      }}
       onClick={(e) => {
-        if (e.target === ref.current) props.onClose();
+        const releasedOutside = outside(e);
+        if (e.target === ref.current && pressedOutside.current && releasedOutside) {
+          props.onClose();
+        }
+        pressedOutside.current = false;
       }}
     >
       <div className="modal-body">
