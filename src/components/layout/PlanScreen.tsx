@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { currencyCompact, yearMonth } from "../../lib/format";
-import { depletionYear as computeDepletionYear } from "../../lib/projection";
+import { depletionYear as computeDepletionYear, yearInside } from "../../lib/projection";
 import { readableWarnings } from "../../lib/warnings";
 import { usePlanStore } from "../../store/planStore";
 import { cashFlowRows, cashFlowSummary } from "../charts/cashFlowData";
@@ -56,9 +56,13 @@ export function PlanScreen(props: {
     () => (plan && projection ? chartRows(plan, projection, realDollars) : []),
     [plan, projection, realDollars],
   );
+  // A simulation run before the plan was lengthened or shortened has no
+  // figure for some of its years, so it is left off until it is run again.
+  const bandFits = monteCarlo !== null && monteCarlo.percentiles.length === rows.length;
   const chartData = useMemo(
-    () => (monteCarlo ? mergeFan(rows, fanRows(monteCarlo, realDollars)) : rows),
-    [rows, monteCarlo, realDollars],
+    () =>
+      bandFits && monteCarlo ? mergeFan(rows, fanRows(monteCarlo, realDollars)) : rows,
+    [rows, monteCarlo, bandFits, realDollars],
   );
 
   const depletionYear = projection ? computeDepletionYear(projection) : null;
@@ -131,13 +135,14 @@ export function PlanScreen(props: {
   ];
 
   const defaultPin = defaultPinYear(plan, projection);
-  const activeYear = hoverYear ?? pinnedYear ?? defaultPin;
+  const pinned = yearInside(projection, pinnedYear ?? defaultPin);
+  const activeYear = yearInside(projection, hoverYear ?? pinned);
   const detail = yearDetail(plan, projection, activeYear, series, realDollars);
 
-  const bandOn = showBand && monteCarlo !== null;
-  // `chartData` already carries the percentile fields when `monteCarlo` is
-  // set (via `mergeFan`), regardless of whether the band is toggled on.
-  const activeFanRow = monteCarlo
+  const bandOn = showBand && bandFits;
+  // `chartData` already carries the percentile fields when the simulation
+  // fits (via `mergeFan`), regardless of whether the band is toggled on.
+  const activeFanRow = bandFits
     ? chartData.find((r) => r.year === activeYear)
     : undefined;
   const activeFan = activeFanRow
@@ -229,11 +234,13 @@ export function PlanScreen(props: {
                     role="switch"
                     className="chart-switch"
                     aria-checked={bandOn}
-                    disabled={monteCarlo === null}
+                    disabled={!bandFits}
                     title={
                       monteCarlo === null
                         ? "Monte Carlo results are not available for this plan"
-                        : "Show the Monte Carlo percentile band on this chart"
+                        : bandFits
+                          ? "Show the Monte Carlo percentile band on this chart"
+                          : "The last simulation ran for a different plan length"
                     }
                     aria-describedby="monte-carlo-toggle-hint"
                     onClick={() => setShowBand(!showBand)}
@@ -261,7 +268,7 @@ export function PlanScreen(props: {
                   plan={plan}
                   depletionYear={depletionYear}
                   showBand={bandOn}
-                  pinnedYear={pinnedYear ?? defaultPin}
+                  pinnedYear={pinned}
                   onHoverYear={setHoverYear}
                   onPinYear={setPinnedYear}
                 />

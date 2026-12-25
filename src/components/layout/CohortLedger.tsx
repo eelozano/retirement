@@ -3,7 +3,7 @@ import { exportTextFile } from "../../lib/api";
 import { dateStamp, sanitizedPlanName } from "../../lib/exportFilename";
 import { exportBlock, replayBlock } from "../../lib/exportGuard";
 import { currency, ratePercent } from "../../lib/format";
-import { depletionYear } from "../../lib/projection";
+import { depletionYear, yearInside } from "../../lib/projection";
 import { usePlanStore } from "../../store/planStore";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
 import type { Plan } from "../../types/generated/Plan";
@@ -91,8 +91,8 @@ export function CohortLedger(props: {
     lastYear,
     Math.max(firstYear, defaultPinYear(plan, projection)),
   );
-  const pin = pinnedYear !== null && pinnedYear <= lastYear ? pinnedYear : defaultPin;
-  const activeYear = hoverYear ?? pin;
+  const pin = yearInside(projection, pinnedYear ?? defaultPin);
+  const activeYear = yearInside(projection, hoverYear ?? pin);
   const inspected = yearDetail(plan, projection, activeYear, series, realDollars);
   const era = NOTABLE_ERAS.find((e) => e.year === detail.start_year);
   const basis = realDollars

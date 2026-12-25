@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { currency, currencyCompact } from "../../lib/format";
+import { yearInside } from "../../lib/projection";
 import { usePlanStore } from "../../store/planStore";
 import { CashFlowChart } from "../charts/CashFlowChart";
 import { CashFlowSankey } from "../charts/CashFlowSankey";
@@ -33,7 +34,7 @@ export function CashFlowScreen() {
   const basisNote = realDollars ? "today's dollars · deflated" : "nominal dollars";
   // Pinned from the stack, not hovered: a diagram that re-laid itself out
   // under the pointer would be unreadable.
-  const year = pinnedYear ?? defaultPinYear(plan, projection);
+  const year = yearInside(projection, pinnedYear ?? defaultPinYear(plan, projection));
   const composition = yearComposition(plan, projection, year, series, realDollars);
 
   return (
