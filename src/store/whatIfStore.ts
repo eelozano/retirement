@@ -61,7 +61,11 @@ export const useWhatIfStore = create<WhatIfState>((set, get) => ({
     set({
       basis,
       overrides: fit.overrides,
-      ...(changedUnderThem ? { drift: fit.moved ? "moved" : "kept" } : {}),
+      // A knob pulled back stays said until one is moved by hand: a later change
+      // that moves nothing has still not put it where it was.
+      ...(changedUnderThem
+        ? { drift: fit.moved || was.drift === "moved" ? "moved" : "kept" }
+        : {}),
     });
   },
 

@@ -111,6 +111,7 @@ const plan = {
   ],
   assumptions: {
     inflation: 0.025,
+    social_security_cola: 0.025,
     strategy_returns: {
       very_aggressive: 0.07,
       aggressive: 0.07,
@@ -264,6 +265,60 @@ describe("applyOverrides", () => {
   it("keeps life expectancy a serializable age however far the knob is pushed", () => {
     const draft = applyOverrides(plan, overrides({ lifeExpectancyShiftYears: -200 }));
     expect(draft.people.every((p) => p.life_expectancy_age >= 1)).toBe(true);
+  });
+});
+
+describe("the inflation knob and Social Security (#232)", () => {
+  /** A plan rate of 3%, one benefit with a rate of its own and one without. */
+  const twoRates = (): Plan => {
+    const edited = structuredClone(plan);
+    edited.assumptions.social_security_cola = 0.03;
+    const first = edited.social_security[0];
+    if (first) {
+      edited.social_security = [
+        { ...first, cola_override: 0.01 },
+        { ...first, id: "ss2", owner: "p2", cola_override: null },
+      ];
+    }
+    return edited;
+  };
+
+  it.each([100, -100])("moves both rates with inflation, by %i bp", (bp) => {
+    const draft = applyOverrides(twoRates(), overrides({ inflationShiftBp: bp }));
+    const shift = bp / 10_000;
+    expect(draft.assumptions.inflation).toBeCloseTo(0.025 + shift, 10);
+    expect(draft.assumptions.social_security_cola).toBeCloseTo(0.03 + shift, 10);
+    expect(draft.social_security[0]?.cola_override).toBeCloseTo(0.01 + shift, 10);
+    expect(draft.social_security[1]?.cola_override).toBeNull();
+  });
+
+  // Equal rather than close, or a benefit would creep in today's dollars.
+  it("keeps a rate that started equal to inflation equal to it", () => {
+    for (let bp = -300; bp <= 300; bp += 10) {
+      const { assumptions } = applyOverrides(plan, overrides({ inflationShiftBp: bp }));
+      expect(assumptions.social_security_cola).toBe(assumptions.inflation);
+    }
+  });
+
+  it("changes nothing at rest", () => {
+    expect(applyOverrides(twoRates(), BASELINE)).toEqual(twoRates());
+  });
+
+  it("leaves a stream with a set increase, a pension's, as it is", () => {
+    const edited = twoRates();
+    const pension = edited.streams[0];
+    if (pension) pension.growth = { Fixed: 0.02 };
+    const draft = applyOverrides(edited, overrides({ inflationShiftBp: 200 }));
+    expect(draft.streams[0]?.growth).toEqual({ Fixed: 0.02 });
+  });
+
+  // Inflation itself can go below zero, and the engine judges both the same
+  // way: -100% or lower is refused, on screen, with its reason.
+  it("follows inflation below zero rather than stopping there", () => {
+    const low = structuredClone(plan);
+    low.assumptions.social_security_cola = 0.01;
+    const draft = applyOverrides(low, overrides({ inflationShiftBp: -300 }));
+    expect(draft.assumptions.social_security_cola).toBeCloseTo(-0.02, 10);
   });
 });
 
