@@ -95,9 +95,21 @@ export function PlanScreen(props: {
   // anyone clicks through.
   const flows = cashFlowRows(projection, realDollars);
   const firstFlow = flows[0];
-  const crossover = cashFlowSummary(flows).crossoverYear;
-  const atCrossover =
-    crossover !== null ? flows.find((f) => f.year === crossover) : undefined;
+  const summary = cashFlowSummary(flows);
+  const atCrossover = flows.find((f) => f.year === summary.crossoverYear);
+  // Withdrawals that never overtake income still happen, so the third number
+  // is then the largest of them (#260).
+  const drawn = atCrossover
+    ? { label: `Withdrawals ${atCrossover.year}`, value: atCrossover.withdrawals }
+    : summary.peakWithdrawalYear !== null
+      ? {
+          label: `Largest withdrawal ${summary.peakWithdrawalYear}`,
+          value: summary.peakWithdrawal,
+          note: summary.withdrawalsPassedIncome
+            ? "Income stays ahead, RMDs aside."
+            : "Income stays ahead.",
+        }
+      : { label: "Withdrawals", value: 0 };
   const cashPeek = [
     {
       label: `Income ${firstFlow?.year ?? ""}`,
@@ -106,14 +118,16 @@ export function PlanScreen(props: {
     },
     {
       label: `Outflow ${firstFlow?.year ?? ""}`,
-      value: Math.abs((firstFlow?.expenses ?? 0) + (firstFlow?.taxes ?? 0)),
+      // Everything the year details list as money out.
+      value: Math.abs(
+        (firstFlow?.expenses ?? 0) +
+          (firstFlow?.taxes ?? 0) +
+          (firstFlow?.penalty ?? 0) +
+          (firstFlow?.contributions ?? 0),
+      ),
       color: "var(--series-3)",
     },
-    {
-      label: atCrossover ? `Withdrawals ${atCrossover.year}` : "Withdrawals",
-      value: atCrossover?.withdrawals ?? 0,
-      color: "var(--series-1)",
-    },
+    { ...drawn, color: "var(--series-1)" },
   ];
 
   const defaultPin = defaultPinYear(plan, projection);
@@ -290,14 +304,17 @@ export function PlanScreen(props: {
                 </span>
               </span>
               <span className="card-spacer" />
-              {cashPeek.map((c) => (
-                <span className="entry-card-peek" key={c.label}>
-                  <span className="tile-label">{c.label}</span>
-                  <span className="entry-card-value" style={{ color: c.color }}>
-                    {currencyCompact(c.value)}
+              <span className="entry-card-peeks">
+                {cashPeek.map((c) => (
+                  <span className="entry-card-peek" key={c.label}>
+                    <span className="tile-label">{c.label}</span>
+                    <span className="entry-card-value" style={{ color: c.color }}>
+                      {currencyCompact(c.value)}
+                    </span>
+                    {"note" in c && <span className="entry-card-note">{c.note}</span>}
                   </span>
-                </span>
-              ))}
+                ))}
+              </span>
               <svg
                 width="16"
                 height="16"

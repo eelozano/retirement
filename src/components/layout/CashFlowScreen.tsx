@@ -48,7 +48,11 @@ export function CashFlowScreen() {
             <div className="tile-sub">
               {summary.crossoverYear !== null
                 ? "The first year the portfolio funds more of the household than earnings do."
-                : "Earnings cover the household for the whole projection."}
+                : summary.peakWithdrawalYear === null
+                  ? "Nothing is withdrawn in any year."
+                  : summary.withdrawalsPassedIncome
+                    ? "Income stays ahead, required distributions aside."
+                    : "Income stays ahead of withdrawals in every year."}
             </div>
           </div>
 
