@@ -49,6 +49,7 @@ use engine::model::{
     Scenario, SocialSecurityBenefitId, StreamBoundary, StreamId, YearMonth,
 };
 use serde::Deserialize;
+use ts_rs::TS;
 
 use crate::opened::ScenarioRef;
 use crate::storage::{self, refreshes_dir};
@@ -57,11 +58,12 @@ use crate::storage::{self, refreshes_dir};
 /// statements, the statement's Social Security figures, and the rates the
 /// user re-affirmed or retyped.
 ///
-/// A command-only input shape, hand-declared like `NewPerson` — the screen
+/// A command-only input shape — the screen
 /// has no business supplying an observation's date per account (there is one
 /// date for the sitting) or a previous figure (this module reads the stored
 /// one).
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
+#[ts(export)]
 pub struct RefreshRequest {
     /// The scenario that was open: whose rates the screen listed, and the
     /// one the sibling rule reaches out *from*.
@@ -99,7 +101,8 @@ impl RefreshRequest {
 }
 
 /// A balance as read off a statement this sitting.
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
+#[ts(export)]
 pub struct AccountReading {
     pub id: AccountId,
     pub balance: f64,
@@ -111,7 +114,8 @@ pub struct AccountReading {
 /// would be at full retirement age, which moves as the owner keeps earning.
 /// The full retirement age itself is fixed by birth year and is not a
 /// reading, so it is not refreshed here.
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
+#[ts(export)]
 pub struct BenefitReading {
     pub id: SocialSecurityBenefitId,
     pub benefit_at_fra: f64,
@@ -121,7 +125,8 @@ pub struct BenefitReading {
 /// the figure kept, the inflation-grown figure the screen offered, or one
 /// the user typed. This module does not know which, and does not grow
 /// anything on its own.
-#[derive(Deserialize)]
+#[derive(Deserialize, TS)]
+#[ts(export)]
 pub struct RateChange {
     pub target: RateTarget,
     pub amount: f64,
@@ -139,7 +144,8 @@ pub struct RateChange {
 /// lists: a stream's annual amount, a flat contribution's amount, and a
 /// one-time contribution's amount. Percent-of-salary and federal-maximum
 /// entries are intent and have no figure to re-affirm.
-#[derive(Deserialize, PartialEq, Eq, Clone)]
+#[derive(Deserialize, PartialEq, Eq, Clone, TS)]
+#[ts(export)]
 pub enum RateTarget {
     Stream {
         id: StreamId,
