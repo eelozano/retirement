@@ -13,7 +13,9 @@ import * as api from "../lib/api";
 import { usePlanStore } from "./planStore";
 import { type MonteCarloJob, useMonteCarloBatch } from "./useMonteCarloBatch";
 
-const limits = { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 5000 };
+const limits = { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 10_000 };
+// The shipped default path count, so two plans land exactly on the limit.
+const DEFAULT_PATHS = 5000;
 const planRun = { runId: 1, completed: 0, total: 1000 };
 
 function job(key: string): MonteCarloJob {
@@ -50,40 +52,33 @@ beforeEach(() => {
   );
   usePlanStore.setState({
     monteCarloRun: null,
-    monteCarloPaths: 1000,
+    monteCarloPaths: DEFAULT_PATHS,
     monteCarloLimits: limits,
     monteCarloSeed: 1,
   });
 });
 
 describe("starting", () => {
-  it("runs a small job on its own, at the store's paths and seed", async () => {
+  it("runs two plans at the default path count on its own, at the store's seed", async () => {
     const { result: batch } = setup([job("a"), job("b")]);
     await flush();
 
     expect(startedKeys()).toEqual(["a", "b"]);
     expect(vi.mocked(api.runMonteCarlos).mock.lastCall?.[1]).toEqual({
-      n_paths: 1000,
+      n_paths: DEFAULT_PATHS,
       seed: 1,
     });
     expect(batch.current.result("a")).toEqual(result(0.9));
     expect(batch.current.needsRun).toBe(false);
   });
 
-  it("holds a large job until Run, and counts what is missing", async () => {
-    const { result: batch } = setup([
-      job("a"),
-      job("b"),
-      job("c"),
-      job("d"),
-      job("e"),
-      job("f"),
-    ]);
+  it("holds a third plan until Run, and counts what is missing", async () => {
+    const { result: batch } = setup([job("a"), job("b"), job("c")]);
     await flush();
 
     expect(api.runMonteCarlos).not.toHaveBeenCalled();
     expect(batch.current.needsRun).toBe(true);
-    expect(batch.current.missing).toBe(6);
+    expect(batch.current.missing).toBe(3);
 
     act(() => batch.current.run());
     await flush();
