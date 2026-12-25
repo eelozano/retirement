@@ -234,9 +234,9 @@ impl SocialSecurityBenefit {
 ///
 /// 1. **The original benefit** (POMS RS 00615.301, .706). The decedent's
 ///    PIA, or, if they claimed after FRA or died past FRA without
-///    claiming, their benefit with the delayed credits earned through
-///    the month of death. An early claim does not reduce it; rule 3
-///    handles that.
+///    claiming, their benefit with the delayed credits earned up to but
+///    not including the month of death (20 CFR 404.313(e)(1)). An early
+///    claim does not reduce it; rule 3 handles that.
 /// 2. **The age reduction** (Handbook §724). Up to 28.5% off, spread
 ///    over the months from 60 to the survivor's *survivor* FRA, by the
 ///    month the benefit starts. One share off every entry, so once off the
