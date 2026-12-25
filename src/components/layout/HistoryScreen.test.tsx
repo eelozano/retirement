@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { currencyCompact } from "../../lib/format";
 import type { BacktestResult } from "../../types/generated/BacktestResult";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
 import type { CohortSummary } from "../../types/generated/CohortSummary";
@@ -10,6 +11,7 @@ vi.mock("../../lib/api", () => ({
   runBacktest: vi.fn(),
   runBacktestCohort: vi.fn(),
   exportTextFile: vi.fn(),
+  cancelMonteCarlo: vi.fn().mockResolvedValue(undefined),
 }));
 
 import * as api from "../../lib/api";
@@ -216,6 +218,41 @@ describe("the History screen", () => {
     await settle();
     expect(api.runBacktestCohort).toHaveBeenLastCalledWith(plan, 1967);
     expect(screen.getByRole("region", { name: "Starting in 1967" })).toBeTruthy();
+  });
+
+  it("says the headline tiles are in today's dollars with Nominal selected", async () => {
+    usePlanStore.setState({ realDollars: false });
+    render(<HistoryScreen />);
+    await settle();
+    const tiles = document.querySelectorAll(".tile-button-tile");
+    expect(tiles).toHaveLength(3);
+    // The worst start year here ran out, so its tile shows no dollar figure;
+    // the other two end with one, and each must say which dollars.
+    const withFigure = Array.from(tiles).filter((tile) =>
+      tile.textContent?.includes("$"),
+    );
+    expect(withFigure).toHaveLength(2);
+    for (const tile of withFigure) {
+      expect(tile.textContent).toContain("today's dollars");
+    }
+  });
+
+  it("shows the tile figures the same in both settings", async () => {
+    const tileTexts = async (realDollars: boolean) => {
+      usePlanStore.setState({ realDollars });
+      const { unmount } = render(<HistoryScreen />);
+      await settle();
+      const texts = Array.from(document.querySelectorAll(".tile-button-tile")).map(
+        (tile) => tile.textContent,
+      );
+      unmount();
+      return texts;
+    };
+    const real = await tileTexts(true);
+    const nominal = await tileTexts(false);
+    expect(real).toHaveLength(3);
+    expect(nominal).toEqual(real);
+    expect(nominal[1]).toContain(currencyCompact(1_500_000));
   });
 
   it("shows each year's market figures in the ledger", async () => {
