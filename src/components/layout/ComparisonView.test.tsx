@@ -87,6 +87,27 @@ describe("the Monte Carlo batch", () => {
     expect(api.runMonteCarlos).toHaveBeenCalledTimes(1);
   });
 
+  it("turns Run into Cancel on the same button, which keeps the keyboard", async () => {
+    vi.mocked(api.runMonteCarlos).mockReturnValue(new Promise(() => {}));
+    usePlanStore.setState({ monteCarloPaths: 6000 });
+    render(<ComparisonView />);
+    await settle();
+    expect(screen.getByText("12,000 paths across 2 scenarios.")).toBeInTheDocument();
+
+    const run = screen.getByRole("button", { name: "Run" });
+    run.focus();
+    fireEvent.click(run);
+    await settle();
+
+    expect(screen.getByRole("progressbar")).toHaveTextContent("0 of 12,000 paths");
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toBe(run);
+    expect(cancel).toHaveFocus();
+
+    fireEvent.click(cancel);
+    expect(api.cancelMonteCarlo).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves the Plan screen's run alone, and starts once its slot frees", async () => {
     usePlanStore.setState({ monteCarloRun: planRun });
     render(<ComparisonView />);
