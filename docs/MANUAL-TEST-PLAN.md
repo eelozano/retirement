@@ -222,7 +222,7 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 | 8.1 | Move "Alex retires" two years earlier and "Spending" to 92% | "Nothing changed yet" becomes "This hypothetical", with figures beside the plan's own. The plan file on disk doesn't change. The plan's own success rate stays on screen throughout, at any path count | F | Auto |
 | 8.2 | From there, choose "Save as scenario" and keep the suggested name | The name is "Base plan — Alex retires −2y, spending −8%". The new scenario shows the same figures as the What-if. Base plan hasn't changed. Repeat on "Today's $": the same | R | Auto |
 | 8.3 | Move every slider to both ends, then "Reset" | Each one stops at its limit and shows a readable value. No figure is blank or "NaN". Reset returns to "Nothing changed yet". Inflation moves Social Security with it: at +100 bp, success is about 62.7% | F | Auto |
-| 8.4 | Set one strategy's volatility to 60%. In What-if, move Volatility to ×2. Reset, then end Alex's 401(k) contribution in January 2042 and try to retire Alex two years earlier in What-if | At ×2 it says "This combination isn't a plan the engine will run:" with a reason. Save is off, and the line under it says why. **Known #310:** the retirement slider stops at "as saved", and nothing says it is because of the contribution | F | Auto |
+| 8.4 | Set one strategy's volatility to 60%. In What-if, move Volatility to ×2. Reset, then end Alex's 401(k) contribution in January 2042 and try to retire Alex two years earlier in What-if | At ×2 it says "This combination isn't a plan the engine will run:" with a reason. Save is off, and the line under it says why. After the contribution change, "Alex retires" won't go below "as saved", and under it: "A contribution to Alex 401(k) ends in Jan 2042, so Alex can't retire before then here. Change it in Inputs." Nothing is under "Jordan retires" | F | Auto |
 | 8.5 | Move a slider and press Run if it is offered. Rename the scenario and switch dollars. Then change Inflation on Inputs and come back | After the rename and the switch: no message, and both success rates stay. After coming back, the slider is where you left it, a message says the plan changed while this was open, and both sides use the new inflation | F | Auto |
 
 ## 9. Scenarios and comparison
@@ -578,7 +578,7 @@ The review issues still open in v1.7, and where this plan meets them.
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #262, #310 |
+| A test here runs into it | #262 |
 
 ## Not covered
 
