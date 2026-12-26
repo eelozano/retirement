@@ -246,9 +246,52 @@ describe("readableWarnings", () => {
         },
       ]),
     );
-    expect(w.title).toBe(
-      "Alex 403(b): contributing $2,041, not $3,100, in Dec 2026, and held to the limit after that",
+    expect(w.title).toBe("Alex 403(b): contributing $2,041, not $3,100, in Dec 2026");
+  });
+
+  it("does not say a part year's match stays cut (#262)", () => {
+    const december = {
+      ...plan,
+      sim_config: { start: { year: 2026, month: 12 } },
+    } as Plan;
+    const [w] = readableWarnings(
+      december,
+      projection([
+        {
+          AnnualAdditionsClamped: {
+            account: "acct-1",
+            period: 0,
+            requested: 900,
+            allowed: 400,
+          },
+        },
+      ]),
     );
-    expect(w.title).not.toContain("/yr");
+    // The limit rises, so the same figure can fit from the next year.
+    expect(w.title).toBe("Alex 403(b): match cut to $400 in Dec 2026");
+  });
+
+  it("does not put months on the last year's MAGI, which can hold a whole year's required distribution (#262)", () => {
+    // Dies in September 2027, so that year's income stops after August.
+    const short = {
+      ...plan,
+      assumptions: { drawdown: "Proportional" },
+      people: [{ birth: { year: 1950, month: 9 }, life_expectancy_age: 77 }],
+    } as unknown as Plan;
+    const [w] = readableWarnings(
+      short,
+      projection([
+        {
+          MagiTargetExceeded: {
+            phase: "phase-1",
+            period: 1,
+            target: 80_000,
+            magi: 90_000,
+            reason: "OtherIncome",
+          },
+        },
+      ]),
+    );
+    expect(w.title).toMatch(/MAGI goes over the target in 2027$/);
   });
 });

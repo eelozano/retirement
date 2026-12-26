@@ -68,10 +68,11 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
       // year the two figures are those months' and not a year's (#262).
       const from = year !== null ? ` from ${year}` : "";
       const part = year !== null ? partialYear(plan, year) : null;
+      const when = part && !part.runsOn ? `${part.span} ${year}` : year;
       return {
         key,
         title: part
-          ? `${name}: contributing ${currency(allowed)}, not ${currency(requested)}, in ${part.span} ${year}${part.flowsOnly ? "" : ", and held to the limit after that"}`
+          ? `${name}: contributing ${currency(allowed)}, not ${currency(requested)}, in ${when}`
           : `${name}: contributing ${currency(allowed)}/yr, not ${currency(requested)}/yr${from}`,
         detail:
           allowed === 0
@@ -93,10 +94,11 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
       const name = accountName(plan, account);
       const year = periodYear(projection, period);
       const part = year !== null ? partialYear(plan, year) : null;
+      const when = part && !part.runsOn ? `${part.span} ${year}` : year;
       return {
         key,
         title: part
-          ? `${name}: match cut to ${currency(allowed)} in ${part.span} ${year}${part.flowsOnly ? "" : ", and held to the limit after that"}`
+          ? `${name}: match cut to ${currency(allowed)} in ${when}`
           : `${name}: match cut to ${currency(allowed)}/yr${year !== null ? ` from ${year}` : ""}`,
         detail: `Contributions and match together hit the federal cap on everything that can go into one employer plan in a year, so the match was trimmed from ${currency(requested)}. Your own contributions are untouched — only the match gives way.`,
       };
@@ -170,7 +172,8 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
       const deflator = snapshot?.deflator ?? 1;
       const year = snapshot?.period_start.year ?? null;
       const part = year !== null ? partialYear(plan, year) : null;
-      const when = part ? `${part.span} ${year}` : year;
+      // The last year's MAGI can hold a whole year's required distribution.
+      const when = part && !part.flowsOnly ? `${part.span} ${year}` : year;
       const over = `MAGI was ${currency(magi / deflator)} against a target of ${currency(target / deflator)}, in today's dollars.`;
       return {
         key,

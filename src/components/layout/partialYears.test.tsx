@@ -5,7 +5,10 @@ import { buildProjectionCsv } from "../../lib/csvExport";
 import { usePlanStore } from "../../store/planStore";
 import type { Plan } from "../../types/generated/Plan";
 import type { Projection } from "../../types/generated/Projection";
+import { GrowthTooltip } from "../charts/GrowthChart";
+import { growthRows } from "../charts/growthData";
 import { CashFlowScreen } from "./CashFlowScreen";
+import { CohortLedger } from "./CohortLedger";
 import { GrowthScreen } from "./GrowthScreen";
 import { PlanScreen } from "./PlanScreen";
 import { ReportView } from "./ReportView";
@@ -110,5 +113,82 @@ describe("a mid-year start", () => {
     expect(screen.getByRole("region", { name: "Cash flow" })).toHaveTextContent(
       `${startYear} covers 4 months (Sep–Dec).`,
     );
+  });
+});
+
+describe("figures that are not Jan–Aug's in the last year", () => {
+  it("names the last year's growth by the year alone, as it covers all of it", () => {
+    const { plan, projection } = retiredFrom(12);
+    const rows = growthRows(projection, plan, false);
+    const label = (year: number) => {
+      const row = rows.find((r) => r.year === year);
+      const { container, unmount } = render(
+        <GrowthTooltip
+          active
+          hovered
+          payload={[{ payload: row }]}
+          realDollars={false}
+          plan={plan}
+        />,
+      );
+      const text = container.querySelector(".chart-tooltip-label")?.textContent;
+      unmount();
+      return text;
+    };
+
+    expect(label(endYear)).toBe(`${endYear}`);
+    // A first part year's growth is those months' alone.
+    expect(label(startYear)).toBe(`${startYear} · Dec only`);
+  });
+
+  it("leaves the sentence to the chart on the largest withdrawal tile", () => {
+    retiredFrom(1);
+    render(<CashFlowScreen />);
+
+    const headline = screen.getByRole("region", { name: "Cash flow headline" });
+    expect(headline).toHaveTextContent(`In ${endYear}, nominal dollars.`);
+    expect(headline).not.toHaveTextContent("cover");
+  });
+});
+
+describe("the History ledger's first row", () => {
+  const ledger = (month: number) => {
+    const { plan, projection } = retiredFrom(month);
+    render(
+      <CohortLedger
+        plan={plan}
+        detail={{
+          start_year: 1966,
+          status: "Succeeded",
+          periods_covered: projection.snapshots.length,
+          depleted_period: null,
+          projection,
+          market: projection.snapshots.map((_, period) => ({
+            historical_year: 1966 + period,
+            inflation: 0.03,
+            stocks: 0.1,
+            bonds: 0.02,
+          })) as never,
+        }}
+        wanted={1966}
+        horizon={projection.snapshots.length}
+        realDollars={false}
+        loading={false}
+        error={null}
+        onPrevious={null}
+        onNext={null}
+      />,
+    );
+    return screen.getByRole("region", { name: "Starting in 1966" });
+  };
+  const FOOTNOTE =
+    "In the first row, Portfolio is for the months left in your plan's first year, but inflation, stocks and bonds are full-year figures.";
+
+  it("says which of its market figures cover the part year", () => {
+    expect(ledger(9)).toHaveTextContent(FOOTNOTE);
+  });
+
+  it("says nothing of it for a January start", () => {
+    expect(ledger(1)).not.toHaveTextContent("full-year figures");
   });
 });

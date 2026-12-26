@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { currencyCompact, yearMonth } from "../../lib/format";
-import { partialYear, yearLabel } from "../../lib/partialYear";
+import { partialYear, wholeFigureYear, yearLabel } from "../../lib/partialYear";
 import { depletionYear as computeDepletionYear, yearInside } from "../../lib/projection";
 import { readableWarnings } from "../../lib/warnings";
 import { usePlanStore } from "../../store/planStore";
@@ -108,18 +108,14 @@ export function PlanScreen(props: {
   // which is not income staying ahead: a plan that runs out says so.
   const runsOut =
     depletionYear !== null ? `Runs out of money in ${depletionYear}.` : null;
-  // The last year's withdrawals can be a whole year's required distribution
-  // although its spending stops short, so they are not called a part's (#262).
-  const withdrawalYear = (y: number) =>
-    partialYear(plan, y)?.flowsOnly ? `${y}` : yearLabel(plan, y);
   const drawn = atCrossover
     ? {
-        label: `Withdrawals ${withdrawalYear(atCrossover.year)}`,
+        label: `Withdrawals ${wholeFigureYear(plan, atCrossover.year)}`,
         value: atCrossover.withdrawals,
       }
     : summary.peakWithdrawalYear !== null
       ? {
-          label: `Largest withdrawal ${withdrawalYear(summary.peakWithdrawalYear)}`,
+          label: `Largest withdrawal ${wholeFigureYear(plan, summary.peakWithdrawalYear)}`,
           value: summary.peakWithdrawal,
           note:
             runsOut ??

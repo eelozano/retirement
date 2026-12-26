@@ -13,7 +13,7 @@ import {
 import { stillToRetire } from "../../lib/currentSpending";
 import { growthLabel } from "../../lib/deflate";
 import { currency, currencyCompact, unsignedZero } from "../../lib/format";
-import { yearLabel } from "../../lib/partialYear";
+import { wholeFigureYear } from "../../lib/partialYear";
 import type { Plan } from "../../types/generated/Plan";
 import type { GrowthRow } from "./growthData";
 import { PartialYearsNote } from "./PartialYearsNote";
@@ -58,7 +58,7 @@ const rowsShown = (realDollars: boolean) =>
     { key: "totalGrowth", label: "Total growth", color: GROWTH },
   ] as const;
 
-function GrowthTooltip(props: {
+export function GrowthTooltip(props: {
   active?: boolean;
   label?: string | number;
   payload?: { payload?: GrowthRow }[];
@@ -75,7 +75,7 @@ function GrowthTooltip(props: {
   if (!props.active || !props.hovered || !row) return null;
   return (
     <div className="chart-tooltip">
-      <div className="chart-tooltip-label">{yearLabel(props.plan, row.year)}</div>
+      <div className="chart-tooltip-label">{wholeFigureYear(props.plan, row.year)}</div>
       {rowsShown(props.realDollars).map((s) => (
         <div className="chart-tooltip-row" key={s.key}>
           <span className="line-key" style={{ background: s.color }} />

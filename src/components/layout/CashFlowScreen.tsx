@@ -73,7 +73,7 @@ export function CashFlowScreen() {
             <div className="tile-metric">{currencyCompact(summary.peakWithdrawal)}</div>
             <div className="tile-sub">
               {summary.peakWithdrawalYear !== null
-                ? `In ${summary.peakWithdrawalYear}, ${basisNote}.${partOf(summary.peakWithdrawalYear)}`
+                ? `In ${summary.peakWithdrawalYear}, ${basisNote}.`
                 : "No withdrawals in this projection."}
             </div>
           </div>

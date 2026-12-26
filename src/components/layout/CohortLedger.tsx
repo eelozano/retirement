@@ -265,6 +265,8 @@ export function CohortLedger(props: {
           (Shiller: S&amp;P Composite and 10-year Treasury total returns, CPI). Portfolio
           is what your accounts earned that year at their stock/bond mixes. Rows in red
           are years the plan could not cover its spending.
+          {plan.sim_config.start.month !== 1 &&
+            " In the first row, Portfolio is for the months left in your plan's first year, but inflation, stocks and bonds are full-year figures."}
           {partialYears(plan).map((p) => ` ${partialNote(p)}`)}
         </p>
       </div>
