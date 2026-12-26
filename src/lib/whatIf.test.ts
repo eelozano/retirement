@@ -424,8 +424,18 @@ describe("retirementLimitNotes (#310)", () => {
 
   it("names the person and the account that stop a later retirement", () => {
     expect(notes(samTiedToAlex(), "p1")).toEqual([
-      "A contribution to Sam 401(k) ends when Alex retires and can't run past Sam's retirement (Jun 2042 as saved), so Alex can't retire later than that here. Change it in Inputs.",
+      "Alex can't retire after Sam here (Jun 2042 as saved), because a contribution to Sam 401(k) runs until Alex retires. Change it in Inputs.",
     ]);
+  });
+
+  it("calls an account with no name what Inputs does, at either end", () => {
+    const edited = samTiedToAlex();
+    edited.accounts[0]!.contributions[0]!.end = { Date: { year: 2036, month: 6 } };
+    edited.accounts[0]!.name = "";
+    edited.accounts[1]!.name = "  ";
+    const found = notes(edited, "p1");
+    expect(found[0]).toContain("A contribution to Untitled account ends in Jun 2036");
+    expect(found[1]).toContain("a contribution to Untitled account runs until");
   });
 
   it("says both when contributions stop each end", () => {

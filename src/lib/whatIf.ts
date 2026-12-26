@@ -329,6 +329,8 @@ export function retirementLimitNotes(
   const person = plan.people.find((p) => p.id === personId);
   if (!person) return [];
   const byId = (id: string) => plan.people.find((p) => p.id === id);
+  // An account can be left unnamed; Inputs calls it this.
+  const called = (account: Account) => account.name.trim() || "Untitled account";
   const notes: string[] = [];
 
   if (minFrom) {
@@ -349,7 +351,7 @@ export function retirementLimitNotes(
     }
     if (ends) {
       notes.push(
-        `A contribution to ${account.name} ends ${ends}, so ${person.name} can't retire before then here. Change it in Inputs.`,
+        `A contribution to ${called(account)} ends ${ends}, so ${person.name} can't retire before then here. Change it in Inputs.`,
       );
     }
   }
@@ -359,7 +361,7 @@ export function retirementLimitNotes(
   const owner = maxFrom && byId(maxFrom.account.owner);
   if (maxFrom && owner) {
     notes.push(
-      `A contribution to ${maxFrom.account.name} ends when ${person.name} retires and can't run past ${owner.name}'s retirement (${yearMonth(owner.retirement)} as saved), so ${person.name} can't retire later than that here. Change it in Inputs.`,
+      `${person.name} can't retire after ${owner.name} here (${yearMonth(owner.retirement)} as saved), because a contribution to ${called(maxFrom.account)} runs until ${person.name} retires. Change it in Inputs.`,
     );
   }
 
