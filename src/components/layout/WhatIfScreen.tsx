@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { runProjection } from "../../lib/api";
+import { alreadyRetiredNote } from "../../lib/currentSpending";
 import { resultInputs } from "../../lib/planResults";
 import { depletionYear as computeDepletionYear } from "../../lib/projection";
 import {
@@ -624,7 +625,12 @@ export function WhatIfScreen() {
         </div>
       </section>
 
-      <WhyPathsFail result={draftMc} depletionYear={draftDepletion} stale={stale} />
+      <WhyPathsFail
+        result={draftMc}
+        depletionYear={draftDepletion}
+        stale={stale}
+        alreadyRetired={alreadyRetiredNote(draftPlan ?? plan)}
+      />
     </main>
   );
 }

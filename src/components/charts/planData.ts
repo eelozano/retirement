@@ -1,5 +1,10 @@
 import { oneTimeName } from "../../lib/accountContribution";
-import { atOrAfter, isWorkingPeriod } from "../../lib/currentSpending";
+import {
+  alreadyRetiredNote,
+  atOrAfter,
+  isWorkingPeriod,
+  retiredBeforeStart,
+} from "../../lib/currentSpending";
 import {
   balanceDivisor,
   flowDivisor,
@@ -8,7 +13,7 @@ import {
   growthShown,
 } from "../../lib/deflate";
 import { phaseName, phaseTarget } from "../../lib/drawdown";
-import { unsignedZero } from "../../lib/format";
+import { unsignedZero, yearMonth } from "../../lib/format";
 import { yearBoundary } from "../../lib/yearBoundary";
 import type { MonteCarloResult } from "../../types/generated/MonteCarloResult";
 import type { PeriodSnapshot } from "../../types/generated/PeriodSnapshot";
@@ -174,7 +179,8 @@ export interface HeadlineMetrics {
   depletionYear: number | null;
   /**
    * Net worth divided by expenses at the first full period after the
-   * earliest retirement.
+   * earliest retirement. The net worth is that period's closing figure,
+   * except for a January retirement — see `coverBasis`.
    *
    * Basis-independent because it is taken from the nominal figures and never
    * deflated. It is not the ratio of the two real-dollar figures the year
@@ -185,6 +191,15 @@ export interface HeadlineMetrics {
   coverYears: number | null;
   /** The year `coverYears` is measured at. */
   coverYear: number | null;
+  /**
+   * When a January retirement's net worth was read, ready to follow "Net
+   * worth": "at the end of 2037", or "as of Jan 2026" for one the plan opens
+   * on. Null for any other retirement, whose net worth is `coverYear`'s own.
+   */
+  coverBasis: string | null;
+  /** Said instead of a retirement year when anyone had already retired as
+   * the plan starts — see `alreadyRetiredNote`. */
+  alreadyRetired: string | null;
   /** Final projected year — the last snapshot's year, or null with no snapshots. */
   planEndYear: number | null;
   /**
@@ -278,6 +293,57 @@ function firstFullPeriodAtOrAfter(
   );
 }
 
+/** A balance and when it was read. */
+interface AtRetirement {
+  /** Nominal net worth. */
+  netWorth: number;
+  /** What `netWorth` is divided by to show it in today's dollars. */
+  divisor: (realDollars: boolean) => number;
+  /** When it was read, for a milestone: "end of 2038". */
+  when: string;
+  /** The same, to follow "Net worth": "at the end of 2038". */
+  basis: string;
+  /** The calendar year of `when`. */
+  year: number;
+}
+
+/**
+ * The household's net worth as one retirement begins (#261). A mid-year
+ * retirement reads the end of its own year, which is mostly before it or
+ * split by it. A January one reads the end of the year before, since its own
+ * year ends twelve months of retirement later; with no year before it in the
+ * plan, the balances the plan opens on. Undefined where the projection has no
+ * such year.
+ */
+function atRetirementBalance(
+  plan: Plan,
+  projection: Projection,
+  retirement: YearMonth,
+): AtRetirement | undefined {
+  const january = retirement.month === 1;
+  if (january && sameMonth(retirement, plan.sim_config.start)) {
+    return {
+      netWorth: plan.accounts.reduce((sum, a) => sum + a.balance, 0),
+      // Nothing has inflated yet on the plan's first day.
+      divisor: () => 1,
+      when: `balances as of ${yearMonth(retirement)}`,
+      basis: `as of ${yearMonth(retirement)}`,
+      year: retirement.year,
+    };
+  }
+  const year = january ? retirement.year - 1 : retirement.year;
+  const s = snapshotForYear(projection, year);
+  return (
+    s && {
+      netWorth: s.net_worth,
+      divisor: (realDollars) => balanceDivisor(s, realDollars),
+      when: `end of ${year}`,
+      basis: `at the end of ${year}`,
+      year,
+    }
+  );
+}
+
 export function headlineMetrics(
   plan: Plan,
   projection: Projection,
@@ -290,18 +356,28 @@ export function headlineMetrics(
   const diagnostics = monteCarlo ? failureFindings(monteCarlo) : null;
 
   // The earliest retirement is the one that puts the portfolio under load.
-  const firstRetirement = plan.people
-    .map((p) => p.retirement)
-    .sort((a, b) => (a.year !== b.year ? a.year - b.year : a.month - b.month))[0];
+  const firstRetiree = [...plan.people].sort((a, b) =>
+    a.retirement.year !== b.retirement.year
+      ? a.retirement.year - b.retirement.year
+      : a.retirement.month - b.retirement.month,
+  )[0];
+  const firstRetirement = firstRetiree?.retirement;
   // Measure at the first full period after retirement, not the transition
   // year itself — that year's expenses can be a prorated stub (as little as
   // one month), which would overstate coverage by up to 12x.
   const atRetirement = firstRetirement
     ? firstFullPeriodAtOrAfter(projection, firstRetirement)
     : undefined;
+  // A January retirement divides what the household retires with, not what is
+  // left a year later (#261). One made before the plan started has no such
+  // figure, and keeps the plan's first full year.
+  const onRetiring =
+    firstRetirement?.month === 1 && !retiredBeforeStart(plan, firstRetiree)
+      ? atRetirementBalance(plan, projection, firstRetirement)
+      : undefined;
   const coverYears =
     atRetirement && atRetirement.expenses > 0
-      ? atRetirement.net_worth / atRetirement.expenses
+      ? (onRetiring?.netWorth ?? atRetirement.net_worth) / atRetirement.expenses
       : null;
 
   return {
@@ -317,6 +393,8 @@ export function headlineMetrics(
     depletionYear,
     coverYears,
     coverYear: atRetirement?.period_start.year ?? null,
+    coverBasis: onRetiring?.basis ?? null,
+    alreadyRetired: alreadyRetiredNote(plan),
     planEndYear:
       projection.snapshots[projection.snapshots.length - 1]?.period_start.year ?? null,
     planEndAge: planEndAge(plan) ?? 0,
@@ -327,6 +405,8 @@ export interface Milestone {
   key: string;
   label: string;
   value: number | null;
+  /** Shown in place of a figure that doesn't exist. */
+  text?: string;
   sub: string;
   critical?: boolean;
 }
@@ -342,21 +422,25 @@ export function milestones(
   realDollars: boolean,
 ): Milestone[] {
   const out: Milestone[] = plan.people.map((person) => {
-    const { stubYear, firstFullYear } = yearBoundary(person.retirement);
-    const s = snapshotForYear(projection, stubYear);
-    const age = stubYear - person.birth.year;
+    if (retiredBeforeStart(plan, person)) {
+      return {
+        key: person.id,
+        label: `${person.name}'s retirement`,
+        value: null,
+        text: "Retired",
+        sub: `before the plan starts in ${yearMonth(plan.sim_config.start)}`,
+      };
+    }
+    const at = atRetirementBalance(plan, projection, person.retirement);
+    // A mid-year retirement's own year is not a full year of it, and a
+    // January one reads the year before, so both say "end of" which year.
+    const year = at?.year ?? person.retirement.year;
+    const unread = person.retirement.month === 1 ? `${year}` : `end of ${year}`;
     return {
       key: person.id,
       label: `At ${person.name}'s retirement`,
-      value: s ? s.net_worth / balanceDivisor(s, realDollars) : null,
-      // A mid-year retirement's stub year is not a full year of it, so the
-      // value shown — net worth at that year's end — needs to say which
-      // year it is: the first full year (age `firstFullYear`) would be a
-      // different, later figure.
-      sub:
-        stubYear === firstFullYear
-          ? `${stubYear} · age ${age}`
-          : `end of ${stubYear} · age ${age}`,
+      value: at ? at.netWorth / at.divisor(realDollars) : null,
+      sub: `${at?.when ?? unread} · age ${year - person.birth.year}`,
     };
   });
 

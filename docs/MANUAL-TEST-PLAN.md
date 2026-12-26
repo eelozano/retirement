@@ -8,9 +8,9 @@
 | Set | New tests here | Existing tests (T1 to T26) | Total |
 |---|---|---|---|
 | **Short set**, before every release | 26 | 6 | **32** |
-| **Full set**, for larger changes | 121 | 26 | **147** |
+| **Full set**, for larger changes | 122 | 26 | **148** |
 
-Of the 121 new tests, 114 can be automated and 7 need a person. Three of those 7 are in the short set.
+Of the 122 new tests, 115 can be automated and 7 need a person. Three of those 7 are in the short set.
 
 **The short set:** 1.2, 1.4, 2.2, 6.1, 6.3, 7.4, 8.2, 9.3, 10.1, 11.1, 12.1, 13.2, 13.4, 13.8, 14.2, 14.3, 16.1, 17.1, 17.3, 17.5, 18.1, 18.4, 18.9, 18.10, 18.13 and 18.16, plus T1, T6, T13, T15, T22 and T26. It covers the paths where a mistake would lose data or show a wrong figure.
 
@@ -178,9 +178,10 @@ Every type has Name, Type, Owner, Allocation, a balance and "Add contribution".
 | 6.3 | Turn "Monte Carlo" on, then off | Two shaded ranges and a median line appear with legend entries. The panel adds the range of outcomes for the pinned year. Turning it off removes them | R | Auto |
 | 6.4 | Read the band at the top and open "1 warning" | "Balances as of Jan 2026" with the months since. From six months it links to Update balances. The warning is "Early-withdrawal penalty paid from 2031". The band says "Lasts to 2072 at average returns" in a neutral color, with nothing that calls the plan good or safe | F | Auto |
 | 6.5 | Read "Why paths fail" | It explains timing, returns and spending in full sentences. Its number of failed paths matches the success tile. The chart shades 2043 to 2047, the same five years the text counts | F | Person: whether the explanation makes sense is a judgment |
-| 6.6 | Open "View data as table" and compare three years with the chart and the milestones | They agree. **Known #261:** the milestones label a January retirement, or someone already retired, wrongly. **Known #262:** nothing marks a part year, such as 2042, as one | F | Auto |
+| 6.6 | Open "View data as table" and compare three years with the chart and the milestones | They agree. **Known #262:** nothing marks a part year, such as 2042, as one | F | Auto |
 | 6.7 | Open "Retire at 55 on a bridge" | The band says "Runs out of money in 2056 at average returns." in red. The tile says 2056. Later years show a "Shortfall", and no balance is below $0 | F | Auto |
 | 6.8 | With Monte Carlo on, pin 2072. Then set both life expectancies to 80 | The chart ends earlier and a year inside the plan is shown. "$NaN" never appears, and the panel is never empty. Reset afterwards | F | Auto |
+| 6.9 | Set Alex's retirement to January 2042, and compare the milestone and the third tile with the table. Then set it to January 2015. Read the screen and the report. Reset afterwards | For 2042 the milestone says "end of 2041" and shows 2041's net worth, and the tile says it divided the balance at the end of 2041. For 2015 the milestone says "Retired", the tile is "Expenses covered", and no screen calls a year of the plan Alex's first year of retirement | F | Auto |
 
 ### Base plan demo figures
 
@@ -577,7 +578,7 @@ The review issues still open in v1.7, and where this plan meets them.
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #261, #262, #310 |
+| A test here runs into it | #262, #310 |
 | Nothing to test by hand yet | #236, #269 (a code tidy-up is left) |
 
 ## Not covered

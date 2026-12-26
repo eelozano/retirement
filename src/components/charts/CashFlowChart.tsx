@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { firstRetiredYear } from "../../lib/currentSpending";
+import { firstRetiredYear, stillToRetire } from "../../lib/currentSpending";
 import { currency, currencyCompact } from "../../lib/format";
 import type { Plan } from "../../types/generated/Plan";
 import type { CashFlowRow } from "./cashFlowData";
@@ -117,7 +117,7 @@ export function CashFlowChart(props: {
           )}
         />
 
-        {props.plan.people.map((person, i) => (
+        {stillToRetire(props.plan).map((person, i) => (
           <ReferenceLine
             key={person.id}
             x={person.retirement.year}
