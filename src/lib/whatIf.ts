@@ -1,6 +1,8 @@
+import type { Account } from "../types/generated/Account";
 import type { Plan } from "../types/generated/Plan";
 import type { StreamBoundary } from "../types/generated/StreamBoundary";
 import type { YearMonth } from "../types/generated/YearMonth";
+import { yearMonth } from "./format";
 import { SS_TRUST_FUND_DEPLETION_YEAR } from "./socialSecurity";
 
 // The knobs behind the What-if sandbox, and the pure function that turns the
@@ -199,6 +201,20 @@ export interface ShiftBounds {
   max: number;
 }
 
+/** A contribution that stops a retirement slider short of its ordinary range:
+ * the account it goes into, and where it ends. */
+export interface ContributionLimit {
+  account: Account;
+  end: StreamBoundary;
+}
+
+/** A retirement slider's range, with the contribution that sets either end of
+ * it. An end set by the ordinary range or by a birth date has none. */
+export interface RetirementShiftBounds extends ShiftBounds {
+  minFrom?: ContributionLimit;
+  maxFrom?: ContributionLimit;
+}
+
 /** Plan types whose contributions come out of an employer's payroll, and so
  * cannot outlive the owner's retirement. Mirrors `needs_employer` in
  * `engine::model::validation`. */
@@ -249,13 +265,18 @@ function fixedEndMonth(
  * and the sandbox still shows whatever it says, which is what covers any rule
  * not enumerated here.
  */
-export function retirementShiftBounds(plan: Plan, personId: string): ShiftBounds {
+export function retirementShiftBounds(
+  plan: Plan,
+  personId: string,
+): RetirementShiftBounds {
   const person = plan.people.find((p) => p.id === personId);
   if (!person) return { min: 0, max: 0 };
 
   const retirement = monthIndex(person.retirement);
   let min = -MAX_RETIREMENT_SHIFT_YEARS;
   let max = MAX_RETIREMENT_SHIFT_YEARS;
+  let minFrom: ContributionLimit | undefined;
+  let maxFrom: ContributionLimit | undefined;
 
   // Rule 1: strictly after birth, hence the +1 month.
   min = Math.max(min, Math.ceil((monthIndex(person.birth) + 1 - retirement) / 12));
@@ -268,18 +289,23 @@ export function retirementShiftBounds(plan: Plan, personId: string): ShiftBounds
     for (const entry of account.contributions) {
       if (account.owner === personId) {
         const end = fixedEndMonth(plan, entry.end, personId);
-        if (end !== null) min = Math.max(min, Math.ceil((end - retirement) / 12));
+        if (end === null) continue;
+        const limit = Math.ceil((end - retirement) / 12);
+        if (limit > min) {
+          min = limit;
+          minFrom = { account, end: entry.end };
+        }
       } else if (
         typeof entry.end === "object" &&
         "AtRetirement" in entry.end &&
         entry.end.AtRetirement === personId
       ) {
         const owner = plan.people.find((p) => p.id === account.owner);
-        if (owner) {
-          max = Math.min(
-            max,
-            Math.floor((monthIndex(owner.retirement) - retirement) / 12),
-          );
+        if (!owner) continue;
+        const limit = Math.floor((monthIndex(owner.retirement) - retirement) / 12);
+        if (limit < max) {
+          max = limit;
+          maxFrom = { account, end: entry.end };
         }
       }
     }
@@ -287,7 +313,59 @@ export function retirementShiftBounds(plan: Plan, personId: string): ShiftBounds
 
   // A valid plan satisfies every rule at zero. Pinning the range around zero
   // keeps that true even for a plan that reached here invalid.
-  return { min: Math.min(0, min), max: Math.max(0, max) };
+  return { min: Math.min(0, min), max: Math.max(0, max), minFrom, maxFrom };
+}
+
+/** What to say beside a person's retirement slider when a contribution stops it
+ * short of its ordinary range: a sentence for each end it does, else nothing.
+ * The dates are the saved plan's, which is what `bounds` was worked out from,
+ * so another person's retirement is called as saved: their slider may have
+ * moved it. */
+export function retirementLimitNotes(
+  plan: Plan,
+  personId: string,
+  { minFrom, maxFrom }: RetirementShiftBounds,
+): string[] {
+  const person = plan.people.find((p) => p.id === personId);
+  if (!person) return [];
+  const byId = (id: string) => plan.people.find((p) => p.id === id);
+  // An account can be left unnamed; Inputs calls it this.
+  const called = (account: Account) => account.name.trim() || "Untitled account";
+  const notes: string[] = [];
+
+  if (minFrom) {
+    const { account, end } = minFrom;
+    let ends: string | null = null;
+    if (typeof end !== "string") {
+      if ("Date" in end) ends = `in ${yearMonth(end.Date)}`;
+      if ("AtAge" in end) {
+        const other = byId(end.AtAge[0]);
+        if (other) ends = `in ${yearMonth(addYears(other.birth, end.AtAge[1]))}`;
+      }
+      if ("AtRetirement" in end) {
+        const other = byId(end.AtRetirement);
+        if (other) {
+          ends = `when ${other.name} retires (${yearMonth(other.retirement)} as saved)`;
+        }
+      }
+    }
+    if (ends) {
+      notes.push(
+        `A contribution to ${called(account)} ends ${ends}, so ${person.name} can't retire before then here. Change it in Inputs.`,
+      );
+    }
+  }
+
+  // Only a contribution ending at this person's retirement, on someone else's
+  // account, can stop a later one.
+  const owner = maxFrom && byId(maxFrom.account.owner);
+  if (maxFrom && owner) {
+    notes.push(
+      `${person.name} can't retire after ${owner.name} here (${yearMonth(owner.retirement)} as saved), because a contribution to ${called(maxFrom.account)} runs until ${person.name} retires. Change it in Inputs.`,
+    );
+  }
+
+  return notes;
 }
 
 /**

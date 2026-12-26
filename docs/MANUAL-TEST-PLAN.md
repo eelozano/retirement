@@ -207,7 +207,7 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
-| 7.1 | Open Cash flow and read the three tiles | Withdrawals overtake income in 2043. The largest withdrawal is $316.5K, in 2072, and that tile says income and spending in 2072 cover Jan–Aug. Lifetime taxes are $2.1M, plus $505.02 of penalties. Then double both household spending amounts: the screen says when the money runs out, and never that income stays ahead. Reset afterwards | F | Auto |
+| 7.1 | Open Cash flow and read the three tiles | Withdrawals overtake income in 2043. The largest withdrawal is $316.5K, in 2072, and that tile says only "In 2072, nominal dollars." Lifetime taxes are $2.1M, plus $505.02 of penalties. Then double both household spending amounts: the screen says when the money runs out, and never that income stays ahead. Reset afterwards | F | Auto |
 | 7.2 | In "Where the money went", look at 2042, 2054 and one year of "Retire at 55 on a bridge" after 2056. Hover over a long label | Money in equals money out each time. 2054 mentions required withdrawals. The late bridge year shows "Unfunded shortfall". Long labels are shortened, and hovering shows the whole name | F | Auto |
 | 7.3 | Open Growth, on "Nominal" and then "Today's $" | Nominal: growth overtakes contributions in 2042, $14.2M of growth, $6.29 per dollar in. Today's dollars, where growth means growth above inflation: $3.1M, $1.63 and 2057. A line under the chart says why its withdrawals can be lower than on Cash flow | F | Auto |
 | 7.4 | Open History | 100% lasted: 0 of 109 start years ran out, and 46 are still in progress. The worst start year is 1902, ending with $3.6M. The tiles say these are today's dollars, on Nominal too. The Monte Carlo figure rounds as it does on the Plan screen | R | Auto |
@@ -223,7 +223,7 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 | 8.1 | Move "Alex retires" two years earlier and "Spending" to 92% | "Nothing changed yet" becomes "This hypothetical", with figures beside the plan's own. The plan file on disk doesn't change. The plan's own success rate stays on screen throughout, at any path count | F | Auto |
 | 8.2 | From there, choose "Save as scenario" and keep the suggested name | The name is "Base plan — Alex retires −2y, spending −8%". The new scenario shows the same figures as the What-if. Base plan hasn't changed. Repeat on "Today's $": the same | R | Auto |
 | 8.3 | Move every slider to both ends, then "Reset" | Each one stops at its limit and shows a readable value. No figure is blank or "NaN". Reset returns to "Nothing changed yet". Inflation moves Social Security with it: at +100 bp, success is about 62.7% | F | Auto |
-| 8.4 | Set one strategy's volatility to 60%. In What-if, move Volatility to ×2. Reset, then end Alex's 401(k) contribution in January 2042 and try to retire Alex two years earlier in What-if | At ×2 it says "This combination isn't a plan the engine will run:" with a reason. Save is off, and the line under it says why. **Known #310:** the retirement slider stops at "as saved", and nothing says it is because of the contribution | F | Auto |
+| 8.4 | Set one strategy's volatility to 60%. In What-if, move Volatility to ×2. Reset, then end Alex's 401(k) contribution in January 2042 and try to retire Alex two years earlier in What-if | At ×2 it says "This combination isn't a plan the engine will run:" with a reason. Save is off, and the line under it says why. After the contribution change, "Alex retires" won't go below "as saved", and under it: "A contribution to Alex 401(k) ends in Jan 2042, so Alex can't retire before then here. Change it in Inputs." Nothing is under "Jordan retires" | F | Auto |
 | 8.5 | Move a slider and press Run if it is offered. Rename the scenario and switch dollars. Then change Inflation on Inputs and come back | After the rename and the switch: no message, and both success rates stay. After coming back, the slider is where you left it, a message says the plan changed while this was open, and both sides use the new inflation | F | Auto |
 
 ## 9. Scenarios and comparison
@@ -575,12 +575,7 @@ The six in **bold** are part of the short release set.
 
 ## Known problems
 
-The review issues still open in v1.7, and where this plan meets them.
-
-| Where | Issues |
-|---|---|
-| A test here runs into it | #310 |
-| Nothing to test by hand yet | #236, #269 |
+None. Every review issue this plan ran into is fixed in v1.7 or since.
 
 ## Not covered
 

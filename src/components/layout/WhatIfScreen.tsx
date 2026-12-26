@@ -22,6 +22,7 @@ import {
   MIN_SS_PAYABLE,
   MIN_VOLATILITY_MULTIPLIER,
   overrideLabels,
+  retirementLimitNotes,
   retirementShiftBounds,
   savedSsPayable,
   ssCutYear,
@@ -108,7 +109,8 @@ function Knob(props: {
   /** What the current value means, in words: the slider's own number is a
    * position, not a figure anyone wants to read. */
   display: string;
-  hint?: string;
+  /** Lines under the slider, one paragraph each. */
+  hint?: string | string[];
   /** A fact shown on hover/focus of an "i" badge next to the label, rather
    * than as a permanent line under the control — see `InfoTooltip`. */
   tooltip?: string;
@@ -120,6 +122,8 @@ function Knob(props: {
   onChange: (value: number) => void;
 }) {
   const id = useId();
+  const hintId = useId();
+  const hints = [props.hint ?? []].flat();
   const locked = props.min === props.max;
   const span = props.max - props.min;
   const tick = span === 0 ? 50 : ((props.baseline - props.min) / span) * 100;
@@ -151,11 +155,20 @@ function Knob(props: {
           value={props.value}
           disabled={locked}
           aria-valuetext={props.display}
+          aria-describedby={hints.length > 0 ? hintId : undefined}
           onChange={(e) => props.onChange(Number(e.currentTarget.value))}
         />
         <span className="knob-baseline" style={{ left: `${tick}%` }} aria-hidden="true" />
       </div>
-      {props.hint && <p className="knob-hint">{props.hint}</p>}
+      {hints.length > 0 && (
+        <div id={hintId}>
+          {hints.map((line) => (
+            <p key={line} className="knob-hint">
+              {line}
+            </p>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -395,6 +408,7 @@ export function WhatIfScreen() {
                     : `${person.retirement.year + live} (${live > 0 ? "+" : "−"}${Math.abs(live)}y)`
                 }
                 tooltip="Moves every stream anchored to this retirement with it."
+                hint={retirementLimitNotes(plan, person.id, bounds)}
                 value={live}
                 baseline={0}
                 min={bounds.min}
