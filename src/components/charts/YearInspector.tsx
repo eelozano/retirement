@@ -1,12 +1,13 @@
 import { currency, currencyCompact } from "../../lib/format";
+import { MAGI_LABEL } from "../../lib/names";
 import { InfoTooltip } from "../inputs/fields";
-import { MAGI_LABEL, MAGI_TOOLTIP } from "./chartData";
+import { MAGI_TOOLTIP } from "./chartData";
 import { type FlowRow, medianGapNote, type YearDetail } from "./planData";
 
 // Right-hand readout for one year of the projection. The cash-flow fields on
 // PeriodSnapshot are shown as the two sides of the identity the engine pins
-// — money in against money out, each closing on its own total — with market
-// growth lifted up beside net worth, the number it actually explains. Also
+// — money in against money out, each closing on its own total — with growth
+// lifted up beside net worth, the number it actually explains. Also
 // here: a note on the years after the first death so the drop in income reads
 // as the survivor transition rather than a glitch, and one on working years,
 // where what's left over is really current spending.
@@ -104,7 +105,10 @@ export function YearInspector(props: {
           >
             {detail.growth.critical ? "−" : "+"}
           </span>
-          <span className="row-label">Market growth</span>
+          <span className="row-label">
+            {detail.growth.label}
+            <InfoTooltip text={detail.growth.help} />
+          </span>
           <span className="row-leader" />
           {/* The glyph carries the sign, so the figure is a magnitude —
               otherwise a losing year reads "− -$20,000". */}

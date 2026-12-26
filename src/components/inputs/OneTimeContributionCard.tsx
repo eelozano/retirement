@@ -1,14 +1,9 @@
+import { oneTimeLegend, oneTimeNotCounted } from "../../lib/accountContribution";
+import { landingOptions } from "../../lib/streamBoundary";
 import type { Plan } from "../../types/generated/Plan";
-import { oneTimeLegend, oneTimeNotCounted } from "./accountContribution";
-import { BoundaryDetail } from "./BoundaryDetail";
+import { BoundaryField } from "./BoundaryField";
 import { InfoTooltip, NumberField, SelectField, TextField } from "./fields";
 import type { UpdatePlan } from "./shared";
-import {
-  boundaryDateHint,
-  boundaryToChoice,
-  choiceToBoundary,
-  landingOptions,
-} from "./streamBoundary";
 
 /**
  * One `OneTimeContribution` on an account: a lump sum from outside the plan —
@@ -76,24 +71,16 @@ export function OneTimeContributionCard(props: {
           })
         }
       />
-      <SelectField
+      <BoundaryField
+        plan={plan}
         label="Lands"
-        value={boundaryToChoice(entry.date)}
+        detailLabel="Landing"
+        boundary={entry.date}
         options={landingOptions(plan)}
-        tooltip={boundaryDateHint(entry.date, plan)}
-        onChange={(choice) =>
+        onChange={(change) =>
           updatePlan((d) => {
             const target = d.accounts[i].one_time_contributions[e];
-            target.date = choiceToBoundary(choice, target.date);
-          })
-        }
-      />
-      <BoundaryDetail
-        label="Landing"
-        boundary={entry.date}
-        onChange={(boundary) =>
-          updatePlan((d) => {
-            d.accounts[i].one_time_contributions[e].date = boundary;
+            target.date = change(target.date);
           })
         }
       />

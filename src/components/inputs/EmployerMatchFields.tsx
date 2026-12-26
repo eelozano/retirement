@@ -1,20 +1,22 @@
-import type { Account } from "../../types/generated/Account";
-import type { MatchDestination } from "../../types/generated/MatchDestination";
-import type { Plan } from "../../types/generated/Plan";
 import {
   automaticDeposit,
   DEFAULT_MATCH,
   depositCandidates,
   MATCH_DESTINATIONS,
-} from "./accountContribution";
+  unofferedAccount,
+} from "../../lib/accountContribution";
+import type { Account } from "../../types/generated/Account";
+import type { MatchDestination } from "../../types/generated/MatchDestination";
+import type { Plan } from "../../types/generated/Plan";
 import { CheckboxField, PercentField, SelectField } from "./fields";
 import type { UpdatePlan } from "./shared";
 
 /**
  * The employer's side of an employer plan: whether the employer puts
  * anything in, what it goes in as, the percent it adds outright and the
- * tiered match on top. Only an `EmployerPlan` has one, so the caller
- * renders this band only for that bucket.
+ * tiered match on top. Only an `EmployerPlan` can have one, so the caller
+ * renders this band for that bucket, and for any other account that still
+ * holds one, so that it can be turned off.
  *
  * The two halves are shown in the order a plan document reads them: what
  * the employer gives regardless comes first, then what it gives back for
@@ -83,6 +85,7 @@ export function EmployerMatchFields(props: {
             label="Paid into"
             value={match.deposit_into ?? AUTOMATIC}
             options={depositOptions(plan, account, match.destination)}
+            otherLabel={unofferedAccount(plan, match.deposit_into ?? "")}
             tooltip="Which account the employer's money lands in. Automatic is this account when it's the right kind, otherwise the first one that fits in the account list. Name one when your employer keeps its money in a contract of its own, or when an old job's plan is listed first."
             onChange={(choice) =>
               updatePlan((d) => {

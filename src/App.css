@@ -875,6 +875,10 @@ body {
   line-height: 1.4;
   text-align: left;
   white-space: normal;
+  /* A bubble is a sentence, whatever label it hangs from: a tile label is in
+     spaced capitals, and the bubble would inherit both. */
+  text-transform: none;
+  letter-spacing: normal;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -1056,6 +1060,15 @@ button.remove:disabled {
   margin: 2px 0;
 }
 
+.account-effects ul {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+
+.account-effects-where {
+  color: var(--text-secondary);
+}
+
 /* Plan files that can't be read, in the notice and on the failed-load screen. */
 .unreadable-files {
   list-style: none;
@@ -1093,8 +1106,14 @@ button.remove:disabled {
 }
 
 /* The page's side margins would indent it inside a dialog. */
-.banner.unsaved-reason {
+.banner.unsaved-reason,
+.banner.storage-failure {
   margin: 0 0 12px;
+}
+
+/* It usually names a path, which has to wrap rather than widen the dialog. */
+.banner.storage-failure {
+  overflow-wrap: anywhere;
 }
 
 .empty-state {
@@ -1261,6 +1280,12 @@ button.remove:disabled {
   text-align: left;
 }
 
+/* Inside the table's bordered box, so inset as far as its cells are. */
+.comparison-note {
+  margin: 0;
+  padding: 8px 12px;
+}
+
 .comparison-base-row td:first-child {
   font-weight: 600;
 }
@@ -1413,6 +1438,7 @@ button.remove:disabled {
   font-size: 12px;
   color: var(--text-secondary);
   margin: 0 0 12px;
+  overflow-wrap: anywhere;
 }
 
 .storage-actions {
@@ -1481,6 +1507,16 @@ button.remove:disabled {
   gap: 8px;
   padding: 8px 4px;
   border-bottom: 1px solid var(--border);
+}
+
+/* A failed restore takes its own line under the snapshot it was for. */
+.scenario-list li:has(.storage-failure) {
+  flex-wrap: wrap;
+}
+
+.scenario-list .storage-failure {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .scenario-list li:last-child {
@@ -1775,7 +1811,8 @@ button.remove:disabled {
 }
 
 /* Zone 0 — status band. Always rendered in one tone or the other, so the
-   layout below it never shifts when a plan starts or stops depleting. */
+   layout below it never shifts when a plan starts or stops depleting. Neutral,
+   not green: the run it reports is no pass mark (#259). */
 .status-band {
   /* One line when it fits. When it does not — the labelled rail leaves the
      content column 1,072px at the default window — the as-of cue drops to a
@@ -1791,8 +1828,8 @@ button.remove:disabled {
   font-size: 12.5px;
   color: var(--text-secondary);
 }
-.status-band-good {
-  background: var(--status-good-bg);
+.status-band-neutral {
+  background: var(--surface-2);
 }
 .status-band-critical {
   background: var(--status-critical-bg);
@@ -1808,8 +1845,8 @@ button.remove:disabled {
   border-radius: 50%;
   flex: 0 0 auto;
 }
-.status-band-good .status-dot {
-  background: var(--status-good);
+.status-band-neutral .status-dot {
+  background: var(--muted);
 }
 .status-band-critical .status-dot {
   background: var(--status-critical);
@@ -2325,6 +2362,17 @@ button.remove:disabled {
   font-size: 11.5px;
   color: var(--text-secondary);
 }
+/* Side by side on their top edge, so a note under one does not move its
+   label off the others'. */
+.entry-card-peeks {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+.entry-card-note {
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
 .entry-card-peek {
   display: flex;
   flex-direction: column;
@@ -2450,6 +2498,50 @@ button.remove:disabled {
    scrolling. Only the report modal should end up on the page — everything
    else in the app is still in the DOM behind it. */
 @media print {
+  /* Paper colors (#270). Left to itself, WebKit prints "economy" colors: it
+     washes out grey text and drops every background, taking the success bar
+     and the spending gauge with it. `exact` keeps what's on the page, so the
+     page has to be fit to print: plain white rather than the screen's tints,
+     and greys and status colors dark enough for small text (4.5:1, on the
+     pink warning box too). */
+  :root {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+
+    --page: #ffffff;
+    --surface-1: #ffffff;
+    --muted: var(--text-secondary);
+    --status-critical: #b53030;
+    --status-warn: #8f5b00;
+    --status-good: #17783f;
+  }
+  /* A stale figure is labelled in words; dimming it only makes it faint. */
+  .report .tile-stale .tile-hero,
+  .report .tile-stale .tile-aside,
+  .report .tile-stale .tile-bar {
+    opacity: 1;
+  }
+  .report .tile {
+    box-shadow: none;
+  }
+  /* The screen's two near-white fills are too pale to survive a printer. */
+  .report .why-fail-strip {
+    background: var(--grid);
+  }
+  .report .why-fail-band {
+    background: var(--axis);
+  }
+
+  /* WebKit can print this document as though it were scrolled down: the first
+     page then starts part way into the report and the end of the table is lost,
+     depending on the window's width and what the plan holds (#337). A document
+     that cannot scroll prints from its top, and still prints every page. The
+     step in WebKit that moves it is not known, so don't drop this because one
+     width looks right without it. */
+  html {
+    overflow: hidden;
+  }
+
   body * {
     visibility: hidden;
   }
@@ -2482,6 +2574,15 @@ button.remove:disabled {
     display: none;
   }
 
+  /* Block layout, because WebKit ignores `break-inside` on the children of a
+     flex column (#274). The margin stands in for the column's gap. */
+  .report {
+    display: block;
+  }
+  .report > * + * {
+    margin-top: var(--sp-6);
+  }
+
   /* Keep each section (and each chart within one) on a single page rather
      than letting the page boundary land in the middle of a figure — a
      table is the one exception, since it's meant to run for however many
@@ -2494,6 +2595,16 @@ button.remove:disabled {
   .report-section--table {
     break-inside: auto;
     page-break-inside: auto;
+  }
+  /* The table's section does break, so its heading could be left behind at
+     the foot of a page. WebKit has no `break-after: avoid` for this, so the
+     heading claims room for the first rows too: padding that can't be split
+     from it, taken back by the margin so the rows don't move. */
+  .report-section--table h2 {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    padding-bottom: 90px;
+    margin-bottom: calc(var(--sp-3) - 90px);
   }
 
   /* `.table-scroll`'s `overflow-x: auto` (App.css, table view twin) is
@@ -2512,6 +2623,10 @@ button.remove:disabled {
   .data-table th,
   .data-table td {
     padding: 2px 4px;
+  }
+  .data-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
 
@@ -2865,6 +2980,10 @@ button.remove:disabled {
    to be scrolled to is a column that doesn't get read. */
 .what-if .comparison-table th,
 .what-if .comparison-table td {
+  padding: 8px 9px;
+}
+
+.what-if .comparison-note {
   padding: 8px 9px;
 }
 
@@ -3324,6 +3443,10 @@ button.remove:disabled {
 }
 .cohort-ledger.refreshing {
   opacity: 0.6;
+}
+.cohort-state {
+  min-height: 1.5em;
+  margin: 0;
 }
 .cohort-era {
   font-weight: 400;

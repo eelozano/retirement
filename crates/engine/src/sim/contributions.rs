@@ -9,7 +9,8 @@
 //! how much of the period its window covers (`active`), sums the entries per
 //! account, and clamps the account. Nothing here asks whether the owner is
 //! still working: the entry's `end` is the single source of truth for when
-//! the owner's own contributions stop, and the migrated default
+//! the owner's own contributions stop (`sim::planning` cuts it short only
+//! for an owner who dies before retiring, #234), and the migrated default
 //! (`AtRetirement(owner)`) reproduces the old behaviour exactly. The
 //! working share survives only where salary is genuinely the thing being
 //! bounded — the percent-of-salary ratio below, the employer match, and the
@@ -99,7 +100,9 @@
 //! contribution against a flat nominal limit gives the same answer every
 //! year. Neither is flat any more — salaries grow, limits index, catch-up
 //! tiers turn on with age, and entries start and stop — so the split is
-//! genuinely a function of the period. Clamp warnings are therefore
+//! genuinely a function of the period. It is not a function of the path, so
+//! `sim::planning` asks once per period however many paths share the answer.
+//! Clamp warnings are therefore
 //! deduplicated by account: only the first period in which an account is
 //! held back is reported.
 
@@ -110,8 +113,9 @@ use crate::model::{
     PersonId, Plan, PlanType, StepUp, TaxFigures, YearMonth,
 };
 
-use super::period::{PeriodContext, Warnings};
-use super::{growth_factor, ResolvedContribution, SimWarning};
+use super::period::Warnings;
+use super::planning::{PeriodContext, ResolvedContribution};
+use super::{growth_factor, SimWarning};
 
 /// What contribution resolution needs beyond the period's time coordinates:
 /// the dated entries, who earned what, and who was still working.

@@ -9,6 +9,10 @@ import type { HeadlineMetrics } from "../charts/planData";
 // Always present, in both tones, so nothing on the screen shifts position
 // when a plan starts or stops depleting. The old UI mounted a warning banner
 // only on failure, which moved every chart below it.
+//
+// It says what the one run at average returns found, and no more: that run is
+// usually kinder than the typical simulated path, so lasting is stated in a
+// neutral tone and never as a verdict on the plan (#259).
 
 export function StatusBand(props: {
   metrics: HeadlineMetrics;
@@ -20,6 +24,9 @@ export function StatusBand(props: {
    * every balance is re-read in one sitting and the projection's start moves
    * with them (#111). */
   onOpenRefresh: () => void;
+  /** Whether a simulation is running, so that the figure shown may be about
+   * to change — or there is none yet. */
+  simulating: boolean;
   /** The wall clock the "N months ago" count is measured against. Defaults
    * to the real time; a test passes a fixed instant instead of mocking
    * `Date` globally. */
@@ -29,15 +36,20 @@ export function StatusBand(props: {
   const count = props.warnings.length;
   const depleting = m.depletionYear !== null;
   // A stale sample is still worth stating — it is the best figure there is —
-  // but never as if it described the plan on screen.
-  const staleNote = m.successStale ? " (from before the latest change)" : "";
+  // but never as if it described the plan on screen. Nor is the last one while
+  // a run is under way: an edit that starts one leaves it standing.
+  const staleNote = props.simulating
+    ? " (being updated)"
+    : m.successStale
+      ? " (from before the latest change)"
+      : "";
 
   const monthsAgo = monthsSince(props.asOf, props.now ?? new Date());
   const tone = stalenessTone(monthsAgo);
 
   return (
     <div
-      className={`status-band ${depleting ? "status-band-critical" : "status-band-good"}`}
+      className={`status-band ${depleting ? "status-band-critical" : "status-band-neutral"}`}
       // Not role="alert": this is always on screen, so it should be polite
       // rather than interrupting on every re-projection.
       role="status"
@@ -45,7 +57,7 @@ export function StatusBand(props: {
       <span className="status-dot" />
       {depleting ? (
         <>
-          <strong>Plan runs out of money in {m.depletionYear}.</strong>
+          <strong>Runs out of money in {m.depletionYear} at average returns.</strong>
           <span>
             {m.successRate !== null && m.failedPaths !== null && m.nPaths !== null ? (
               <>
@@ -59,18 +71,22 @@ export function StatusBand(props: {
         </>
       ) : (
         <>
-          <strong>Plan is working.</strong>
+          <strong>
+            Lasts {m.planEndYear !== null ? `to ${m.planEndYear}` : "the whole plan"} at
+            average returns.
+          </strong>
           <span>
             {m.successRate !== null && m.nPaths !== null ? (
               <>
-                Funds never deplete in the projection, and{" "}
                 {/* Derived from failedPaths, which is the engine's exact
                     count, so the two halves of "X of Y" always add up. */}
                 {(m.nPaths - (m.failedPaths ?? 0)).toLocaleString()} of{" "}
                 {m.nPaths.toLocaleString()} simulated paths stay solvent{staleNote}.
               </>
+            ) : props.simulating ? (
+              "Simulating paths…"
             ) : (
-              "Funds never deplete across the projection."
+              "No simulation result."
             )}
           </span>
         </>

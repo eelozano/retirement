@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  type AccountEffects,
   answerQuit,
   createPlan as createPlanApi,
   createSamplePlan as createSamplePlanApi,
@@ -23,10 +24,13 @@ import {
   restoreSnapshot as restoreSnapshotApi,
   restoreUnreadableFile as restoreUnreadableFileApi,
   runProjection,
+  runProjections,
+  type ScenarioChange,
   type StorageChange,
   savePlan,
   setActivePlan,
   setStorageDir as setStorageDirApi,
+  settleAccounts,
   type UnreadableFile,
 } from "../lib/api";
 import {
@@ -34,6 +38,8 @@ import {
   type MonteCarloRun,
   withinAutoRun,
 } from "../lib/monteCarloRunner";
+import { answerKey, resultInputs, sameResults } from "../lib/planResults";
+import type { AllocationRef } from "../types/generated/AllocationRef";
 import type { Household } from "../types/generated/Household";
 import type { MonteCarloResult } from "../types/generated/MonteCarloResult";
 import type { Plan } from "../types/generated/Plan";
@@ -42,7 +48,8 @@ import type { Projection } from "../types/generated/Projection";
 
 // Inputs (plan) and results (projection) are kept separate so a stale
 // projection is detectable; edits debounce into re-project + save, and the
-// previous projection is held on screen while the new one computes.
+// previous projection is held on screen while the new one computes. An edit
+// that can move no number is saved and nothing more (`lib/planResults.ts`).
 //
 // Only the active scenario's plan/projection are held in memory —
 // `scenarios` is just the id/name list for the switcher. Switching,
@@ -63,7 +70,7 @@ const SLOW_SAVE_MS = 3000;
 // The path count is a user setting (Settings → Simulation), because the
 // success rate is only as precise as the sample behind it: at 1,000 paths the
 // standard error near a 90% success rate is about a percentage point. Higher
-// counts cost real time — 100,000 paths is ~3s against the seed plan, where
+// counts cost real time — 100,000 paths is ~1.4s against the seed plan, where
 // the deterministic projection is a few milliseconds — so the two runs are
 // never awaited together (see `startMonteCarlo`), and past
 // `MonteCarloLimits.auto_run_max_paths` an edit only marks the last result
@@ -156,6 +163,11 @@ interface PlanStore {
   /** Percentile fan + success rate for the active plan. Null only before the
    * first run, or if a Monte Carlo run failed while the projection succeeded. */
   monteCarlo: MonteCarloResult | null;
+  /** What `monteCarlo` is the answer to (`answerKey`), set as it lands. It can
+   * stay on screen after the plan, the seed, the path count or the tax figures
+   * have moved on, and `monteCarloStale` says so only when no run is coming,
+   * so whatever uses it in place of a run goes by this. */
+  monteCarloKey: string | null;
   /** True while a re-projection is in flight (previous result stays shown).
    * Tracks the deterministic projection only — Monte Carlo runs alongside it
    * and can take far longer at high path counts. */
@@ -174,10 +186,36 @@ interface PlanStore {
   monteCarloStale: boolean;
   /** The run in flight, or null. Progress ticks update it in place. */
   monteCarloRun: MonteCarloRun | null;
+  /** Goes up when the tax figures change. No plan changes with them, so
+   * whatever keeps an answer worked out from a plan has to go by this too
+   * (#247). */
+  taxFiguresRevision: number;
+  /** Goes up when a household file is rewritten in a way that reaches more
+   * than the plan on screen: a restore, a balance refresh, or a save that
+   * changed what the household's scenarios share. Whatever keeps something
+   * read from the other scenarios, or worked out from it, reads them again. */
+  householdRevision: number;
   /** What else went wrong, for the shell's banner. A plan that can't project
    * says so in `projectionError`. */
   error: string | null;
   saveState: SaveState;
+  /** What edits to accounts changed in settings that depend on them, by
+   * scenario, for the shell to say. Most of it is in scenarios the user isn't
+   * looking at. Collects until dismissed; null when there is nothing to say. */
+  accountEffects: AccountEffects | null;
+  dismissAccountEffects: () => void;
+
+  /** What each account was invested in before it was made a Savings account
+   * and put on the app's rate, for as long as the user leaves that rate alone
+   * (#308). Kept by household, never in the plan file, and gone when the app
+   * closes or the files are replaced. */
+  allocationsBeforeSavings: Record<string, AllocationRef>;
+  /** The open household's entry for an account, if it has one. */
+  allocationBeforeSavings: (accountId: string) => AllocationRef | null;
+  setAllocationBeforeSavings: (
+    accountId: string,
+    allocation: AllocationRef | null,
+  ) => void;
   /** Set while the user is being asked about edits that can't be saved. */
   unsavedPrompt: UnsavedPrompt | null;
   realDollars: boolean;
@@ -238,10 +276,12 @@ interface PlanStore {
   /** Branches the active scenario off into a new one under `newName`, and
    * switches to it. */
   duplicateActive: (newName: string) => Promise<void>;
-  /** Branches, with the copy modified on the way out: duplicate, apply
-   * `mutate`, persist, switch. The one path by which a What-if hypothetical
-   * reaches disk — asked for by name, never on the sandbox's own edit path
-   * (see `src/lib/whatIf.ts`). */
+  /** Branches, with the copy modified on the way out: apply `mutate`, write
+   * the new scenario with it, switch. The one path by which a What-if
+   * hypothetical reaches disk — asked for by name, never on the sandbox's own
+   * edit path (see `src/lib/whatIf.ts`). `mutate` changes what a scenario
+   * owns; anything about the household's facts is not written. Refused, it
+   * sets `error` and leaves everything as it was. */
   promoteToScenario: (newName: string, mutate: (draft: Plan) => void) => Promise<void>;
   deleteScenario: (id: string) => Promise<void>;
   /** Restores the active plan's **household** to a prior snapshot and opens
@@ -268,6 +308,161 @@ let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 /** The last save, which resolves once it has ended, either way: to why it
  * failed, or null. Never rejects. */
 let lastSave: Promise<string | null> = Promise.resolve(null);
+
+/** The open plan as it was last read or saved, whose accounts are the file's
+ * and so what the save compares an edit's with. */
+let stored: Plan | null = null;
+
+/** The open plan as it was last settled, read or saved. Its settings fit its
+ * accounts, which differ from `stored`'s when they changed and could not be
+ * saved. */
+let lastSettled: Plan | null = null;
+
+/** How many calls of `projectAndSave` are waiting for `settleOpenPlan`, and so
+ * may still have the projection and the save to do. */
+let settling = 0;
+
+/** Goes up with each call of `projectAndSave`: the latest does the work. */
+let turn = 0;
+
+/** True from an edit that can move a number until the plan is next projected.
+ * False, `projectAndSave` only has a save to do: the results on screen, and
+ * any on their way, are still about the plan. */
+let resultsOwed = false;
+
+/** Whether an account was added, removed, retyped or re-owned between the two.
+ * Only decides whether to ask the engine, which has its own say on what
+ * changed and what follows from it. */
+function accountsDiffer(a: Plan, b: Plan): boolean {
+  const facts = (plan: Plan) =>
+    JSON.stringify(plan.accounts.map((x) => [x.id, x.owner, x.kind, x.plan_type]));
+  return facts(a) !== facts(b);
+}
+
+/** What a save writes for the whole household rather than for its scenario
+ * alone. Named by what is left out, so that a new field counts until it is
+ * known to be the scenario's own. */
+function householdFacts(plan: Plan): string {
+  return JSON.stringify([
+    plan.sample,
+    plan.sim_config.start,
+    plan.people.map(({ retirement, life_expectancy_age, ...fact }) => fact),
+    plan.accounts.map(
+      ({ contributions, one_time_contributions, employer_match, rule_of_55, ...fact }) =>
+        fact,
+    ),
+    plan.social_security.map(({ claiming_age, cola_override, ...fact }) => fact),
+  ]);
+}
+
+/** To set along with whatever follows a rewrite of a household file. */
+function rewritten(get: GetState): Pick<PlanStore, "householdRevision"> {
+  return { householdRevision: get().householdRevision + 1 };
+}
+
+/** `more` added to `soFar`: a change said before gets the new scenarios. */
+function addEffects(soFar: AccountEffects | null, more: AccountEffects): AccountEffects {
+  const add = (list: ScenarioChange[], added: ScenarioChange[]) => {
+    const merged = list.map((c) => ({ ...c }));
+    for (const { what, scenarios } of added) {
+      const said = merged.find((c) => c.what === what);
+      if (said) said.scenarios = [...new Set([...said.scenarios, ...scenarios])];
+      else merged.push({ what, scenarios });
+    }
+    return merged;
+  };
+  return {
+    changed: add(soFar?.changed ?? [], more.changed),
+    left: add(soFar?.left ?? [], more.left),
+  };
+}
+
+function tellEffects(set: SetState, get: GetState, more: AccountEffects) {
+  if (more.changed.length === 0 && more.left.length === 0) return;
+  set({ accountEffects: addEffects(get().accountEffects, more) });
+}
+
+/** Takes the scenarios that project again off the list of those that can't be
+ * until the user removes something, and those that are gone. Asked of what is
+ * on disk, after anything that may have put one right: the open scenario may
+ * have been, or an account they all share. */
+async function dropWhatIsPutRight(set: SetState, get: GetState): Promise<void> {
+  const { accountEffects: told, plan } = get();
+  if (!told?.left.length || !plan) return;
+  try {
+    const listed = await listPlans();
+    const household = listed.find((s) => s.id === plan.id)?.household_id;
+    const named = new Set(told.left.flatMap((c) => c.scenarios));
+    const asked = listed.filter((s) => s.household_id === household && named.has(s.name));
+    const plans = await Promise.all(asked.map((s) => loadPlanNamed(s.id)));
+    const results = await runProjections(plans);
+    // Told more meanwhile, asked twice at once, or dismissed.
+    if (get().accountEffects !== told) return dropWhatIsPutRight(set, get);
+    const refused = new Set(
+      asked.filter((_, i) => "Err" in results[i]).map((s) => s.name),
+    );
+    const left = told.left
+      .map((c) => ({ ...c, scenarios: c.scenarios.filter((name) => refused.has(name)) }))
+      .filter((c) => c.scenarios.length > 0);
+    if (JSON.stringify(left) === JSON.stringify(told.left)) return;
+    const over = left.length === 0 && told.changed.length === 0;
+    set({ accountEffects: over ? null : { ...told, left } });
+  } catch {
+    // Not known to be put right, so still said.
+  }
+}
+
+/** Whether the open plan's accounts have changed since it was settled or
+ * saved, so that its other settings may not fit them. */
+function needsSettling(get: GetState): boolean {
+  const { plan } = get();
+  if (!plan || !stored || !lastSettled || stored.id !== plan.id) return false;
+  return accountsDiffer(lastSettled, plan) || accountsDiffer(stored, plan);
+}
+
+/** Has the engine bring the open plan's settings into line with its accounts
+ * (#202, #227). Comes before both the projection and the save, so the plan
+ * that is shown, projected and saved is one and the same; the save then does
+ * it for the other scenarios.
+ *
+ * False if an edit was made meanwhile, which leaves the plan as edited and
+ * still to be settled. */
+async function settleOpenPlan(set: SetState, get: GetState): Promise<boolean> {
+  const { plan } = get();
+  if (!plan || !stored || !lastSettled) return true;
+  try {
+    let next = plan;
+    const changed: string[] = [];
+    const settleAgainst = async (before: Plan) => {
+      const settled = await settleAccounts(next, before);
+      if (settled.changed.length === 0) return;
+      next = settled.plan;
+      changed.push(...settled.changed);
+    };
+    // Against the plan these settings were last right for. Going by the saved
+    // one alone would see no difference in an account changed and changed back
+    // while it couldn't be saved, and leave what followed the first change.
+    if (accountsDiffer(lastSettled, plan)) await settleAgainst(lastSettled);
+    // Then against the saved one, as the save will, so that it has nothing
+    // left to do and what it writes is what is on screen.
+    if (accountsDiffer(stored, plan) && accountsDiffer(stored, lastSettled)) {
+      await settleAgainst(stored);
+    }
+    if (get().plan !== plan) return false;
+    lastSettled = next;
+    if (changed.length === 0) return true;
+    resultsOwed = true;
+    const scenarios = [plan.name];
+    set({ plan: next });
+    tellEffects(set, get, {
+      changed: changed.map((what) => ({ what, scenarios })),
+      left: [],
+    });
+  } catch {
+    // The projection and the save say what is wrong with the plan as it is.
+  }
+  return true;
+}
 
 /** The action now leaving or replacing the open plan, if there is one.
  *
@@ -317,7 +512,12 @@ function save(set: SetState, get: GetState, plan: Plan): Promise<string | null> 
     let failure: string | null = null;
     try {
       await previous;
-      await savePlan(plan);
+      const effects = await savePlan(plan);
+      const was = stored?.id === plan.id ? stored : null;
+      if (was) stored = plan;
+      if (!was || householdFacts(was) !== householdFacts(plan)) set(rewritten(get));
+      tellEffects(set, get, effects);
+      void dropWhatIsPutRight(set, get);
     } catch (e) {
       failure = String(e);
     }
@@ -354,6 +554,18 @@ async function project(
   }
 }
 
+/** What to set for a projection begun under the `figures` revision, once
+ * whatever was waited for with it is done. Nothing if the tax figures have
+ * changed since: `taxFiguresChanged` projects the plan again, and this must not
+ * land over that. */
+function projectedUnder(
+  get: GetState,
+  figures: number,
+  projected: Awaited<ReturnType<typeof project>>,
+): Partial<PlanStore> {
+  return get().taxFiguresRevision === figures ? { ...projected, projecting: false } : {};
+}
+
 /** Reads the household again after a save, which may have re-dated a balance
  * or changed who is in it. After every save rather than only those: it is one
  * small file, and nothing waits for it.
@@ -368,7 +580,8 @@ async function rereadHousehold(set: SetState, get: GetState, saved: Plan) {
   } catch {}
 }
 
-/** Re-projects the plan on screen, and saves it if it has an edit waiting.
+/** Re-projects the plan on screen if an edit has moved what it is worked out
+ * from, and saves it if it has an edit waiting.
  *
  * The two are judged apart: a projection that worked is shown even when the
  * save didn't. `keepError` leaves a message already up in place, for a plan
@@ -378,20 +591,41 @@ async function projectAndSave(
   get: GetState,
   keepError = false,
 ): Promise<void> {
+  const mine = ++turn;
+  if (needsSettling(get)) {
+    const id = get().plan?.id;
+    settling++;
+    await settleOpenPlan(set, get);
+    settling--;
+    // Another edit has a turn of its own, begun or coming, and so does another
+    // plan. An action now leaving this one saves it, and projects it if it
+    // stays.
+    const later = turn !== mine || debounceTimer !== undefined;
+    if (later || leaving || get().plan?.id !== id) return;
+  }
   const { plan, saveState } = get();
   if (!plan) return;
+  const owed = resultsOwed;
+  resultsOwed = false;
   // Off to the side, so the tiles below update at projection speed however
   // many paths the user has asked for. The previous success rate stays on
   // screen until the new one lands.
-  if (!onDemand(get())) void startMonteCarlo(set, get, plan);
+  if (owed && !onDemand(get())) void startMonteCarlo(set, get, plan);
+  const figures = get().taxFiguresRevision;
   const [projected, unsaved] = await Promise.all([
-    project(plan),
+    owed ? project(plan) : null,
     saveState === "waiting" ? save(set, get, plan) : null,
   ]);
-  // Another edit, or another plan, has its own results on the way.
-  if (get().plan !== plan) return;
   const kept = keepError ? get().error : null;
-  set({ ...projected, projecting: false, error: unsaved ?? kept });
+  set({
+    // An edit that moves a number, or another plan, has its own results on the
+    // way. A rename meanwhile has not, and these are still its figures.
+    ...(projected && sameResults(get().plan, plan)
+      ? projectedUnder(get, figures, projected)
+      : {}),
+    // Any edit meanwhile has its own save, and its own word on it.
+    ...(get().plan === plan ? { error: unsaved ?? kept } : {}),
+  });
 }
 
 /** Resolves once something that should take milliseconds must be stuck. */
@@ -422,6 +656,10 @@ async function settleEdits(
   while (get().plan && get().saveState !== "saved") {
     // One already on its way must not land after what comes next.
     const stuck = (await inTime(lastSave, limit)) === TOO_SLOW;
+    // Again for an edit made meanwhile, which has no turn of its own now.
+    while (needsSettling(get)) {
+      if ((await inTime(settleOpenPlan(set, get), limit)) !== false) break;
+    }
     const { plan, saveState } = get();
     if (!plan || saveState === "saved") break;
     // Tried again even if it failed before: the cause may have gone away.
@@ -493,7 +731,7 @@ async function leavePlan(
   leaving = mine;
 
   const before = get().plan;
-  const interrupted = debounceTimer !== undefined;
+  const interrupted = debounceTimer !== undefined || settling > 0;
   clearTimeout(debounceTimer);
   debounceTimer = undefined;
   try {
@@ -503,7 +741,7 @@ async function leavePlan(
   } finally {
     if (leaving === mine) {
       hasLeft();
-      // Still here, so what the cleared timer was for is still owed. With no
+      // Still here, so what was interrupted is still owed. With no
       // plan left open there is nothing to do.
       if (interrupted || get().plan !== before) void projectAndSave(set, get, true);
     }
@@ -587,6 +825,13 @@ async function whyNotRead(error: unknown): Promise<LoadFailure> {
   return { reason: String(error), files: [], missingFolder };
 }
 
+/** Names an account across households, which can use the same account ids. */
+function accountKey(state: PlanStore, accountId: string): string {
+  const open = state.plan?.id;
+  const scenario = state.scenarios.find((s) => s.id === open);
+  return JSON.stringify([scenario?.household_id ?? open, accountId]);
+}
+
 /** Leaves no plan open. The next action still waits for this one to end, which
  * after a change of folder is when the new folder's plan has opened. */
 function closePlan(set: SetState) {
@@ -598,7 +843,11 @@ function closePlan(set: SetState) {
     projectionError: null,
     projecting: false,
     monteCarlo: null,
+    monteCarloKey: null,
     monteCarloStale: false,
+    accountEffects: null,
+    // Whatever is opened next may use the same ids for other accounts.
+    allocationsBeforeSavings: {},
     error: null,
   });
 }
@@ -614,17 +863,17 @@ function onDemand(state: PlanStore): boolean {
  * and whatever it resolves to is ignored here by run id.
  *
  * Deliberately not awaited alongside the projection: the user can ask for
- * 100,000 paths, and holding every deterministic number back behind a ~3s
+ * 100,000 paths, and holding every deterministic number back behind a ~1.4s
  * run would make editing feel stalled. Never rejects — a Monte Carlo failure
  * must not blank a good projection, and the headline tile degrades to "—" on
  * its own. */
 async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promise<void> {
   const n_paths = get().monteCarloPaths;
   if (n_paths === null) return;
-  const ending = await planRunner.start(
-    [plan],
-    { n_paths, seed: get().monteCarloSeed },
-    (run) => set({ monteCarloRun: run }),
+  const figures = get().taxFiguresRevision;
+  const config = { n_paths, seed: get().monteCarloSeed };
+  const ending = await planRunner.start([plan], config, (run) =>
+    set({ monteCarloRun: run }),
   );
 
   // A newer run owns the slot and this outcome is nobody's.
@@ -640,11 +889,28 @@ async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promis
     return;
   }
 
+  // It can finish before a cancel reaches it, with an answer for tax figures
+  // that are no longer in force.
+  if (get().taxFiguresRevision !== figures) {
+    set({ monteCarloRun: null });
+    return;
+  }
+
   const outcome = ending.outcomes[0];
   if (outcome === undefined || outcome === "failed") {
-    set({ monteCarlo: null, monteCarloStale: false, monteCarloRun: null });
-  } else if (get().plan === plan) {
-    set({ monteCarlo: outcome, monteCarloStale: false, monteCarloRun: null });
+    set({
+      monteCarlo: null,
+      monteCarloKey: null,
+      monteCarloStale: false,
+      monteCarloRun: null,
+    });
+  } else if (sameResults(get().plan, plan)) {
+    set({
+      monteCarlo: outcome,
+      monteCarloKey: answerKey(resultInputs(plan), config, figures),
+      monteCarloStale: false,
+      monteCarloRun: null,
+    });
   } else {
     // An edit landed during the run and, in auto mode, is about to start
     // another. Drop this result rather than show it against the wrong plan.
@@ -652,13 +918,9 @@ async function startMonteCarlo(set: SetState, get: GetState, plan: Plan): Promis
   }
 }
 
-/** Copies the active scenario to `newName`, optionally modifying the copy
- * before it is written, and switches to it.
- *
- * Shared by `duplicateActive` and `promoteToScenario` because the two differ
- * only in that one step: a plain duplicate is already on disk as the backend
- * wrote it, while a promoted hypothetical needs one save of the mutated copy
- * before it is activated. */
+/** Copies the active scenario to `newName`, optionally modified, and switches
+ * to it. Either way it is one write, so a refused one leaves nothing behind
+ * (#248). */
 async function branch(
   set: SetState,
   get: GetState,
@@ -670,18 +932,14 @@ async function branch(
     await leavePlan(set, get, action, "this scenario", async (late) => {
       const current = get().plan;
       if (!current) return;
-      const copy = await duplicatePlan(current.id, newName);
-      let plan = copy;
+      let changes: Plan | undefined;
       if (mutate) {
-        plan = structuredClone(copy);
-        mutate(plan);
-        // The copy's identity belongs to the file the backend just wrote.
-        // `mutate` is a recipe over plan *content* and has no business moving
-        // the plan it is applied to.
-        plan.id = copy.id;
-        plan.name = copy.name;
-        await savePlan(plan);
+        // Read again rather than taken from the screen, which still shows an
+        // edit the user has just chosen to discard.
+        changes = await loadPlanNamed(current.id);
+        mutate(changes);
       }
+      const plan = await duplicatePlan(current.id, newName, changes);
       set({ scenarios: await listPlans() });
       await openOther(set, get, action, late, plan);
     });
@@ -695,8 +953,19 @@ async function branch(
 async function activate(set: SetState, get: GetState, plan: Plan): Promise<void> {
   hasLeft();
   const sameScenario = get().plan?.id === plan.id;
+  stored = plan;
+  lastSettled = plan;
+  // Projected below. An edit made again on top of it says so itself.
+  resultsOwed = false;
+  const householdOf = (id: string | undefined) =>
+    get().scenarios.find((s) => s.id === id)?.household_id;
   set({
     plan,
+    // Still worth reading in the household's other scenarios, which is where
+    // the user goes to see what changed.
+    ...(householdOf(plan.id) === householdOf(get().plan?.id)
+      ? {}
+      : { accountEffects: null }),
     // Another scenario's figures must never stand under this one's name, not
     // even until its own arrive (#246). A newer version of the same scenario
     // keeps them until then, as an edit does.
@@ -711,6 +980,7 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
     // outgoing success rate would be wrong, not merely stale. An *edit* keeps
     // the previous value (see `updatePlan`), since it is still the same plan.
     monteCarlo: null,
+    monteCarloKey: null,
     monteCarloStale: false,
     // Session-only: always starts off, regardless of the persisted plan
     // value, so it never surprises with stale state from a prior session.
@@ -728,18 +998,20 @@ async function activate(set: SetState, get: GetState, plan: Plan): Promise<void>
   // and the Accounts pane's per-account dates just stay unset.
   getHousehold(plan.id)
     .then((household) => {
-      // Superseded by a later switch while this was in flight.
-      if (get().plan === plan) set({ household });
+      // Superseded by a later switch while this was in flight, or by an edit
+      // whose own save reads it again.
+      if (sameResults(get().plan, plan)) set({ household });
     })
     .catch(() => {});
   // Recorded even if it turns out not to project: the shell opens on such a
   // scenario, so the next launch can still fix it or switch away.
+  const figures = get().taxFiguresRevision;
   const [projected] = await Promise.all([
     project(plan),
     setActivePlan(plan.id).catch(() => {}),
   ]);
-  // An edit or another switch made meanwhile brings its own results.
-  if (get().plan === plan) set({ ...projected, projecting: false });
+  // An edit that moves a number, or another switch, brings its own results.
+  if (sameResults(get().plan, plan)) set(projectedUnder(get, figures, projected));
 }
 
 export const usePlanStore = create<PlanStore>((set, get) => ({
@@ -752,14 +1024,18 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   projection: null,
   projectionError: null,
   monteCarlo: null,
+  monteCarloKey: null,
   projecting: false,
   monteCarloPaths: null,
   monteCarloLimits: null,
   monteCarloSeed: INITIAL_MC_SEED,
   monteCarloStale: false,
   monteCarloRun: null,
+  taxFiguresRevision: 0,
+  householdRevision: 0,
   error: null,
   saveState: "saved",
+  accountEffects: null,
   unsavedPrompt: null,
   realDollars: false,
   showMonteCarloBand: false,
@@ -838,19 +1114,25 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       if (!itsOwn) {
         await besideThePlan(async () => {
           await restoreUnreadableFileApi(file, timestamp);
-          set({ error: null, scenarios: await listPlans() });
+          set({
+            error: null,
+            scenarios: await listPlans(),
+            allocationsBeforeSavings: {},
+            ...rewritten(get),
+          });
         });
         return;
       }
       const action = "restore the snapshot";
       await leavePlan(set, get, action, "this scenario", async (late) => {
         await restoreUnreadableFileApi(file, timestamp);
+        set({ allocationsBeforeSavings: {} });
         // What is on screen is not what is on disk any more, and the next edit
         // would write it there. So one way or the other it has to go.
         let restored: Plan | null = null;
         try {
           const scenarios = await listPlans();
-          set({ scenarios });
+          set({ scenarios, ...rewritten(get) });
           // One branched since the snapshot is not in it.
           const next =
             scenarios.find((s) => s.id === plan.id) ??
@@ -906,14 +1188,20 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     if (!current) return;
     const draft: Plan = structuredClone(current);
     mutate(draft);
-    set({ plan: draft, projecting: true, saveState: "waiting" });
+    set({ plan: draft, saveState: "waiting" });
 
-    // On demand: the result is stale from this keystroke, not from when the
-    // debounce fires, and a run in flight is now computing a plan the user
-    // has left — stop it rather than let it land and be dropped.
-    if (onDemand(get())) {
-      set({ monteCarloStale: true });
-      get().cancelMonteCarlo();
+    // A rename or a change of dollar basis moves no number, so every result,
+    // and every one on its way, stands.
+    if (!sameResults(current, draft)) {
+      resultsOwed = true;
+      set({ projecting: true });
+      // On demand: the result is stale from this keystroke, not from when the
+      // debounce fires, and a run in flight is now computing a plan the user
+      // has left — stop it rather than let it land and be dropped.
+      if (onDemand(get())) {
+        set({ monteCarloStale: true });
+        get().cancelMonteCarlo();
+      }
     }
 
     if (leaving) {
@@ -921,10 +1209,28 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
       return;
     }
     clearTimeout(debounceTimer);
+    // A change to an account is one click, not typing, and until the engine
+    // has settled what depends on it the screen shows settings that don't fit.
+    const pause = accountsDiffer(current, draft) ? 0 : DEBOUNCE_MS;
     debounceTimer = setTimeout(() => {
       debounceTimer = undefined;
       void projectAndSave(set, get);
-    }, DEBOUNCE_MS);
+    }, pause);
+  },
+
+  dismissAccountEffects: () => set({ accountEffects: null }),
+
+  allocationsBeforeSavings: {},
+
+  allocationBeforeSavings: (accountId) =>
+    get().allocationsBeforeSavings[accountKey(get(), accountId)] ?? null,
+
+  setAllocationBeforeSavings: (accountId, allocation) => {
+    const key = accountKey(get(), accountId);
+    const { [key]: _, ...others } = get().allocationsBeforeSavings;
+    set({
+      allocationsBeforeSavings: allocation ? { ...others, [key]: allocation } : others,
+    });
   },
 
   setRealDollars: (real) => {
@@ -942,21 +1248,30 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
   },
 
   taxFiguresChanged: async () => {
-    const presets = await getPresets();
-    set({ presets });
-    const plan = get().plan;
-    if (!plan) return;
-    if (onDemand(get())) {
+    // Before anything is awaited: what is computed from here on has the new
+    // figures, and nothing from before may pass for current. The Plan run goes
+    // first so that the screens that wait for its slot see it taken.
+    set({ taxFiguresRevision: get().taxFiguresRevision + 1 });
+    const running = get().plan;
+    if (running && onDemand(get())) {
       set({ monteCarloStale: true });
       get().cancelMonteCarlo();
-    } else {
-      void startMonteCarlo(set, get, plan);
+    } else if (running) {
+      void startMonteCarlo(set, get, running);
     }
+    try {
+      set({ presets: await getPresets() });
+    } catch {
+      // The old presets stay. The plan is still projected, which whatever was
+      // projecting it under the old figures now leaves to this.
+    }
+    const plan = get().plan;
+    if (!plan) return;
     set({ projecting: true });
     const projected = await project(plan);
-    // Dropped if an edit or a switch landed meanwhile; that run has the new
-    // figures too.
-    if (get().plan === plan) set({ ...projected, projecting: false });
+    // Dropped if an edit that moves a number, or a switch, landed meanwhile;
+    // that run has the new figures too.
+    if (sameResults(get().plan, plan)) set({ ...projected, projecting: false });
   },
 
   runMonteCarloNow: () => {
@@ -1033,6 +1348,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
           await deletePlan(id);
           set({ scenarios: await listPlans() });
         });
+        void dropWhatIsPutRight(set, get);
         return;
       }
       // Its own edits matter even now: a balance among them belongs to the
@@ -1044,6 +1360,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
         set({ scenarios });
         if (scenarios[0]) {
           await activate(set, get, await loadPlanNamed(scenarios[0].id));
+          void dropWhatIsPutRight(set, get);
           return;
         }
         // That was the last one. Back to the welcome screen rather than
@@ -1070,7 +1387,7 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
           ...request,
           scenario_id: current.id,
         });
-        set({ error: null });
+        set({ error: null, ...rewritten(get) });
         // `activate` re-fetches the household, so the as-of cue and the
         // Accounts pane's per-account dates land on the new ledger.
         await openReplacement(set, get, late, refreshed);
@@ -1089,20 +1406,24 @@ export const usePlanStore = create<PlanStore>((set, get) => ({
     }
   },
 
-  restoreSnapshot: async (timestamp) => {
-    try {
-      await leavePlan(set, get, "restore the snapshot", "this scenario", async (late) => {
-        const current = get().plan;
-        if (!current) return;
-        const restored = await restoreSnapshotApi(current.id, timestamp);
-        // The switcher is refreshed before activating, not after: restoring a
-        // household restores its scenario *list* too, so one branched since
-        // the snapshot is gone and one deleted since is back.
-        set({ scenarios: await listPlans() });
-        await openReplacement(set, get, late, restored);
+  // Rejects rather than setting `error`: Settings says why beside the button
+  // that asked, and a banner behind it would outlast the dialog (#281).
+  restoreSnapshot: (timestamp) =>
+    leavePlan(set, get, "restore the snapshot", "this scenario", async (late) => {
+      const current = get().plan;
+      if (!current) return;
+      const restored = await restoreSnapshotApi(current.id, timestamp);
+      // The switcher is refreshed before activating, not after: restoring a
+      // household restores its scenario *list* too, so one branched since
+      // the snapshot is gone and one deleted since is back.
+      // What edits to accounts had changed is as it was, too.
+      const scenarios = await listPlans();
+      set({
+        scenarios,
+        accountEffects: null,
+        allocationsBeforeSavings: {},
+        ...rewritten(get),
       });
-    } catch (e) {
-      set({ error: String(e) });
-    }
-  },
+      await openReplacement(set, get, late, restored);
+    }),
 }));

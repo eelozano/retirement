@@ -1,9 +1,9 @@
+import { oneTimeMonth, oneTimeName } from "../../lib/accountContribution";
 import type { RateTarget } from "../../lib/api";
+import { boundaryPhrase, boundaryResolvedDate } from "../../lib/streamBoundary";
 import type { GrowthRule } from "../../types/generated/GrowthRule";
 import type { Plan } from "../../types/generated/Plan";
 import type { YearMonth } from "../../types/generated/YearMonth";
-import { oneTimeMonth, oneTimeName } from "../inputs/accountContribution";
-import { boundaryPhrase, boundaryResolvedDate } from "../inputs/streamBoundary";
 
 // Which figures in a scenario are **rates**, and what an untouched one means
 // once the projection's start has moved (#111).
@@ -149,23 +149,23 @@ export function fixedReason(
  * The other scenarios a changed figure can be copied into: those holding the
  * same amount for the same entry — the backend checks that again — and, when
  * the new amount is the old one grown for inflation, only those whose own
- * entry the move re-states. `heldFixed` counts the ones left out for that.
+ * entry the move re-states. `heldFixed` holds the ones left out for that.
  */
 export function siblingsToUpdate(
   rate: RateEntry,
   siblings: Plan[],
   start: YearMonth,
   growing: boolean,
-): { ids: string[]; heldFixed: number } {
-  const ids: string[] = [];
-  let heldFixed = 0;
+): { matching: Plan[]; heldFixed: Plan[] } {
+  const matching: Plan[] = [];
+  const heldFixed: Plan[] = [];
   for (const sibling of siblings) {
     const theirs = listRates(sibling).find((r) => r.key === rate.key);
     if (!theirs || theirs.amount !== rate.amount) continue;
-    if (growing && fixedReason(theirs, start)) heldFixed++;
-    else ids.push(sibling.id);
+    if (growing && fixedReason(theirs, start)) heldFixed.push(sibling);
+    else matching.push(sibling);
   }
-  return { ids, heldFixed };
+  return { matching, heldFixed };
 }
 
 /**

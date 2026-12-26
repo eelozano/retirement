@@ -13,7 +13,7 @@ import type { StreamBoundary } from "./StreamBoundary";
  * would fund itself out of the portfolio instead of adding to it. These
  * dollars never pass through household cash, exactly like the employer
  * match: they raise one balance and touch nothing else — not income, not
- * tax, not `contributions`, not surplus. See `sim::period::deposit_one_time`.
+ * tax, not `contributions`, not surplus. See `sim::planning::deposit_one_time`.
  *
  * Only a brokerage (`Taxable`) or `Savings` account can receive one.
  * Every other account caps what can go in each year, and a lump sum held to

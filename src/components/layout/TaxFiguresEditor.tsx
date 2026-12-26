@@ -276,6 +276,7 @@ export function TaxFiguresEditor(props: { open: boolean; onClose: () => void }) 
             step={1}
             min={1900}
             max={2200}
+            accepts="year"
             onChange={(tax_year) => setDraft({ ...draft, tax_year })}
           />
           {(Object.keys(SECTIONS) as (keyof typeof SECTIONS)[]).map((key) =>

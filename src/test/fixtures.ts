@@ -1,9 +1,13 @@
-import type { PlanSummary } from "../lib/api";
+import type { AccountEffects, PlanSummary } from "../lib/api";
 import type { MonteCarloDiagnostics } from "../types/generated/MonteCarloDiagnostics";
 import type { PathGroupStats } from "../types/generated/PathGroupStats";
 import type { Plan } from "../types/generated/Plan";
 import type { Spread } from "../types/generated/Spread";
 import type { TaxFigures } from "../types/generated/TaxFigures";
+
+/** What a save resolves to when no account was added, removed, retyped or
+ * re-owned. */
+export const NO_EFFECTS: AccountEffects = { changed: [], left: [] };
 
 /** p10/p50/p90 that collapse to one value unless a test cares about the tails. */
 export function spread(p50: number, p10 = p50, p90 = p50): Spread {
@@ -62,6 +66,7 @@ export function planSummary(
     household_id: "my-household",
     household_name: "My household",
     sample: false,
+    first: false,
     ...overrides,
   };
 }

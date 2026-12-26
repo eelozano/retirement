@@ -16,7 +16,9 @@ use tauri::ipc::Channel;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use ts_rs::TS;
 
+use crate::account_changes::{settle_open, AccountEffects, SettledPlan};
 use crate::opened::{key, ScenarioRef, Session};
 use crate::{migrate, refresh, settings, storage, tax_figures};
 
@@ -290,11 +292,11 @@ fn new_plan_start() -> engine::model::YearMonth {
 }
 
 /// One person as the new-plan form collects them. A command-only input
-/// shape, hand-declared here like `PlanSummary` and `StorageInfo`:
-/// `engine::model::Person` deserializes only through a private wire struct,
-/// and the form has no business supplying an id or a life expectancy —
-/// those are derived below.
-#[derive(serde::Deserialize)]
+/// shape: `engine::model::Person` deserializes only through a private wire
+/// struct, and the form has no business supplying an id or a life
+/// expectancy — those are derived in the backend.
+#[derive(serde::Deserialize, TS)]
+#[ts(export)]
 pub struct NewPerson {
     name: String,
     birth: engine::model::YearMonth,
@@ -375,6 +377,8 @@ pub fn create_sample_plan(
 ///
 /// Off the main thread, where a disk that stops answering would freeze the
 /// app and even Cmd+Q with it (#249). The frontend sends one save at a time.
+///
+/// Returns what an edit to an account changed in other settings, by scenario.
 #[tauri::command(async)]
 pub fn save_plan(
     app: tauri::AppHandle,
@@ -382,7 +386,7 @@ pub fn save_plan(
     session: tauri::State<Session>,
     writes: tauri::State<HouseholdWrites>,
     plan: Plan,
-) -> Result<(), String> {
+) -> Result<AccountEffects, String> {
     require_valid(&plan)?;
     let base = plans_base_dir(&app)?;
     let _writing = writes.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -391,11 +395,19 @@ pub fn save_plan(
     storage::save_plan_at(&base, &at, &plan)
 }
 
+/// Brings the open plan's own settings into line with an edit to its
+/// accounts, before it is projected and saved. `before` is the plan as last
+/// saved. See `engine::model::settle_accounts`.
+#[tauri::command]
+pub fn settle_accounts(plan: Plan, before: Plan) -> SettledPlan {
+    settle_open(plan, &before)
+}
+
 /// One row of the scenario switcher: the scenario, and the household whose
-/// balances it projects. A command-only response shape, hand-declared like
-/// `StorageInfo` — the storage layer's `PlanSummary` is not a ts-rs domain
-/// type.
-#[derive(Serialize)]
+/// balances it projects. A command-only response shape, not the storage
+/// layer's `PlanSummary`.
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct PlanSummary {
     /// The scenario's key, not its id in the file; see `opened.rs`.
     id: String,
@@ -409,6 +421,9 @@ pub struct PlanSummary {
     /// The household's example flag, so a row can be badged without loading
     /// the scenario behind it.
     sample: bool,
+    /// The one the household's other scenarios are compared with: see
+    /// `storage::PlanSummary::first`.
+    first: bool,
 }
 
 #[tauri::command]
@@ -421,6 +436,7 @@ pub fn list_plans(app: tauri::AppHandle) -> Result<Vec<PlanSummary>, String> {
             household_id: s.household_id,
             household_name: s.household_name,
             sample: s.sample,
+            first: s.first,
         })
         .collect())
 }
@@ -498,15 +514,23 @@ pub fn set_active_plan(
 /// user can explore an alternative without losing the original. It copies
 /// the scenario's *policy* only: the household's balances are shared, not
 /// duplicated, so the two scenarios cannot drift apart on a fact (#109).
+///
+/// `changes` is how a What-if is saved: the scenario with its settings moved,
+/// which the new one is written with. Refused, nothing is written.
 #[tauri::command]
 pub fn duplicate_plan(
     app: tauri::AppHandle,
     session: tauri::State<Session>,
     id: String,
     new_name: String,
+    changes: Option<Plan>,
 ) -> Result<Plan, String> {
+    if let Some(plan) = &changes {
+        require_valid(plan)?;
+    }
     let at = session.at(&id);
-    let copy = storage::duplicate_plan(&plans_base_dir(&app)?, &at, &new_name)?;
+    let base = plans_base_dir(&app)?;
+    let copy = storage::duplicate_plan_with(&base, &at, &new_name, changes.as_ref())?;
     Ok(at.keyed(copy))
 }
 
@@ -603,7 +627,8 @@ pub fn run_projections(app: tauri::AppHandle, plans: Vec<Plan>) -> Vec<Result<Pr
 /// One progress report from an in-flight Monte Carlo run. `run_id` is echoed
 /// so a report from a superseded run can be told apart from the current one;
 /// `total` is the clamped path count the run is actually doing.
-#[derive(Serialize, Clone, Copy)]
+#[derive(Serialize, Clone, Copy, TS)]
+#[ts(export)]
 pub struct MonteCarloProgress {
     run_id: u32,
     completed: u32,
@@ -741,7 +766,8 @@ pub fn cancel_monte_carlo(state: tauri::State<'_, MonteCarloState>, run_id: u32)
 /// The path-count limits, defined once here and read by the frontend rather
 /// than duplicated: the clamp range, and the count above which runs are on
 /// demand instead of automatic.
-#[derive(Serialize, Clone, Copy)]
+#[derive(Serialize, Clone, Copy, TS)]
+#[ts(export)]
 pub struct MonteCarloLimits {
     min_paths: u32,
     max_paths: u32,
@@ -772,7 +798,8 @@ pub fn set_monte_carlo_paths(app: tauri::AppHandle, paths: u32) -> Result<(), St
 
 /// Where plans are currently stored, for display in the Storage settings
 /// panel.
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct StorageInfo {
     effective_dir: PathBuf,
     /// The folder should be there and isn't; see `settings::plans_dir_missing`.
@@ -933,17 +960,15 @@ pub fn reveal_storage_dir(app: tauri::AppHandle) -> Result<(), String> {
 /// the limits the account editor quotes are the ones projections use.
 #[tauri::command]
 pub fn get_presets(app: tauri::AppHandle) -> Result<Presets, String> {
-    Ok(Presets {
-        tax_figures: figures_in_force(&app)?,
-        ..engine::presets::presets()
-    })
+    Ok(engine::presets::presets_for(figures_in_force(&app)?))
 }
 
 /// The tax figures for the settings window and the in-app editor: those in
 /// force, where they live, and the built-in set the editor's reset offers.
 /// `error` is set when `tax-figures.yaml` could not be used and the built-in
 /// figures are standing in — the one place that is surfaced.
-#[derive(Serialize)]
+#[derive(Serialize, TS)]
+#[ts(export)]
 pub struct TaxFiguresState {
     path: PathBuf,
     figures: TaxFigures,

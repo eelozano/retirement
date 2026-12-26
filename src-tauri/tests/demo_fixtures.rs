@@ -34,13 +34,14 @@ use engine::model::{
     Contribution, ContributionRule, DrawdownPhase, DrawdownPolicy, EmployerMatch, FilingStatus,
     GrowthRule, Household, HouseholdFile, MatchDestination, MatchTier, OneTimeContribution, Person,
     PhaseRule, PhaseStart, Plan, PlanType, SimConfig, SocialSecurityBenefit, StackEntry,
-    StackSource, StateCode, StepUp, StreamBoundary, StreamDirection, StreamKind, YearMonth,
-    SCHEMA_VERSION,
+    StackSource, StateCode, StepUp, StreamBoundary, StreamDirection, StreamKind, TaxFigures,
+    YearMonth, SCHEMA_VERSION,
 };
-use engine::presets::{default_assumptions, presets, Presets};
+use engine::presets::{default_assumptions, presets_for, Presets};
 use engine::BacktestResult;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -86,11 +87,13 @@ fn tiered_match(tiers: &[(f64, f64)], destination: MatchDestination) -> Employer
 fn demo_base() -> Plan {
     let mut assumptions = default_assumptions();
     assumptions.filing_status = FilingStatus::MarriedFilingJointly;
-    assumptions.state_tax = presets()
-        .state_tax_profiles
+    assumptions.state_tax = presets_for(TaxFigures::tax_year_2026())
+        .state_tax_presets
         .get(&StateCode::Colorado)
-        .cloned()
-        .expect("Colorado has a bundled state tax profile");
+        .expect("Colorado has a bundled state tax preset")
+        .profile
+        .get(assumptions.filing_status)
+        .clone();
     // The survivor keeps the house and the utilities but not two of
     // everything.
     assumptions.survivor_expense_factor = 0.75;
@@ -647,8 +650,7 @@ fn committed_demo_fixture_loads_composes_validates_and_simulates() {
                 .join("; ")
         );
 
-        let projection =
-            engine::run_deterministic(&plan, &engine::model::TaxFigures::tax_year_2026());
+        let projection = engine::run_deterministic(&plan, &TaxFigures::tax_year_2026());
         assert!(
             !projection.snapshots.is_empty(),
             "scenario {:?} simulated to an empty projection",
@@ -720,7 +722,7 @@ fn golden_path() -> PathBuf {
 fn golden_projections() -> String {
     let yaml = fs::read_to_string(fixture_path()).expect("demo fixture present");
     let file: HouseholdFile = serde_yaml_ng::from_str(&yaml).expect("demo fixture parses");
-    let figures = engine::model::TaxFigures::tax_year_2026();
+    let figures = TaxFigures::tax_year_2026();
 
     let accounts: Vec<String> = file.accounts.iter().map(|a| a.id.clone()).collect();
     let mut out = format!(
@@ -835,7 +837,7 @@ fn close(actual: f64, expected: f64) -> bool {
 fn every_demo_scenario_replays_against_history() {
     let yaml = fs::read_to_string(fixture_path()).expect("demo fixture present");
     let file: HouseholdFile = serde_yaml_ng::from_str(&yaml).expect("demo fixture parses");
-    let figures = engine::model::TaxFigures::tax_year_2026();
+    let figures = TaxFigures::tax_year_2026();
     for scenario in &file.scenarios {
         let plan = compose(&file.household(), scenario).expect("composes");
         let result = engine::run_backtest(&plan, &figures);
@@ -905,7 +907,7 @@ fn worst_start_year(result: &BacktestResult) -> Option<i32> {
 }
 
 fn screen_fixture(plan: Plan, monte_carlo: bool) -> ScreenFixture {
-    let figures = engine::model::TaxFigures::tax_year_2026();
+    let figures = TaxFigures::tax_year_2026();
     let projection = engine::run_deterministic(&plan, &figures);
     // Few paths: the result's size is the plan's periods, not the path count.
     let monte_carlo = monte_carlo.then(|| {
@@ -923,9 +925,8 @@ fn screen_fixture(plan: Plan, monte_carlo: bool) -> ScreenFixture {
     let cohort = engine::run_backtest_cohort(&plan, &figures, year)
         .expect("the worst start year is inside the bundled history");
     let presets = Presets {
-        tax_figures: figures,
-        state_tax_profiles: Default::default(),
-        ..presets()
+        state_tax_presets: Default::default(),
+        ..presets_for(figures)
     };
     ScreenFixture {
         plan,
@@ -1061,5 +1062,172 @@ fn screen_fixtures_match_committed_json() {
                 path.display()
             );
         }
+    }
+}
+
+/// Of one snapshot, only the figures that say why net worth moved.
+#[derive(Serialize)]
+struct GrowthYear {
+    period_start: YearMonth,
+    net_worth: f64,
+    growth: f64,
+    contributions: f64,
+    employer_match: f64,
+    one_time_contributions: f64,
+    required_distributions: f64,
+    surplus: f64,
+    withdrawals: BTreeMap<String, f64>,
+    deflator: f64,
+    deflator_end: f64,
+}
+
+fn account_mut<'a>(plan: &'a mut Plan, id: &str) -> &'a mut Account {
+    plan.accounts
+        .iter_mut()
+        .find(|a| a.id == id)
+        .unwrap_or_else(|| panic!("demo base plan has an account {id:?}"))
+}
+
+/// Years the demo scenarios don't have, each made from the demo base plan.
+fn unusual_plans() -> Vec<Plan> {
+    let case = |name: &str| {
+        let mut plan = demo_base();
+        plan.id = name.to_string();
+        plan.name = name.to_string();
+        plan
+    };
+    let inflation = demo_base().assumptions.inflation;
+
+    // A partial first year, taxed dividends, and a death before retirement.
+    let mut early_death = case("mid-year-start-and-early-death");
+    early_death.sim_config.start = YearMonth::new(2026, 9);
+    early_death.assumptions.dividend_yield = 0.013;
+    early_death.people[0].life_expectancy_age = 58;
+
+    let mut runs_out = case("runs-out-of-money");
+    runs_out.assumptions.dividend_yield = 0.013;
+    stream_mut(&mut runs_out, "spending-retired").annual_amount = 300_000.0;
+
+    // An HSA paid into with no pay to cover it: the money for it is withdrawn
+    // from the other accounts in the same year.
+    let mut hsa = case("hsa-funded-from-withdrawals");
+    hsa.people[0].retirement = YearMonth::new(2034, 4);
+    hsa.people[1].retirement = YearMonth::new(2034, 9);
+    account_mut(&mut hsa, "alex-hsa").contributions[0].end =
+        StreamBoundary::Date(YearMonth::new(2040, 1));
+
+    // Income above spending in retirement, so cash that was never in an
+    // account is invested, beside distributions put back.
+    let mut leftover = case("leftover-income-into-savings");
+    leftover.assumptions.reinvest_into = Some("emergency-savings".to_string());
+    stream_mut(&mut leftover, "spending-retired").annual_amount = 40_000.0;
+
+    let mut into_savings = case("distributions-back-into-savings");
+    into_savings.assumptions.reinvest_into = Some("emergency-savings".to_string());
+
+    // Distributions with no account that may take them back: they leave.
+    let mut nowhere = case("distributions-with-nowhere-to-go");
+    nowhere.accounts.retain(|a| a.id == "alex-401k");
+    nowhere.assumptions.reinvest_into = None;
+    stream_mut(&mut nowhere, "spending-retired").annual_amount = 40_000.0;
+
+    // Everything invested at exactly the inflation rate, with money going in,
+    // a lump sum, and withdrawals until there is nothing left.
+    let mut keeps_pace = case("grows-exactly-at-inflation");
+    keeps_pace.sim_config.start = YearMonth::new(2026, 5);
+    keeps_pace
+        .accounts
+        .retain(|a| a.kind != AccountKind::Savings);
+    for account in &mut keeps_pace.accounts {
+        account.allocation = AllocationRef::FixedRate(inflation);
+    }
+    account_mut(&mut keeps_pace, "joint-brokerage").one_time_contributions =
+        vec![OneTimeContribution {
+            id: "gift".to_string(),
+            name: "Gift".to_string(),
+            amount: 50_000.0,
+            growth: GrowthRule::None,
+            date: StreamBoundary::Date(YearMonth::new(2035, 6)),
+        }];
+
+    // Growing, but slower than prices, with nothing going in or out.
+    let mut falls_behind = case("grows-slower-than-inflation");
+    falls_behind.accounts.retain(|a| a.id == "alex-hsa");
+    falls_behind.accounts[0].contributions.clear();
+    falls_behind.accounts[0].allocation = AllocationRef::FixedRate(inflation / 2.0);
+    falls_behind.streams.clear();
+    falls_behind.social_security.clear();
+    falls_behind.assumptions.reinvest_into = None;
+
+    vec![
+        early_death,
+        runs_out,
+        hsa,
+        leftover,
+        into_savings,
+        nowhere,
+        keeps_pace,
+        falls_behind,
+    ]
+}
+
+/// One line a year, so a changed number is a readable diff.
+fn growth_cases() -> String {
+    let cases = demo_plans()
+        .into_iter()
+        .chain(unusual_plans())
+        .map(|plan| {
+            assert_eq!(plan.validate(), vec![], "{} validates", plan.id);
+            let projection = engine::run_deterministic(&plan, &TaxFigures::tax_year_2026());
+            let years = projection
+                .snapshots
+                .into_iter()
+                .map(|s| {
+                    let year = GrowthYear {
+                        period_start: s.period_start,
+                        net_worth: s.net_worth,
+                        growth: s.growth,
+                        contributions: s.contributions,
+                        employer_match: s.employer_match,
+                        one_time_contributions: s.one_time_contributions,
+                        required_distributions: s.required_distributions,
+                        surplus: s.surplus,
+                        withdrawals: s.withdrawals,
+                        deflator: s.deflator,
+                        deflator_end: s.deflator_end,
+                    };
+                    serde_json::to_string(&year).expect("a year serializes")
+                })
+                .collect::<Vec<_>>()
+                .join(",\n");
+            let opening: f64 = plan.accounts.iter().map(|a| a.balance).sum();
+            format!(
+                "{{\"name\":{},\"starting_balance\":{opening:?},\"snapshots\":[\n{years}\n]}}",
+                Value::from(plan.id)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",\n");
+    format!("[\n{cases}\n]\n")
+}
+
+/// Regenerated with the screen fixtures, and like them written from what the
+/// engine returns.
+#[test]
+fn growth_cases_match_committed_json() {
+    let path = fixtures_dir().join("growth-cases.json");
+    let actual = growth_cases();
+    if std::env::var("UPDATE_FIXTURES").is_ok() {
+        fs::write(&path, &actual).expect("writing growth cases");
+        return;
+    }
+    let expected = fs::read_to_string(&path).unwrap_or_default();
+    let parse = |text: &str| serde_json::from_str::<Value>(text).unwrap_or(Value::Null);
+    if let Some(difference) = json_difference("$", &parse(&actual), &parse(&expected)) {
+        panic!(
+            "{} is stale at {difference} — regenerate with \
+             UPDATE_FIXTURES=1 cargo test -p retirement --test demo_fixtures",
+            path.display()
+        );
     }
 }

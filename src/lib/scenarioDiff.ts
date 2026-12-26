@@ -1,10 +1,3 @@
-import {
-  FILING_STATUS_OPTIONS,
-  STATE_LABELS,
-  STRATEGIES,
-} from "../components/inputs/AssumptionsSection";
-import { landingPhrase, oneTimeName } from "../components/inputs/accountContribution";
-import { boundaryPhrase } from "../components/inputs/streamBoundary";
 import type { Account } from "../types/generated/Account";
 import type { Assumptions } from "../types/generated/Assumptions";
 import type { CashFlowStream } from "../types/generated/CashFlowStream";
@@ -19,9 +12,14 @@ import type { Person } from "../types/generated/Person";
 import type { Plan } from "../types/generated/Plan";
 import type { SimConfig } from "../types/generated/SimConfig";
 import type { SocialSecurityBenefit } from "../types/generated/SocialSecurityBenefit";
+import type { StateTaxProfile } from "../types/generated/StateTaxProfile";
 import type { StrategyRates } from "../types/generated/StrategyRates";
+import type { TaxBracket } from "../types/generated/TaxBracket";
+import { landingPhrase, oneTimeName } from "./accountContribution";
 import { sourceLabel } from "./drawdown";
 import { currency, ratePercent, yearMonth } from "./format";
+import { FILING_STATUS_OPTIONS, STATE_LABELS, STRATEGIES } from "./names";
+import { boundaryPhrase } from "./streamBoundary";
 
 // What one scenario changes relative to another of the same household
 // (#191), in words. Since #109 the two share every fact — balances, birth
@@ -65,6 +63,38 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * here, so a field added to the type is a `tsc` error until a legend says it. */
 function noOtherFields(_rest: Record<string, never>): void {}
 
+/** A rate with as many decimals as it holds, at least `min`, so two that
+ * differ never read the same: 0.065 → "6.5%", 0.0692 → "6.92%". */
+function percent(rate: number, min = 1): string {
+  if (!Number.isFinite(rate)) return "no number";
+  let decimals = min;
+  while (
+    decimals < 6 &&
+    Math.abs(Number((rate * 100).toFixed(decimals)) - rate * 100) > 1e-9
+  ) {
+    decimals += 1;
+  }
+  return ratePercent(rate, decimals);
+}
+
+type Money = (value: number) => string;
+
+const toTheCent = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+});
+
+/** A line's two sides, in whole dollars as everywhere in the app, unless that
+ * would show two different amounts as one: then both to the cent. */
+function bothSides(say: (money: Money) => [string, string]): {
+  now: string;
+  was: string;
+} {
+  let [now, was] = say(currency);
+  if (now === was) [now, was] = say(toTheCent.format);
+  return { now, was };
+}
+
 /** Changes to the labelled settings of one entity, each named `prefix` +
  * its label. */
 function settingChanges<T>(
@@ -89,16 +119,17 @@ function settingChanges<T>(
 }
 
 /** Changes to a list whose entries carry ids: an entry only one side has
- * is added or removed, and one both have is changed when anything about it
- * differs — matched by id, so removing the first entry does not read as
- * every later one changing. */
-function entryChanges<E extends { id: string }>(
+ * is added or removed, and one both have is renamed, changed or both —
+ * matched by id, so removing the first entry does not read as every later one
+ * changing. `heading` is what a changed entry's line is called. */
+function entryChanges<E extends { id: string; name: string }>(
   was: readonly E[],
   now: readonly E[],
   name: (entry: E) => string,
-  legend: (entry: E, plan: Plan) => string,
+  legend: (entry: E, plan: Plan, money: Money) => string,
   wasPlan: Plan,
   nowPlan: Plan,
+  heading: (before: E, entry: E) => string = (_before, entry) => name(entry),
 ): ScenarioChange[] {
   const changes: ScenarioChange[] = [];
   for (const entry of now) {
@@ -106,19 +137,27 @@ function entryChanges<E extends { id: string }>(
     if (!before) {
       changes.push({
         what: `${name(entry)} added`,
-        now: legend(entry, nowPlan),
+        now: legend(entry, nowPlan, currency),
         was: null,
       });
-    } else if (!same(before, entry)) {
-      const nowLegend = legend(entry, nowPlan);
-      const wasLegend = legend(before, wasPlan);
-      // The legends cover every field but the name, so equal legends mean
-      // only the name moved.
-      changes.push(
-        nowLegend === wasLegend
-          ? { what: `${name(before)} renamed`, now: name(entry), was: name(before) }
-          : { what: name(entry), now: nowLegend, was: wasLegend },
-      );
+      continue;
+    }
+    if (name(before) !== name(entry)) {
+      changes.push({
+        what: `${name(before)} renamed`,
+        now: name(entry),
+        was: name(before),
+      });
+    }
+    // The legends say everything but the name, which has its own line.
+    if (!same({ ...before, name: "" }, { ...entry, name: "" })) {
+      changes.push({
+        what: heading(before, entry),
+        ...bothSides((money) => [
+          legend(entry, nowPlan, money),
+          legend(before, wasPlan, money),
+        ]),
+      });
     }
   }
   for (const entry of was) {
@@ -126,11 +165,41 @@ function entryChanges<E extends { id: string }>(
       changes.push({
         what: `${name(entry)} removed`,
         now: null,
-        was: legend(entry, wasPlan),
+        was: legend(entry, wasPlan, currency),
       });
     }
   }
   return changes;
+}
+
+/** `plan` with no two people and no two accounts called the same, so a line
+ * that moves something from one to the other says which is which. */
+function withDistinctNames(plan: Plan): Plan {
+  const numbered = <T extends { name: string }>(
+    entries: T[],
+    tell: (entry: T) => string = () => "",
+  ): T[] => {
+    const shared = (name: string, among: T[]) =>
+      among.filter((e) => e.name === name).length > 1;
+    const told = entries.map((e) => {
+      const more = shared(e.name, entries) ? tell(e) : "";
+      return more ? { ...e, name: `${e.name} (${more})` } : e;
+    });
+    return told.map((e, i) =>
+      shared(e.name, told)
+        ? {
+            ...e,
+            name: `${e.name} (${told.slice(0, i + 1).filter((o) => o.name === e.name).length})`,
+          }
+        : e,
+    );
+  };
+  const people = numbered(plan.people);
+  const accounts = numbered(plan.accounts, (account) => {
+    const owner = people.find((p) => p.id === account.owner)?.name;
+    return owner ? `${owner}'s` : "";
+  });
+  return { ...plan, people, accounts };
 }
 
 const personName = (plan: Plan, id: string | null) =>
@@ -140,43 +209,49 @@ const personName = (plan: Plan, id: string | null) =>
 function growthPhrase(growth: GrowthRule): string {
   if (growth === "Inflation") return "+inflation";
   if (growth === "None") return "flat";
-  return `+${ratePercent(growth.Fixed)}/yr`;
+  return `+${percent(growth.Fixed)}/yr`;
 }
 
 /** A contribution rule in full: "10% of salary, +1 pt/yr to 15%",
  * "$6,000/yr, +inflation", "the federal maximum". */
-function ruleDetail(rule: ContributionRule): string {
+function ruleDetail(rule: ContributionRule, money: Money): string {
   if (rule === "FederalMaximum") return "the federal maximum";
   if ("PercentOfSalary" in rule) {
-    const { percent, step_up } = rule.PercentOfSalary;
-    const base = `${ratePercent(percent)} of salary`;
+    const { percent: share, step_up } = rule.PercentOfSalary;
+    const base = `${percent(share)} of salary`;
     if (!step_up) return base;
-    const points = Math.round(step_up.points_per_year * 1000) / 10;
-    return `${base}, +${points} pt/yr to ${ratePercent(step_up.cap)}`;
+    // Percentage points: the rate's own digits, without its sign or ".0".
+    const points = percent(step_up.points_per_year, 0).slice(0, -1);
+    return `${base}, +${points} pt/yr to ${percent(step_up.cap)}`;
   }
   const { amount, growth } = rule.FlatAmount;
-  return `${currency(amount)}/yr, ${growthPhrase(growth)}`;
+  return `${money(amount)}/yr, ${growthPhrase(growth)}`;
 }
 
-function contributionLegend(entry: Contribution, plan: Plan): string {
+function contributionLegend(entry: Contribution, plan: Plan, money: Money): string {
   const { id: _id, name: _name, rule, start, end, ...rest } = entry;
   noOtherFields(rest);
-  return `${ruleDetail(rule)} from ${boundaryPhrase(start, plan)} until ${boundaryPhrase(end, plan)}`;
+  return `${ruleDetail(rule, money)} from ${boundaryPhrase(start, plan)} until ${boundaryPhrase(end, plan)}`;
 }
 
-function oneTimeLegend(entry: OneTimeContribution, plan: Plan): string {
-  const { id: _id, name: _name, amount, growth, date, ...rest } = entry;
+/** A lump sum and the account it lands in: the accounts' lists are one list
+ * here, so that moving one between them reads as a move. */
+type Landing = OneTimeContribution & { account: string; entryId: string };
+
+function oneTimeLegend(entry: Landing, plan: Plan, money: Money): string {
+  const { id: _id, name: _name, amount, growth, date, account, entryId, ...rest } = entry;
   noOtherFields(rest);
+  const into = plan.accounts.find((a) => a.id === account)?.name || "a missing account";
   const basis =
     growth === "Inflation"
       ? " in today's dollars"
       : growth === "None"
         ? ""
         : `, ${growthPhrase(growth)}`;
-  return `${currency(amount)}${basis} ${landingPhrase(date, plan)}`;
+  return `${money(amount)}${basis} ${landingPhrase(date, plan)}, into ${into}`;
 }
 
-function streamLegend(stream: CashFlowStream, plan: Plan): string {
+function streamLegend(stream: CashFlowStream, plan: Plan, money: Money): string {
   const {
     id: _id,
     name: _name,
@@ -191,14 +266,15 @@ function streamLegend(stream: CashFlowStream, plan: Plan): string {
     ...rest
   } = stream;
   noOtherFields(rest);
+  const flow = direction === "Income" ? "income" : "spending";
   const what =
-    kind === "Pension" ? "pension" : direction === "Income" ? "income" : "spending";
+    kind !== "Pension" ? flow : direction === "Income" ? "pension" : "pension spending";
   const whose = owner ? `${personName(plan, owner)}'s ` : "";
   const survivor =
     survivor_percentage === null
       ? ""
-      : `, ${ratePercent(survivor_percentage, 0)} to the survivor`;
-  return `${currency(annual_amount)}/yr ${whose}${what} from ${boundaryPhrase(start, plan)} until ${boundaryPhrase(end, plan)}, ${growthPhrase(growth)}${survivor}`;
+      : `, ${percent(survivor_percentage, 0)} to the survivor`;
+  return `${money(annual_amount)}/yr ${whose}${what} from ${boundaryPhrase(start, plan)} until ${boundaryPhrase(end, plan)}, ${growthPhrase(growth)}${survivor}`;
 }
 
 function matchLegend(match: EmployerMatch | null, plan: Plan): string {
@@ -207,10 +283,9 @@ function matchLegend(match: EmployerMatch | null, plan: Plan): string {
   noOtherFields(rest);
   const parts = tiers.map(
     (t, i) =>
-      `${ratePercent(t.match_percent, 0)} of the ${i === 0 ? "first" : "next"} ${ratePercent(t.employee_percent)}`,
+      `${percent(t.match_percent, 0)} of the ${i === 0 ? "first" : "next"} ${percent(t.employee_percent)}`,
   );
-  if (nonelective_percent > 0)
-    parts.push(`${ratePercent(nonelective_percent)} of salary`);
+  if (nonelective_percent > 0) parts.push(`${percent(nonelective_percent)} of salary`);
   const described = parts.length > 0 ? parts.join(", ") : "nothing";
   const roth = destination === "Roth" ? ", as Roth" : "";
   const into = deposit_into
@@ -219,7 +294,7 @@ function matchLegend(match: EmployerMatch | null, plan: Plan): string {
   return `${described}${roth}${into}`;
 }
 
-function phaseLegend(phase: DrawdownPhase, plan: Plan): string {
+function phaseLegend(phase: DrawdownPhase, plan: Plan, money: Money): string {
   const { id: _id, name: _name, start, rule, stack, ...rest } = phase;
   noOtherFields(rest);
   const from =
@@ -229,14 +304,14 @@ function phaseLegend(phase: DrawdownPhase, plan: Plan): string {
   const order = stack
     .map((e) =>
       e.floor > 0
-        ? `${sourceLabel(plan, e.source)} (keep ${currency(e.floor)})`
+        ? `${sourceLabel(plan, e.source)} (keep ${money(e.floor)})`
         : sourceLabel(plan, e.source),
     )
     .join(" → ");
   const how =
     rule === "Stack"
       ? `draws ${order || "every account"}`
-      : `holds MAGI near ${currency(rule.MagiTarget.target)}, then ${order || "every account"}`;
+      : `holds MAGI near ${money(rule.MagiTarget.target)}, then ${order || "every account"}`;
   return `${from}, ${how}`;
 }
 
@@ -279,25 +354,19 @@ const BENEFIT_FIELDS: Fields<SocialSecurityBenefit> = {
   claiming_age: { label: "Social Security claiming age", describe: (v) => `age ${v}` },
   cola_override: {
     label: "Social Security COLA",
-    describe: (v) => (v === null ? "the plan's default" : ratePercent(v)),
+    describe: (v) => (v === null ? "the plan's default" : percent(v)),
   },
 };
 
 const ASSUMPTION_FIELDS: Fields<Assumptions> = {
-  inflation: { label: "Inflation", describe: (v) => ratePercent(v) },
+  inflation: { label: "Inflation", describe: (v) => percent(v) },
   strategy_returns: OWN_PASS,
   strategy_volatility: OWN_PASS,
   filing_status: {
     label: "Filing status",
     describe: (v) => FILING_STATUS_OPTIONS.find((o) => o.value === v)?.label ?? v,
   },
-  state_tax: {
-    label: "State tax",
-    describe: (v) => {
-      const top = Math.max(0, ...v.brackets.map((b) => b.rate));
-      return `${STATE_LABELS[v.state]}: top rate ${ratePercent(top)}, ${currency(v.standard_deduction)} deduction`;
-    },
-  },
+  state_tax: OWN_PASS,
   // Superseded by each person's life expectancy (#28) and read only when an
   // old file is migrated, so a difference here moves nothing.
   plan_end_age: NOT_POLICY,
@@ -307,28 +376,28 @@ const ASSUMPTION_FIELDS: Fields<Assumptions> = {
   },
   survivor_expense_factor: {
     label: "Survivor spending",
-    describe: (v) => `${ratePercent(v, 0)} of household spending`,
+    describe: (v) => `${percent(v, 0)} of household spending`,
   },
   social_security_cola: {
     label: "Social Security COLA",
-    describe: (v) => ratePercent(v),
+    describe: (v) => percent(v),
   },
   social_security_reduction: {
     label: "Social Security cut",
     describe: (v) =>
       v === null
         ? "none"
-        : `${ratePercent(v.payable_fraction, 0)} payable from ${yearMonth(v.from)}`,
+        : `${percent(v.payable_fraction, 0)} payable from ${yearMonth(v.from)}`,
   },
   reinvest_into: {
     label: "Reinvestment account",
     describe: (v, plan) =>
       v === null
-        ? "the first taxable account"
+        ? "the first taxable or savings account"
         : plan.accounts.find((a) => a.id === v)?.name || "a missing account",
   },
   drawdown: OWN_PASS,
-  dividend_yield: { label: "Dividend yield", describe: (v) => ratePercent(v) },
+  dividend_yield: { label: "Dividend yield", describe: (v) => percent(v) },
 };
 
 const SIM_CONFIG_FIELDS: Fields<SimConfig> = {
@@ -362,9 +431,90 @@ function strategyChanges(
 ): ScenarioChange[] {
   return STRATEGIES.filter((s) => was[s.key] !== now[s.key]).map((s) => ({
     what: `${s.label} ${noun}`,
-    now: ratePercent(now[s.key]),
-    was: ratePercent(was[s.key]),
+    now: percent(now[s.key]),
+    was: percent(was[s.key]),
   }));
+}
+
+/** A move to another state is one line. Within a state, the deduction and the
+ * brackets each say what differs, which a summary of either would not. */
+function stateTaxChanges(was: StateTaxProfile, now: StateTaxProfile): ScenarioChange[] {
+  if (same(was, now)) return [];
+  if (was.state !== now.state) {
+    const say = (tax: StateTaxProfile) => {
+      const top = Math.max(0, ...tax.brackets.map((b) => b.rate));
+      return `${STATE_LABELS[tax.state]}: top rate ${percent(top)}, ${currency(tax.standard_deduction)} deduction`;
+    };
+    return [{ what: "State tax", now: say(now), was: say(was) }];
+  }
+  const changes: ScenarioChange[] = [];
+  if (was.standard_deduction !== now.standard_deduction) {
+    changes.push({
+      what: "State tax deduction",
+      ...bothSides((money) => [
+        money(now.standard_deduction),
+        money(was.standard_deduction),
+      ]),
+    });
+  }
+  if (!same(was.brackets, now.brackets)) {
+    // Only the brackets the other side hasn't got: some states have ten.
+    const only = (these: TaxBracket[], those: TaxBracket[], money: Money) =>
+      these
+        .filter((b) => !those.some((o) => same(b, o)))
+        .map((b) =>
+          b.up_to === null
+            ? `${percent(b.rate)} on the rest`
+            : `${percent(b.rate)} up to ${money(b.up_to)}`,
+        )
+        .join(", ") || "no other bracket";
+    changes.push({
+      what: "State tax brackets",
+      ...bothSides((money) => [
+        only(now.brackets, was.brackets, money),
+        only(was.brackets, now.brackets, money),
+      ]),
+    });
+  }
+  return changes;
+}
+
+function lumpSumChanges(was: Plan, now: Plan): ScenarioChange[] {
+  const landings = (plan: Plan): Landing[] =>
+    plan.accounts.flatMap((account) =>
+      account.one_time_contributions.map((entry) => ({
+        ...entry,
+        id: `${account.id}/${entry.id}`,
+        entryId: entry.id,
+        account: account.id,
+      })),
+    );
+  const before = landings(was);
+  const after = landings(now);
+  // One gone from an account and found in another is the same lump sum moved:
+  // by its id, or, made again by hand, by everything it says.
+  const says = (e: Landing) => JSON.stringify([e.amount, e.growth, e.date]);
+  for (const entry of after) {
+    if (before.some((e) => e.id === entry.id)) continue;
+    const from = before.find(
+      (e) =>
+        e.account !== entry.account &&
+        e.name === entry.name &&
+        (e.entryId === entry.entryId || says(e) === says(entry)) &&
+        !after.some((a) => a.id === e.id),
+    );
+    if (from) from.id = entry.id;
+  }
+  return entryChanges(
+    before,
+    after,
+    oneTimeName,
+    oneTimeLegend,
+    was,
+    now,
+    (old, entry) =>
+      old.account === entry.account ? oneTimeName(entry) : `${oneTimeName(entry)} moved`,
+  );
 }
 
 function drawdownChanges(
@@ -397,11 +547,17 @@ function drawdownChanges(
   const kept = (a: DrawdownPhase[], b: DrawdownPhase[]) =>
     a.filter((p) => b.some((q) => q.id === p.id));
   if (order(kept(was.Phased, now.Phased)) !== order(kept(now.Phased, was.Phased))) {
-    changes.push({
-      what: "Withdrawal phase order",
-      now: drawdownLegend(now),
-      was: drawdownLegend(was),
-    });
+    let sides = [drawdownLegend(now), drawdownLegend(was)];
+    if (sides[0] === sides[1]) {
+      // Phases that share a name are numbered as the reference has them.
+      const places = was.Phased.map((p) => p.id);
+      sides = [now, was].map((policy) =>
+        policy.Phased.map(
+          (p) => `${p.name || "Unnamed phase"} (${places.indexOf(p.id) + 1})`,
+        ).join(" → "),
+      );
+    }
+    changes.push({ what: "Withdrawal phase order", now: sides[0], was: sides[1] });
   }
   return changes;
 }
@@ -413,8 +569,8 @@ function drawdownChanges(
  */
 export function scenarioChanges(reference: Plan, scenario: Plan): ScenarioChange[] {
   const changes: ScenarioChange[] = [];
-  const was = reference;
-  const now = scenario;
+  const was = withDistinctNames(reference);
+  const now = withDistinctNames(scenario);
 
   // A household's scenarios have the same people, accounts and benefits —
   // saving one fills the others in — so these match one-for-one by id.
@@ -462,29 +618,25 @@ export function scenarioChanges(reference: Plan, scenario: Plan): ScenarioChange
         was,
         now,
       ),
-      ...entryChanges(
-        before.one_time_contributions,
-        account.one_time_contributions,
-        oneTimeName,
-        oneTimeLegend,
-        was,
-        now,
-      ),
       ...settingChanges(ACCOUNT_FIELDS, before, account, was, now, `${account.name} `),
     );
   }
+
+  changes.push(...lumpSumChanges(was, now));
 
   const a = was.assumptions;
   const b = now.assumptions;
   changes.push(
     ...strategyChanges(a.strategy_returns, b.strategy_returns, "return"),
     ...strategyChanges(a.strategy_volatility, b.strategy_volatility, "volatility"),
+    ...stateTaxChanges(a.state_tax, b.state_tax),
     ...drawdownChanges(a.drawdown, b.drawdown, was, now),
     ...settingChanges(ASSUMPTION_FIELDS, a, b, was, now, ""),
     ...settingChanges(SIM_CONFIG_FIELDS, was.sim_config, now.sim_config, was, now, ""),
   );
 
-  return changes;
+  // A difference too small to show, such as a float's last digit, is no line.
+  return changes.filter((c) => c.now === null || c.now !== c.was);
 }
 
 /** The line under a scenario's name: "Same as Base plan", or "3 changes:

@@ -1,8 +1,12 @@
+mod account_changes;
 mod commands;
 mod migrate;
 mod opened;
 #[cfg(target_os = "macos")]
 mod pdf;
+// Only macOS prints, but its tests run wherever CI does.
+#[cfg(any(target_os = "macos", test))]
+mod pdf_file;
 mod quit;
 mod refresh;
 #[cfg(test)]
@@ -40,6 +44,7 @@ pub fn run() {
             commands::create_sample_plan,
             commands::load_plan_named,
             commands::save_plan,
+            commands::settle_accounts,
             commands::list_plans,
             commands::list_ignored_files,
             commands::list_unreadable_files,

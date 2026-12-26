@@ -1,5 +1,3 @@
-import type { Plan } from "../../types/generated/Plan";
-import type { Presets } from "../../types/generated/Presets";
 import {
   CONTRIBUTION_MODES,
   contributionEndHint,
@@ -7,8 +5,11 @@ import {
   contributionMode,
   federalMaximumHint,
   ruleForMode,
-} from "./accountContribution";
-import { BoundaryDetail } from "./BoundaryDetail";
+} from "../../lib/accountContribution";
+import { boundaryOptions } from "../../lib/streamBoundary";
+import type { Plan } from "../../types/generated/Plan";
+import type { Presets } from "../../types/generated/Presets";
+import { BoundaryField } from "./BoundaryField";
 import {
   AmountField,
   CheckboxField,
@@ -17,12 +18,6 @@ import {
   TextField,
 } from "./fields";
 import type { UpdatePlan } from "./shared";
-import {
-  boundaryDateHint,
-  boundaryOptions,
-  boundaryToChoice,
-  choiceToBoundary,
-} from "./streamBoundary";
 
 /**
  * One `Contribution` entry on an account: how much goes in, and over what
@@ -69,9 +64,10 @@ export function ContributionCard(props: {
             ? CONTRIBUTION_MODES.filter((m) => m.value !== "FederalMaximum")
             : CONTRIBUTION_MODES
         }
+        otherLabel="Federal maximum (this account has none)"
         hint={
           mode === "FederalMaximum"
-            ? federalMaximumHint(presets, account.plan_type)
+            ? federalMaximumHint(presets, account.plan_type) || undefined
             : undefined
         }
         onChange={(next) =>
@@ -182,46 +178,30 @@ export function ContributionCard(props: {
           />
         </>
       )}
-      <SelectField
+      <BoundaryField
+        plan={plan}
         label="Starts"
-        value={boundaryToChoice(entry.start)}
+        detailLabel="Start"
+        boundary={entry.start}
         options={boundaryOptions(plan, "start")}
-        tooltip={boundaryDateHint(entry.start, plan)}
-        onChange={(choice) =>
+        onChange={(change) =>
           updatePlan((d) => {
             const target = d.accounts[i].contributions[e];
-            target.start = choiceToBoundary(choice, target.start);
+            target.start = change(target.start);
           })
         }
       />
-      <BoundaryDetail
-        label="Start"
-        boundary={entry.start}
-        onChange={(boundary) =>
-          updatePlan((d) => {
-            d.accounts[i].contributions[e].start = boundary;
-          })
-        }
-      />
-      <SelectField
+      <BoundaryField
+        plan={plan}
         label="Ends"
-        value={boundaryToChoice(entry.end)}
+        detailLabel="End"
+        boundary={entry.end}
         options={boundaryOptions(plan, "end")}
         hint={contributionEndHint(account.plan_type)}
-        tooltip={boundaryDateHint(entry.end, plan)}
-        onChange={(choice) =>
+        onChange={(change) =>
           updatePlan((d) => {
             const target = d.accounts[i].contributions[e];
-            target.end = choiceToBoundary(choice, target.end);
-          })
-        }
-      />
-      <BoundaryDetail
-        label="End"
-        boundary={entry.end}
-        onChange={(boundary) =>
-          updatePlan((d) => {
-            d.accounts[i].contributions[e].end = boundary;
+            target.end = change(target.end);
           })
         }
       />

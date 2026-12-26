@@ -23,6 +23,7 @@ tauri-plugin-dialog = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = "0.10"
+ts-rs = { workspace = true }
 time = "0.3"
 
 # PDF export drives WKWebView's native print pipeline directly (see pdf.rs) —
@@ -33,7 +34,6 @@ time = "0.3"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["time"] }
 objc2 = "0.6.4"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",

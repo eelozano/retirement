@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { forgetAccount, penaltyFreeMonth, rule55 } from "../../lib/drawdown";
-import { currency, ratePercent, yearMonth } from "../../lib/format";
-import { usePlanStore } from "../../store/planStore";
-import type { Account } from "../../types/generated/Account";
-import type { AllocationRef } from "../../types/generated/AllocationRef";
-import type { Plan } from "../../types/generated/Plan";
-import type { StrategyRates } from "../../types/generated/StrategyRates";
-import type { YearMonth } from "../../types/generated/YearMonth";
-import { STRATEGIES, type StrategyVariant } from "./AssumptionsSection";
 import {
   contributionSummary,
   defaultContribution,
   NO_CONTRIBUTION,
   newOneTimeContribution,
   takesOutsideMoney,
-} from "./accountContribution";
-import { ACCOUNT_TYPE_OPTIONS, accountTypeByValue, accountTypeFor } from "./accountTypes";
+} from "../../lib/accountContribution";
+import {
+  ACCOUNT_TYPE_OPTIONS,
+  accountTypeByValue,
+  accountTypeFor,
+} from "../../lib/accountTypes";
+import { penaltyFreeMonth, rule55 } from "../../lib/drawdown";
+import { currency, ratePercent, yearMonth } from "../../lib/format";
+import { STRATEGIES, type StrategyVariant } from "../../lib/names";
+import { usePlanStore } from "../../store/planStore";
+import type { Account } from "../../types/generated/Account";
+import type { AllocationRef } from "../../types/generated/AllocationRef";
+import type { Plan } from "../../types/generated/Plan";
+import type { StrategyRates } from "../../types/generated/StrategyRates";
+import type { YearMonth } from "../../types/generated/YearMonth";
 import { ContributionCard } from "./ContributionCard";
 import { EmployerMatchFields } from "./EmployerMatchFields";
 import {
@@ -36,6 +40,10 @@ const DEFAULT_SAVINGS_RATE = 0.02;
 const FIXED_RATE = "FixedRate";
 
 type AllocationChoice = StrategyVariant | typeof FIXED_RATE;
+
+function isDefaultSavingsRate(allocation: AllocationRef): boolean {
+  return typeof allocation === "object" && allocation.FixedRate === DEFAULT_SAVINGS_RATE;
+}
 
 /**
  * Which row of the picker an allocation is on. Total, unlike the version
@@ -117,12 +125,19 @@ function rule55Hint(plan: Plan, account: Account): { hint: string; tooltip: stri
  * and can outlive a retirement, so the 3% on a savings account and the
  * match on a 401(k) read as facts about the account — which is where the
  * data model always kept them.
+ *
+ * The type, owner and "Remove account" handlers change the account only. What
+ * that means for the settings that depend on it — here, on other screens and
+ * in the other scenarios — is the engine's `settle_accounts`, which the store
+ * asks for as soon as an account has changed (#202, #227).
  */
 export function AccountsSection() {
   const plan = usePlanStore((s) => s.plan);
   const presets = usePlanStore((s) => s.presets);
   const household = usePlanStore((s) => s.household);
   const updatePlan = usePlanStore((s) => s.updatePlan);
+  const beforeSavings = usePlanStore((s) => s.allocationBeforeSavings);
+  const setBeforeSavings = usePlanStore((s) => s.setAllocationBeforeSavings);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const editorRef = useRef<HTMLFieldSetElement>(null);
   // The editor sits below a table that can run long, so selecting a row (or
@@ -142,6 +157,66 @@ export function AccountsSection() {
   const selected = accounts.find((a) => a.id === selectedId) ?? accounts[0] ?? null;
   const selectedIndex = selected ? accounts.findIndex((a) => a.id === selected.id) : -1;
   const rule55Info = selected ? rule55Hint(plan, selected) : null;
+  // The basis box shows 0 for none entered, and giving up on an edit must
+  // leave none entered rather than a 0.
+  const rememberBasis = () => {
+    const before = selected?.cost_basis ?? null;
+    return () =>
+      updatePlan((d) => {
+        d.accounts[selectedIndex].cost_basis = before;
+      });
+  };
+
+  // Typing over a fixed rate makes it the user's own, and it stays when the
+  // account leaves Savings. Giving up on the typing undoes that too.
+  const rememberRate = () => {
+    if (!selected) return () => {};
+    const { id, allocation } = selected;
+    const earlier = beforeSavings(id);
+    return () => {
+      setBeforeSavings(id, earlier);
+      updatePlan((d) => {
+        d.accounts[selectedIndex].allocation = allocation;
+      });
+    };
+  };
+
+  /** A change of type, with what it means for the account's allocation. */
+  const retype = (value: string) => {
+    const type = accountTypeByValue(value);
+    if (!type || !selected) return;
+    const toSavings = type.kind === "Savings" && selected.kind !== "Savings";
+    const fromSavings = type.kind !== "Savings" && selected.kind === "Savings";
+    // Worked out here and not in the edit, which may be made a second time on
+    // top of a newer plan.
+    const restored =
+      fromSavings && isDefaultSavingsRate(selected.allocation)
+        ? beforeSavings(selected.id)
+        : null;
+    if (toSavings) setBeforeSavings(selected.id, selected.allocation);
+    if (fromSavings) setBeforeSavings(selected.id, null);
+    updatePlan((d) => {
+      const account = d.accounts[selectedIndex];
+      const wasRoth = account.kind === "Roth";
+      account.kind = type.kind;
+      account.plan_type = type.planType;
+      // A taxable account's basis, or a Roth's contributions — the
+      // after-tax dollars in it. A Roth moving between an IRA and
+      // an employer plan keeps what was entered; anything else
+      // starts blank, which reads as all earnings.
+      if (type.kind === "Taxable") {
+        account.cost_basis ??= account.balance;
+      } else if (type.kind !== "Roth" || !wasRoth) {
+        account.cost_basis = null;
+      }
+      // A newly-typed Savings account starts on a savings rate rather
+      // than a market strategy, and gets its earlier allocation back on
+      // leaving if that rate still stands. A rate the user typed stays:
+      // a fixed rate is legal on any kind (#129).
+      if (toSavings) account.allocation = { FixedRate: DEFAULT_SAVINGS_RATE };
+      if (restored) account.allocation = restored;
+    });
+  };
 
   // The household's own reading of this account's last balance, not the
   // plan's start date — a partially refreshed household can have accounts
@@ -269,53 +344,10 @@ export function AccountsSection() {
           />
           <SelectField
             label="Type"
-            value={accountTypeFor(selected.kind, selected.plan_type)?.value ?? "taxable"}
+            value={accountTypeFor(selected.kind, selected.plan_type)?.value ?? ""}
             options={ACCOUNT_TYPE_OPTIONS}
             tooltip={accountTypeFor(selected.kind, selected.plan_type)?.description}
-            onChange={(value) =>
-              updatePlan((d) => {
-                const type = accountTypeByValue(value);
-                if (!type) return;
-                const account = d.accounts[selectedIndex];
-                const wasSavings = account.kind === "Savings";
-                const wasRoth = account.kind === "Roth";
-                account.kind = type.kind;
-                account.plan_type = type.planType;
-                // A taxable account's basis, or a Roth's contributions — the
-                // after-tax dollars in it. A Roth moving between an IRA and
-                // an employer plan keeps what was entered; anything else
-                // starts blank, which reads as all earnings.
-                if (type.kind === "Taxable") {
-                  account.cost_basis ??= account.balance;
-                } else if (type.kind !== "Roth" || !wasRoth) {
-                  account.cost_basis = null;
-                }
-                if (type.planType !== "EmployerPlan") {
-                  account.rule_of_55 = false;
-                }
-                // A newly-typed Savings account starts on a savings rate
-                // rather than a market strategy. Leaving the Savings type no
-                // longer rewrites it: since #129 a fixed rate is legal on
-                // any kind, so replacing a rate the user typed with a preset
-                // nobody chose would be the wrong move.
-                if (type.kind === "Savings" && !wasSavings) {
-                  account.allocation = { FixedRate: DEFAULT_SAVINGS_RATE };
-                }
-                // Retyping an account re-picks its statutory bucket: the old
-                // bucket may be meaningless under the new one, and an
-                // uncapped account has no federal maximum to resolve.
-                if (type.planType !== "EmployerPlan") {
-                  account.employer_match = null;
-                }
-                if (type.planType === "None") {
-                  for (const entry of account.contributions) {
-                    if (entry.rule === "FederalMaximum") {
-                      entry.rule = NO_CONTRIBUTION;
-                    }
-                  }
-                }
-              })
-            }
+            onChange={retype}
           />
           <SelectField
             label="Owner"
@@ -323,24 +355,7 @@ export function AccountsSection() {
             options={plan.people.map((p) => ({ value: p.id, label: p.name }))}
             onChange={(owner) =>
               updatePlan((d) => {
-                const account = d.accounts[selectedIndex];
-                // "Until the owner retires" means *this* account's owner —
-                // handing the account to someone else has to carry those
-                // boundaries with it, or the entries silently keep running
-                // to a date that no longer has anything to do with them.
-                for (const entry of account.contributions) {
-                  for (const edge of ["start", "end"] as const) {
-                    const boundary = entry[edge];
-                    if (
-                      typeof boundary === "object" &&
-                      "AtRetirement" in boundary &&
-                      boundary.AtRetirement === account.owner
-                    ) {
-                      entry[edge] = { AtRetirement: owner };
-                    }
-                  }
-                }
-                account.owner = owner;
+                d.accounts[selectedIndex].owner = owner;
               })
             }
           />
@@ -348,14 +363,15 @@ export function AccountsSection() {
             label="Allocation"
             value={allocationChoice(selected.allocation)}
             options={allocationOptions(plan.assumptions.strategy_returns)}
-            onChange={(choice) =>
+            onChange={(choice) => {
+              setBeforeSavings(selected.id, null);
               updatePlan((d) => {
                 d.accounts[selectedIndex].allocation =
                   choice === FIXED_RATE
                     ? { FixedRate: DEFAULT_SAVINGS_RATE }
                     : (choice as StrategyVariant);
-              })
-            }
+              });
+            }}
           />
           {typeof selected.allocation === "object" && (
             <PercentField
@@ -363,12 +379,14 @@ export function AccountsSection() {
               rate={selected.allocation.FixedRate}
               minPercent={0}
               maxPercent={30}
+              remember={rememberRate}
               tooltip="A rate this account grows at every year, instead of one of the plan's investment strategies — a bank savings or money-market rate, a CD ladder, or a mix the three strategies don't describe."
-              onChange={(rate) =>
+              onChange={(rate) => {
+                setBeforeSavings(selected.id, null);
                 updatePlan((d) => {
                   d.accounts[selectedIndex].allocation = { FixedRate: rate };
-                })
-              }
+                });
+              }}
             />
           )}
           <NumberField
@@ -384,6 +402,7 @@ export function AccountsSection() {
             <NumberField
               label="Cost basis ($)"
               value={selected.cost_basis ?? 0}
+              remember={rememberBasis}
               onChange={(basis) =>
                 updatePlan((d) => {
                   d.accounts[selectedIndex].cost_basis = basis;
@@ -395,6 +414,7 @@ export function AccountsSection() {
             <NumberField
               label="Contributions to date ($)"
               value={selected.cost_basis ?? 0}
+              remember={rememberBasis}
               tooltip="What you've put in, not what it has grown to. Before 59½ contributions come back tax- and penalty-free while earnings pay income tax and the 10% penalty, so this decides what the account can bridge. Left at 0, the whole balance counts as earnings."
               onChange={(contributions) =>
                 updatePlan((d) => {
@@ -480,7 +500,8 @@ export function AccountsSection() {
               </button>
             )}
           </div>
-          {selected.plan_type === "EmployerPlan" && (
+          {(selected.plan_type === "EmployerPlan" ||
+            selected.employer_match !== null) && (
             <div className="band">
               <p className="band-label">Employer contributions</p>
               <EmployerMatchFields
@@ -496,7 +517,6 @@ export function AccountsSection() {
             className="remove"
             onClick={() =>
               updatePlan((d) => {
-                forgetAccount(d, d.accounts[selectedIndex].id);
                 d.accounts.splice(selectedIndex, 1);
               })
             }

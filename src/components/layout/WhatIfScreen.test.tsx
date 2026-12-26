@@ -28,6 +28,7 @@ vi.mock("../../lib/api", () => ({
 
 import * as api from "../../lib/api";
 import { usePlanStore } from "../../store/planStore";
+import { useWhatIfStore } from "../../store/whatIfStore";
 import { WhatIfScreen } from "./WhatIfScreen";
 
 const plan = {
@@ -115,6 +116,8 @@ function drag(label: string | RegExp, value: number) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers();
+  // Kept between visits, so between tests too (#306).
+  useWhatIfStore.setState(useWhatIfStore.getInitialState(), true);
   vi.mocked(api.runProjection).mockResolvedValue(projection);
   vi.mocked(api.runMonteCarlos).mockResolvedValue(null);
   vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);
@@ -183,6 +186,7 @@ describe("the sandbox never writes", () => {
     expect(draft?.people[0]?.life_expectancy_age).toBe(97);
     expect(draft?.streams[0]?.annual_amount).toBeCloseTo(64_000, 6);
     expect(draft?.assumptions.inflation).toBeCloseTo(0.035, 10);
+    expect(draft?.assumptions.social_security_cola).toBeCloseTo(0.01, 10);
     expect(draft?.assumptions.strategy_returns.aggressive).toBeCloseTo(0.05, 10);
     expect(draft?.assumptions.strategy_volatility.aggressive).toBeCloseTo(0.28, 10);
     expect(draft?.assumptions.social_security_reduction).toEqual({
@@ -223,9 +227,15 @@ describe("the sandbox never writes", () => {
 
 describe("save as scenario", () => {
   it("is the one path to disk, and lands on a copy", async () => {
-    const copy = { ...structuredClone(plan), id: "spend-less", name: "Spend less" };
-    vi.mocked(api.duplicatePlan).mockResolvedValue(copy);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    // The saved plan shows today's dollars, and so should the new one.
+    const saved = structuredClone(plan);
+    saved.sim_config.display_real_dollars = true;
+    vi.mocked(api.loadPlanNamed).mockResolvedValue(structuredClone(saved));
+    vi.mocked(api.duplicatePlan).mockImplementation(async (_id, name, changes) => ({
+      ...(changes as Plan),
+      id: "spend-less",
+      name,
+    }));
     vi.mocked(api.listPlans).mockResolvedValue([
       planSummary("base-plan", "Base plan"),
       planSummary("spend-less", "Spend less"),
@@ -243,22 +253,112 @@ describe("save as scenario", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await settle();
 
+    expect(api.duplicatePlan).toHaveBeenCalledTimes(1);
     expect(api.duplicatePlan).toHaveBeenCalledWith(
       "base-plan",
       "Base plan — spending −20%",
-    );
-    expect(api.savePlan).toHaveBeenCalledTimes(1);
-    expect(api.savePlan).toHaveBeenCalledWith(
       expect.objectContaining({
-        id: "spend-less",
         streams: [expect.objectContaining({ annual_amount: 64_000 })],
       }),
     );
+    expect(api.savePlan).not.toHaveBeenCalled();
+    expect(usePlanStore.getState()).toMatchObject({
+      realDollars: true,
+      plan: {
+        id: "spend-less",
+        name: "Base plan — spending −20%",
+        sim_config: { display_real_dollars: true },
+      },
+    });
   });
 
   it("has nothing to save until a knob moves", () => {
     render(<WhatIfScreen />);
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+});
+
+describe("a save that can't be written (#248)", () => {
+  const REFUSAL = "writing base-plan.yaml: the disk is full";
+
+  /** The scenarios on disk, as the commands a save goes through would leave
+   * them: a plain copy is written, a hypothetical's numbers are refused. */
+  let onDisk: string[];
+  beforeEach(() => {
+    onDisk = ["Base plan"];
+    vi.mocked(api.loadPlanNamed).mockImplementation(async () => structuredClone(plan));
+    vi.mocked(api.duplicatePlan).mockImplementation(async (_id, name, changes) => {
+      if (changes) throw REFUSAL;
+      onDisk.push(name);
+      return { ...structuredClone(plan), id: name, name };
+    });
+    vi.mocked(api.savePlan).mockRejectedValue(REFUSAL);
+    vi.mocked(api.listPlans).mockImplementation(async () =>
+      onDisk.map((name) => planSummary(name, name)),
+    );
+  });
+
+  it("leaves no scenario behind, and the screen where it was", async () => {
+    render(<WhatIfScreen />);
+    drag(/Spending/, 0.9);
+    await settle();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    });
+    await settle();
+
+    expect(onDisk).toEqual(["Base plan"]);
+    expect(usePlanStore.getState().scenarios.map((s) => s.name)).toEqual(["Base plan"]);
+    expect(usePlanStore.getState().plan?.id).toBe("base-plan");
+    expect(usePlanStore.getState().error).toBe(REFUSAL);
+    expect(screen.getByLabelText(/Spending/)).toHaveValue("0.9");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+});
+
+describe("a combination the engine rejects (#248)", () => {
+  const save = () => screen.getByRole("button", { name: "Save" });
+  const refusesDeepCuts = async (draft: Plan) => {
+    if (draft.streams[0].annual_amount < 60_000) throw "Spending is too low.";
+    return projection;
+  };
+
+  it("can't be saved until it is valid again, and says why", async () => {
+    vi.mocked(api.runProjection).mockImplementation(refusesDeepCuts);
+    render(<WhatIfScreen />);
+
+    drag(/Spending/, 0.7);
+    await settle();
+    expect(save()).toBeDisabled();
+    expect(screen.getByText(/Save is off/)).toBeInTheDocument();
+
+    drag(/Spending/, 0.9);
+    await settle();
+    expect(save()).toBeEnabled();
+    expect(screen.queryByText(/Save is off/)).not.toBeInTheDocument();
+  });
+
+  it("can't be saved before the engine has answered for it", async () => {
+    render(<WhatIfScreen />);
+    drag(/Spending/, 0.9);
+    await settle();
+    expect(save()).toBeEnabled();
+
+    // The answer on screen is still the one for 90%.
+    let answer = () => {};
+    vi.mocked(api.runProjection).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(projection);
+        }),
+    );
+    drag(/Spending/, 0.7);
+    await settle();
+    expect(save()).toBeDisabled();
+
+    await act(async () => answer());
+    expect(save()).toBeEnabled();
   });
 });
 
@@ -308,6 +408,15 @@ describe("the saved plan moving underneath", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     const draft = vi.mocked(api.runProjection).mock.lastCall?.[0];
     expect(draft?.streams[0]?.annual_amount).toBe(80_000);
+  });
+});
+
+describe("the inflation slider", () => {
+  it("says that Social Security moves with it (#232)", () => {
+    render(<WhatIfScreen />);
+    expect(
+      screen.getByText(/Social Security's cost-of-living rate moves with it/),
+    ).toBeInTheDocument();
   });
 });
 

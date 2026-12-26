@@ -32,6 +32,28 @@
       "quoteStyle": "double"
     }
   },
+  "overrides": [
+    {
+      "includes": ["src/lib/**", "src/store/**", "!src/store/**/*.test.*"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/components/**"],
+                    "message": "src/lib and src/store don't import from src/components; move what is shared into src/lib (#256)."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "assist": {
     "enabled": true,
     "actions": {

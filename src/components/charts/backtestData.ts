@@ -1,12 +1,13 @@
+import { csvCell, csvFile } from "../../lib/csv";
 import { balanceDivisor, flowDivisor } from "../../lib/deflate";
 import { currencyCompact } from "../../lib/format";
+import { STRATEGIES, type StrategyKey } from "../../lib/names";
 import { realReturn } from "../../lib/returns";
 import type { BacktestResult } from "../../types/generated/BacktestResult";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
 import type { CohortStatus } from "../../types/generated/CohortStatus";
 import type { CohortSummary } from "../../types/generated/CohortSummary";
 import type { Plan } from "../../types/generated/Plan";
-import { STRATEGIES, type StrategyKey } from "../inputs/AssumptionsSection";
 
 // View-models for the History screen (#178): plain functions from a
 // `BacktestResult` or one cohort's `CohortDetail` to what the screen draws,
@@ -94,15 +95,17 @@ export function extremes(result: BacktestResult): Extremes | null {
   };
 }
 
-/** One cohort's outcome in a phrase, with ending wealth in today's dollars. */
+/** One cohort's outcome in a phrase, with ending wealth in today's dollars.
+ * The figure is always in today's dollars, whatever the screen's setting, so
+ * the phrase says so. */
 export function outcomePhrase(cohort: CohortSummary, horizon: number): string {
   switch (cohort.status) {
     case "Depleted":
       return `Ran out after ${yearsLasted(cohort)} ${yearsLasted(cohort) === 1 ? "year" : "years"}`;
     case "InProgress":
-      return `Still going after ${cohort.periods_covered} ${cohort.periods_covered === 1 ? "year" : "years"} of history · ${currencyCompact(cohort.end_net_worth_real)}`;
+      return `Still going after ${cohort.periods_covered} ${cohort.periods_covered === 1 ? "year" : "years"} of history · ${currencyCompact(cohort.end_net_worth_real)} in today's dollars`;
     default:
-      return `Lasted all ${horizon} years · ends ${currencyCompact(cohort.end_net_worth_real)}`;
+      return `Lasted all ${horizon} years · ends ${currencyCompact(cohort.end_net_worth_real)} in today's dollars`;
   }
 }
 
@@ -262,10 +265,12 @@ export function forecastGap(plan: Plan, result: BacktestResult): ForecastGap | n
   };
 }
 
+/** A cell as text: rates rounded to six places, a missing figure empty. */
 function csvField(value: string | number | null): string {
   if (value === null || (typeof value === "number" && Number.isNaN(value))) return "";
-  const s = typeof value === "number" ? String(Math.round(value * 1e6) / 1e6) : value;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return csvCell(
+    typeof value === "number" ? String(Math.round(value * 1e6) / 1e6) : value,
+  );
 }
 
 /** The ledger as CSV: rates as decimals, money in the displayed basis. */
@@ -278,6 +283,8 @@ export function ledgerCsv(
   const lines = [
     "# Retirement Planner historical backtest",
     `# Plan: ${plan.name}`,
+    // Same wording as the projection CSV and the on-screen badge (#277).
+    ...(plan.sample ? ["# Example household: invented data — not your finances"] : []),
     `# Start year: ${detail.start_year} (${STATUS_LABEL[detail.status]})`,
     `# Basis: ${realDollars ? "Today's dollars (deflated by this start year's own CPI)" : "Nominal dollars"}`,
     "Historical year,Plan year,Ages,Inflation,Stocks,Bonds,Portfolio return,Portfolio real return,Income,Spending,Taxes,Withdrawals,Net worth,Shortfall",
@@ -302,5 +309,5 @@ export function ledgerCsv(
         .join(","),
     ),
   ];
-  return `${lines.join("\n")}\n`;
+  return csvFile(lines, { eol: "\n", trailingNewline: true });
 }

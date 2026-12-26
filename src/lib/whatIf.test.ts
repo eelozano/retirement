@@ -4,6 +4,7 @@ import type { Plan } from "../types/generated/Plan";
 import {
   applyOverrides,
   BASELINE,
+  fitOverrides,
   isBaseline,
   lifeExpectancyShiftBounds,
   overrideLabels,
@@ -110,6 +111,7 @@ const plan = {
   ],
   assumptions: {
     inflation: 0.025,
+    social_security_cola: 0.025,
     strategy_returns: {
       very_aggressive: 0.07,
       aggressive: 0.07,
@@ -266,6 +268,60 @@ describe("applyOverrides", () => {
   });
 });
 
+describe("the inflation knob and Social Security (#232)", () => {
+  /** A plan rate of 3%, one benefit with a rate of its own and one without. */
+  const twoRates = (): Plan => {
+    const edited = structuredClone(plan);
+    edited.assumptions.social_security_cola = 0.03;
+    const first = edited.social_security[0];
+    if (first) {
+      edited.social_security = [
+        { ...first, cola_override: 0.01 },
+        { ...first, id: "ss2", owner: "p2", cola_override: null },
+      ];
+    }
+    return edited;
+  };
+
+  it.each([100, -100])("moves both rates with inflation, by %i bp", (bp) => {
+    const draft = applyOverrides(twoRates(), overrides({ inflationShiftBp: bp }));
+    const shift = bp / 10_000;
+    expect(draft.assumptions.inflation).toBeCloseTo(0.025 + shift, 10);
+    expect(draft.assumptions.social_security_cola).toBeCloseTo(0.03 + shift, 10);
+    expect(draft.social_security[0]?.cola_override).toBeCloseTo(0.01 + shift, 10);
+    expect(draft.social_security[1]?.cola_override).toBeNull();
+  });
+
+  // Equal rather than close, or a benefit would creep in today's dollars.
+  it("keeps a rate that started equal to inflation equal to it", () => {
+    for (let bp = -300; bp <= 300; bp += 10) {
+      const { assumptions } = applyOverrides(plan, overrides({ inflationShiftBp: bp }));
+      expect(assumptions.social_security_cola).toBe(assumptions.inflation);
+    }
+  });
+
+  it("changes nothing at rest", () => {
+    expect(applyOverrides(twoRates(), BASELINE)).toEqual(twoRates());
+  });
+
+  it("leaves a stream with a set increase, a pension's, as it is", () => {
+    const edited = twoRates();
+    const pension = edited.streams[0];
+    if (pension) pension.growth = { Fixed: 0.02 };
+    const draft = applyOverrides(edited, overrides({ inflationShiftBp: 200 }));
+    expect(draft.streams[0]?.growth).toEqual({ Fixed: 0.02 });
+  });
+
+  // Inflation itself can go below zero, and the engine judges both the same
+  // way: -100% or lower is refused, on screen, with its reason.
+  it("follows inflation below zero rather than stopping there", () => {
+    const low = structuredClone(plan);
+    low.assumptions.social_security_cola = 0.01;
+    const draft = applyOverrides(low, overrides({ inflationShiftBp: -300 }));
+    expect(draft.assumptions.social_security_cola).toBeCloseTo(-0.02, 10);
+  });
+});
+
 describe("isBaseline", () => {
   it("is true at rest, and for a shift recorded as zero", () => {
     expect(isBaseline(BASELINE)).toBe(true);
@@ -334,6 +390,69 @@ describe("lifeExpectancyShiftBounds", () => {
     // Alex dies 2073-08; one year of plan from 2070-01 needs 2071-01, so the
     // knob can give back two whole years and no more.
     expect(lifeExpectancyShiftBounds(old).min).toBe(-2);
+  });
+});
+
+describe("fitting kept knobs to the plan", () => {
+  const cut = (payable: number): Plan => {
+    const edited = structuredClone(plan);
+    edited.assumptions.social_security_reduction = {
+      from: { year: 2034, month: 1 },
+      payable_fraction: payable,
+    };
+    return edited;
+  };
+
+  it("hands back the same object when everything still fits", () => {
+    const all = overrides(Object.assign({}, ...EVERY_KNOB.map(([, patch]) => patch)));
+    const fit = fitOverrides(plan, all);
+    expect(fit.overrides).toBe(all);
+    expect(fit.moved).toBe(false);
+  });
+
+  it("drops the shift of someone who is not on the plan", () => {
+    const fit = fitOverrides(
+      plan,
+      overrides({ retirementShiftYears: { p1: -2, gone: 3 } }),
+    );
+    expect(fit.overrides.retirementShiftYears).toEqual({ p1: -2 });
+    expect(fit.moved).toBe(true);
+  });
+
+  it("says nothing moved when the shift it drops was zero", () => {
+    const fit = fitOverrides(plan, overrides({ retirementShiftYears: { gone: 0 } }));
+    expect(fit.overrides.retirementShiftYears).toEqual({});
+    expect(fit.moved).toBe(false);
+  });
+
+  it("pulls a shift back to its limit", () => {
+    const fit = fitOverrides(
+      plan,
+      overrides({
+        retirementShiftYears: { p2: 40 },
+        lifeExpectancyShiftYears: -40,
+      }),
+    );
+    expect(fit.overrides.retirementShiftYears.p2).toBe(
+      retirementShiftBounds(plan, "p2").max,
+    );
+    expect(fit.overrides.lifeExpectancyShiftYears).toBe(
+      lifeExpectancyShiftBounds(plan).min,
+    );
+    expect(fit.moved).toBe(true);
+  });
+
+  it("rests the Social Security knob once the plan says the same", () => {
+    const fit = fitOverrides(cut(0.77), overrides({ ssPayableFraction: 0.77 }));
+    expect(fit.overrides.ssPayableFraction).toBeNull();
+    expect(fit.moved).toBe(false);
+  });
+
+  it("raises a Social Security figure the knob no longer reaches", () => {
+    // Below half is only reachable while the plan itself assumes less.
+    const fit = fitOverrides(cut(0.8), overrides({ ssPayableFraction: 0.4 }));
+    expect(fit.overrides.ssPayableFraction).toBe(0.5);
+    expect(fit.moved).toBe(true);
   });
 });
 

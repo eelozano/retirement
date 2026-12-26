@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../../fixtures/demo/screens/demo-base.json";
-import { planSummary, taxFigures } from "../../test/fixtures";
+import { NO_EFFECTS, planSummary, taxFigures } from "../../test/fixtures";
 import type { BacktestResult } from "../../types/generated/BacktestResult";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
 import type { MonteCarloResult } from "../../types/generated/MonteCarloResult";
@@ -66,6 +66,7 @@ beforeEach(() => {
   vi.mocked(api.savePlan).mockImplementation(async (plan) => {
     if (refused(plan)) throw REASON;
     disk.set(plan.id, plan);
+    return NO_EFFECTS;
   });
   vi.mocked(api.runProjection).mockImplementation(async (plan) => {
     if (refused(plan)) throw REASON;
@@ -77,6 +78,9 @@ beforeEach(() => {
   vi.mocked(api.runMonteCarlos).mockImplementation(async (plans) =>
     plans.map((p) => (refused(p) ? { Err: REASON } : { Ok: demo.monte_carlo })),
   );
+  // Called only if a run is still going when it is stopped, so only on a
+  // slow machine.
+  vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);
   vi.mocked(api.runBacktest).mockResolvedValue(demo.backtest);
   vi.mocked(api.runBacktestCohort).mockResolvedValue(demo.cohort);
   vi.mocked(api.getHousehold).mockRejectedValue("not needed here");
@@ -109,7 +113,15 @@ async function launch() {
 }
 
 const user = userEvent.setup();
-const goTo = (name: string) => user.click(screen.getByRole("button", { name }));
+// Looked for in the rail alone. Searching a whole screen for a button by name
+// computes every button's name and visibility, which over Inputs took longer
+// than everything else in the slowest test here.
+const goTo = (name: string) =>
+  user.click(
+    within(screen.getByRole("navigation", { name: "Screens" })).getByRole("button", {
+      name,
+    }),
+  );
 const switcher = () => screen.getByRole("combobox", { name: "Switch scenario" });
 const content = () => document.querySelector(".content") as HTMLElement;
 /** Any dollar figure, or the Monte Carlo rate's margin. */
@@ -193,7 +205,11 @@ describe("launching into a scenario that can't project", () => {
     expect(await screen.findByRole("region", { name: "Projection" })).toBeInTheDocument();
   });
 
-  it("lets the user fix it under Inputs, and then shows its figures", async () => {
+  // Three whole screens rendered and a save waited for: about a second alone,
+  // and several times that on a machine busy with other work.
+  it("lets the user fix it under Inputs, and then shows its figures", {
+    timeout: 15_000,
+  }, async () => {
     await user.click(screen.getByRole("button", { name: "Open Inputs" }));
     expect(screen.getByRole("tablist", { name: "Inputs sections" })).toBeInTheDocument();
     // Still in sight of whoever is fixing it.
@@ -208,7 +224,10 @@ describe("launching into a scenario that can't project", () => {
     await waitFor(() => expect(disk.get("broken")?.assumptions.inflation).toBe(0.03));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     await goTo("Plan");
-    expect(content()).toHaveTextContent(FIGURE);
+    // The projection itself: Inputs shows dollar figures of its own.
+    expect(
+      within(content()).getByRole("region", { name: "Projection" }),
+    ).toHaveTextContent(FIGURE);
   });
 
   it("opens Settings", async () => {

@@ -123,28 +123,40 @@ describe("growthRows", () => {
     expect(rows[1].totalAdded).toBe(rows[0].totalAdded);
   });
 
-  it("deflates each year's flows by that year's own deflator before summing, and net worth by its end factor", () => {
+  it("divides each year's flows by its start factor and net worth by its end factor, and leaves growth what closes the sum", () => {
     const rows = growthRows(
       projection([
-        snapshot({ contributions: 100, growth: 100, net_worth: 1000, deflator: 1 }),
+        snapshot({
+          contributions: 100,
+          growth: 100,
+          net_worth: 1000,
+          deflator: 1,
+          deflator_end: 2,
+        }),
         snapshot({
           contributions: 200,
           employer_match: 200,
-          growth: 400,
+          growth: 1800,
+          withdrawals: { a: 200 },
           net_worth: 3000,
           deflator: 2,
           deflator_end: 3,
         }),
       ]),
-      plan(),
+      plan(account("a", 800)),
       true,
     );
+    // 900 went to work and prices doubled, so ending on 1000 is worth 500.
+    expect(rows[0].growth).toBe(500 - 900);
+    // 1200 at work, 600 in today's dollars, ended worth 1000.
     expect(rows[1]).toEqual({
       year: 2025,
       added: 200,
-      growth: 200,
-      totalAdded: 300,
-      totalGrowth: 300,
+      growth: 400,
+      withdrawn: 100,
+      totalAdded: 1100,
+      totalGrowth: 0,
+      totalWithdrawn: 100,
       netWorth: 1000,
     });
   });
@@ -161,21 +173,66 @@ describe("growthRows", () => {
       year: 2025,
       added: 100,
       growth: 100,
+      withdrawn: 0,
       totalAdded: 800,
       totalGrowth: 100,
+      totalWithdrawn: 0,
       netWorth: 900,
     });
   });
 
-  it("carries net worth, which the totals do not reconstruct once money is drawn", () => {
-    // 500 in, 100 grown, 900 net worth: 300 has left the accounts, and only
-    // the net worth line shows it.
+  it("carries net worth, which the totals only reach once what was withdrawn is taken off", () => {
+    // 500 in, 100 grown, 300 drawn: 300 is left.
     const rows = growthRows(
-      projection([snapshot({ contributions: 200, growth: 100, net_worth: 900 })]),
+      projection([
+        snapshot({
+          contributions: 200,
+          growth: 100,
+          withdrawals: { a: 300 },
+          net_worth: 300,
+        }),
+      ]),
       plan(account("a", 300)),
       false,
     );
-    expect(rows[0].totalAdded + rows[0].totalGrowth - rows[0].netWorth).toBe(-300);
+    expect(rows[0].totalAdded + rows[0].totalGrowth).toBe(600);
+    expect(rows[0].totalAdded + rows[0].totalGrowth - rows[0].totalWithdrawn).toBe(300);
+    expect(rows[0].netWorth).toBe(300);
+  });
+});
+
+describe("withdrawals on the Growth screen", () => {
+  // 1000 opens; a distribution of 300 is taken, and what the household didn't
+  // spend or pay in tax goes back.
+  const year = (surplus: number, net_worth: number, realDollars = false) =>
+    growthRows(
+      projection([
+        snapshot({
+          withdrawals: { ira: 300 },
+          required_distributions: 300,
+          surplus,
+          growth: 50,
+          net_worth,
+          deflator: 2,
+          deflator_end: 2,
+        }),
+      ]),
+      plan(account("ira", 1000)),
+      realDollars,
+    )[0];
+
+  it("leave out a distribution put straight back, but not the tax and spending it paid", () => {
+    const row = year(120, 1000 - 300 + 120 + 50);
+    expect(row.withdrawn).toBe(180);
+    expect(row.added).toBe(0);
+  });
+
+  it("count all of one that had nowhere to go back to", () => {
+    expect(year(120, 1000 - 300 + 50).withdrawn).toBe(300);
+  });
+
+  it("are in the displayed dollars", () => {
+    expect(year(120, 1000 - 300 + 120 + 50, true).withdrawn).toBe(90);
   });
 });
 

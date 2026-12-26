@@ -8,6 +8,11 @@ import {
   sourceLabel,
 } from "../../lib/drawdown";
 import { yearMonth } from "../../lib/format";
+import {
+  boundaryOptions,
+  boundaryToChoice,
+  choiceToBoundary,
+} from "../../lib/streamBoundary";
 import { usePlanStore } from "../../store/planStore";
 import type { AccountKind } from "../../types/generated/AccountKind";
 import type { DrawdownPhase } from "../../types/generated/DrawdownPhase";
@@ -16,7 +21,6 @@ import type { Plan } from "../../types/generated/Plan";
 import type { StackSource } from "../../types/generated/StackSource";
 import { BoundaryDetail } from "./BoundaryDetail";
 import { AmountInput, InfoTooltip, NumberField, SelectField, TextField } from "./fields";
-import { boundaryOptions, boundaryToChoice, choiceToBoundary } from "./streamBoundary";
 
 const PROPORTIONAL = "Proportional";
 const PHASED = "Phased";

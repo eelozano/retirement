@@ -69,7 +69,9 @@ demo run needs no caution at all; see `.claude/skills/run-app/SKILL.md`.
 - New behaviors go behind the strategy traits (`ReturnModel`, `TaxModel`,
   `DrawdownStrategy`) as new impls — do not fork the simulation loop. A
   behavior that fits none of them is a new **step**: a function over
-  `PeriodState` in `sim/period.rs`, not new statements inside `simulate`.
+  `PeriodState` in `sim/period.rs`, not new statements inside `simulate`. One
+  that reads no balance, return or tax bill is a planning step in
+  `sim/planning.rs`, which Monte Carlo runs once for all its paths.
 - Money is `f64`; round only at the display layer.
 - **Yearly statutory figures are data, not code.** The federal brackets, the
   standard deduction and the contribution limits for one tax year are a

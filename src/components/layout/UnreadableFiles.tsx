@@ -3,6 +3,7 @@ import { listUnreadableFiles, type UnreadableFile } from "../../lib/api";
 import { formatSnapshotTimestamp } from "../../lib/snapshotTime";
 import { usePlanStore } from "../../store/planStore";
 import { usePlansFolder } from "./IgnoredFilesNotice";
+import { useFocusReturn } from "./useFocusReturn";
 
 // Plan files that can't be opened (#242): named one by one, and each damaged
 // one with its latest snapshot to put in its place. `LoadFailedScreen` lists
@@ -48,8 +49,10 @@ function Problem({ file, problem, reason, used, old_name, snapshot }: Unreadable
 export function UnreadableFiles(props: { files: UnreadableFile[] }) {
   const restore = usePlanStore((s) => s.restoreUnreadableFile);
   const [restoring, setRestoring] = useState<string | null>(null);
+  const rememberFocus = useFocusReturn(restoring !== null);
 
   const handleRestore = async (file: string, snapshot: string) => {
+    rememberFocus();
     setRestoring(file);
     // The store reports a failure in `error`, which both places show.
     await restore(file, snapshot);

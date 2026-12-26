@@ -75,4 +75,69 @@ describe("ReportView", () => {
 
     expect(screen.getByText("Balances as of Jan 2026")).toBeInTheDocument();
   });
+
+  it("says an example household is invented, in the header of the printed report (#277)", () => {
+    usePlanStore.setState({
+      plan: makePlan({ sample: true }),
+      projection,
+      monteCarlo: null,
+      monteCarloStale: false,
+      realDollars: false,
+    });
+
+    render(<ReportView open onClose={() => {}} />);
+
+    expect(screen.getByText("Invented data — not your finances")).toBeInTheDocument();
+  });
+
+  it("says nothing of the kind about a real plan (#277)", () => {
+    usePlanStore.setState({
+      plan: makePlan({ sample: false }),
+      projection,
+      monteCarlo: null,
+      monteCarloStale: false,
+      realDollars: false,
+    });
+
+    render(<ReportView open onClose={() => {}} />);
+
+    expect(screen.queryByText(/Invented data/)).not.toBeInTheDocument();
+  });
+
+  it("names each account in the net-worth chart's legend, in the Plan screen's order (#272)", () => {
+    const account = (
+      id: string,
+      name: string,
+      kind: Plan["accounts"][number]["kind"],
+    ) => ({
+      id,
+      owner: "p1",
+      kind,
+      name,
+      balance: 100_000,
+      allocation: "Moderate",
+    });
+    usePlanStore.setState({
+      plan: makePlan({
+        accounts: [
+          account("a1", "Joint brokerage", "Taxable"),
+          account("a2", "Alex 401(k)", "TraditionalPreTax"),
+        ] as Plan["accounts"],
+      }),
+      projection,
+      monteCarlo: null,
+      monteCarloStale: false,
+      realDollars: false,
+    });
+
+    render(<ReportView open onClose={() => {}} />);
+
+    const section = screen.getByRole("region", { name: "Net worth and balances" });
+    const legend = section.querySelector(".chart-legend");
+    expect(legend).not.toBeNull();
+    const names = Array.from(legend?.querySelectorAll(".legend-item") ?? []).map(
+      (el) => el.textContent,
+    );
+    expect(names).toEqual(["Joint brokerage", "Alex 401(k)", "Net worth"]);
+  });
 });

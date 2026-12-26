@@ -1,5 +1,6 @@
+import { ageAt } from "../../lib/age";
+import { newStream } from "../../lib/newStream";
 import { usePlanStore } from "../../store/planStore";
-import { ageAt } from "./age";
 import { InfoTooltip, NumberField, TextField, YearMonthField } from "./fields";
 import { PensionCard } from "./PensionCard";
 import { SocialSecurityFields } from "./SocialSecurityFields";
@@ -50,18 +51,16 @@ export function PeopleSection() {
 
         const addStream = () =>
           updatePlan((d) => {
-            d.streams.push({
-              id: `stream-${Date.now()}`,
-              name: "New stream",
-              owner: person.id,
-              direction: "Income",
-              annual_amount: 0,
-              start: "PlanStart",
-              end: { AtRetirement: person.id },
-              growth: "Inflation",
-              survivor_percentage: null,
-              kind: "General",
-            });
+            d.streams.push(
+              newStream({
+                id: `stream-${Date.now()}`,
+                name: "New stream",
+                owner: person.id,
+                direction: "Income",
+                start: "PlanStart",
+                end: { AtRetirement: person.id },
+              }),
+            );
           });
 
         // Single life on its owner, no COLA, starting when they retire: the
@@ -69,18 +68,18 @@ export function PeopleSection() {
         // is left to fill in.
         const addPension = () =>
           updatePlan((d) => {
-            d.streams.push({
-              id: `pension-${Date.now()}`,
-              name: "Pension",
-              owner: person.id,
-              direction: "Income",
-              annual_amount: 0,
-              start: { AtRetirement: person.id },
-              end: { AtDeath: person.id },
-              growth: "None",
-              survivor_percentage: null,
-              kind: "Pension",
-            });
+            d.streams.push(
+              newStream({
+                id: `pension-${Date.now()}`,
+                name: "Pension",
+                owner: person.id,
+                direction: "Income",
+                start: { AtRetirement: person.id },
+                end: { AtDeath: person.id },
+                growth: "None",
+                kind: "Pension",
+              }),
+            );
           });
 
         const addBenefit = () =>
@@ -138,9 +137,10 @@ export function PeopleSection() {
               step={1}
               min={1}
               max={120}
+              accepts="whole"
               onChange={(age) =>
                 updatePlan((d) => {
-                  d.people[i].life_expectancy_age = Math.round(age);
+                  d.people[i].life_expectancy_age = age;
                 })
               }
             />

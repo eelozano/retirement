@@ -22,7 +22,8 @@ function GroupHeaders(props: { monteCarloPending: boolean }) {
         Deterministic projection
       </th>
       <th colSpan={3} scope="colgroup" className="comparison-group">
-        Monte Carlo{props.monteCarloPending && <span className="comparison-pending" />}
+        Monte Carlo, whole plan
+        {props.monteCarloPending && <span className="comparison-pending" />}
       </th>
     </tr>
   );
@@ -39,6 +40,27 @@ export function ComparisonTable(props: {
   // failed, so the placeholder differs: a spinner while work is outstanding,
   // an em dash once it is not.
   const blank = pending ? <span className="comparison-pending" /> : "—";
+  // With no base there is no difference to wait for.
+  const base = props.rows.find((row) => row.isBase);
+  const hasBase = base !== undefined;
+  // What the note under the table has to explain about the years compared.
+  const others = props.rows.filter((row) => !row.isBase);
+  const inFull = others.some((row) => row.comparedAs === "fullYear");
+  const partYear = others.some((row) => row.comparedAs === "partYear");
+  const yearsAfter =
+    hasBase &&
+    others.some(
+      (row) =>
+        row.comparedYear !== null &&
+        row.comparedYear < Math.max(row.endYear ?? 0, base.endYear ?? 0),
+    );
+  const year = (value: number | null) =>
+    value === null ? null : (
+      <>
+        {" "}
+        <span className="comparison-margin">in {value}</span>
+      </>
+    );
 
   return (
     <div className="table-scroll">
@@ -62,7 +84,10 @@ export function ComparisonTable(props: {
                 {row.name}
                 {row.isBase && <span className="scenario-badge"> Base</span>}
               </td>
-              <td>{currencyCompact(row.finalNetWorth)}</td>
+              <td>
+                {row.finalNetWorth === null ? "—" : currencyCompact(row.finalNetWorth)}
+                {year(row.endYear)}
+              </td>
               <td
                 className={
                   row.deltaVsBase === null || row.deltaVsBase === 0
@@ -72,9 +97,14 @@ export function ComparisonTable(props: {
                       : "delta-negative"
                 }
               >
-                {row.isBase || row.deltaVsBase === null
-                  ? "—"
-                  : `${row.deltaVsBase >= 0 ? "+" : ""}${currencyCompact(row.deltaVsBase)}`}
+                {row.isBase || row.deltaVsBase === null ? (
+                  "—"
+                ) : (
+                  <>
+                    {`${row.deltaVsBase >= 0 ? "+" : ""}${currencyCompact(row.deltaVsBase)}`}
+                    {year(row.comparedYear)}
+                  </>
+                )}
               </td>
               <td className={row.depletionYear !== null ? "delta-negative" : ""}>
                 {row.depletionYear !== null ? `⚠ ${row.depletionYear}` : "Never"}
@@ -117,7 +147,7 @@ export function ComparisonTable(props: {
                         : ""
                 }
               >
-                {row.isBase
+                {row.isBase || !hasBase
                   ? "—"
                   : row.successDeltaVsBase === null
                     ? blank
@@ -128,6 +158,17 @@ export function ComparisonTable(props: {
           ))}
         </tbody>
       </table>
+      {hasBase && props.rows.length > 1 && (
+        <p className="compare-hint comparison-note">
+          Each net worth “Vs. base” is taken in the year shown with it.
+          {inFull &&
+            " Where two plans end at different times, that is the last year both cover in full."}
+          {partYear &&
+            " Where two plans have no full year in common, it is the last both reach: a plan's last year has income and spending only up to the last death, so the difference includes any months only the longer plan goes on."}
+          {yearsAfter && " Years after the one compared aren't in that figure."} Every
+          other figure covers that scenario's own whole plan.
+        </p>
+      )}
     </div>
   );
 }

@@ -11,7 +11,7 @@ you choose. No cloud, no accounts, no telemetry, no network calls.
 
 ## What it looks like
 
-![The Plan screen: a probability-of-success tile reading 81% of 5,000 paths, a
+![The Plan screen: a probability-of-success tile reading 83% of 5,000 paths, a
 fund-depletion tile reading Never, a notice that the balances are as of Jan
 2026, and a stacked area chart of net worth and account balances through 2072,
 with a year inspector pinned to 2042.](docs/screenshots/plan.png)
@@ -76,8 +76,8 @@ Nothing is written until you save it as a scenario of its own.
 ![The What-if screen with sliders for retirement dates, spending, returns,
 volatility, inflation, life expectancy and Social Security, comparing the
 Base plan to a hypothetical where Alex retires two years earlier and spending
-is cut to 92%: $48.2K more at plan end, and an 84% probability of success
-against the plan's 81%.](docs/screenshots/what-if.png)
+is cut to 92%: $234.3K less at plan end, and an 85% probability of success
+against the plan's 83%.](docs/screenshots/what-if.png)
 
 **Cash flow.** Money in above the line and money out below it, year by year,
 then where it actually went in the year you pick, as a Sankey — salaries and
@@ -96,7 +96,8 @@ contributions.](docs/screenshots/cash-flow-sankey.png)
 
 **Growth.** How much of the plan is money you put in and how much is the
 market's, per year and as a running total — and the year compounding overtakes
-your own contributions.
+your own contributions. In today's dollars it counts only growth above
+inflation.
 
 ![The Growth screen: tiles for the year market growth overtakes what you put
 in, growth at plan end and growth per dollar, above a per-year bar chart and a
@@ -191,7 +192,7 @@ amount for filers 65 and older) and contribution limits for one tax year, in
 a file you can edit here or by hand when the IRS publishes the next year's.
 Every plan is projected with them, indexed forward from their own tax year.
 
-![The Tax figures editor from Settings: a tax year of 2026, a filing-status
+![The Tax figures editor from Settings: a tax year of 2027, a filing-status
 switch, the standard deduction, and the ordinary-income brackets from 10% to
 37% above the long-term capital-gains brackets.](docs/screenshots/tax-figures.png)
 
@@ -476,7 +477,9 @@ there — it just doesn't bundle an installer.
 - **What changes after the first death.** The household drops to the larger
   Social Security benefit, filing status switches to Single the year after,
   shared spending steps down by a factor you choose, and a pension can carry a
-  survivor percentage.
+  survivor percentage, paid from the pension's own start date. Someone who dies
+  before their retirement date stops earning then, and so do their
+  contributions and the employer's.
 - **Monte Carlo simulation.** Runs the projection across many randomized return
   paths in parallel and charts the percentile fan plus probability of success,
   with its margin of error. The path count is a setting, a large run can be
@@ -492,9 +495,11 @@ there — it just doesn't bundle an installer.
   and leaves out ones history hasn't finished. Every start year opens a
   year-by-year ledger, exportable as CSV.
 - **What-if sandbox.** Sliders for retirement dates, spending, returns,
-  volatility, inflation, life expectancy and a Social Security cut, projected and Monte Carlo'd
-  against the saved plan on the same paths, so the difference is the change
-  and not the draw. Nothing touches the plan on disk until you save the
+  volatility, inflation, life expectancy and a Social Security cut, projected
+  and Monte Carlo'd against the saved plan on the same paths, so the difference
+  is the change and not the draw. Inflation moves Social Security's
+  cost-of-living rate with it. The sliders stay as you left them while you look
+  at other screens. Nothing touches the plan on disk until you save the
   hypothetical as a scenario of its own.
 - **Update balances in one sitting.** A screen that takes every
   balance off today's statements at once, dates them to the month you did it,
@@ -507,8 +512,10 @@ there — it just doesn't bundle an installer.
   all project from the same balances.
 - **Multi-scenario comparison.** Duplicate a plan to branch a scenario; the
   scenario list says what each one changes from the household's first, and
-  opens into every change beside the value it replaced. Then overlay net worth across up to five of them with a summary table (net worth
-  at plan end, delta vs. the active scenario, depletion year, lifetime taxes),
+  opens into every change beside the value it replaced. Then overlay net worth
+  across up to five of them with a summary table (net worth at plan end, delta
+  vs. the active scenario in a year both plans have (the last both cover in
+  full, where they end at different times), depletion year, lifetime taxes),
   plus a Monte Carlo run of each on the same paths for probability of success,
   its delta, and the 10th percentile at plan end.
 - **Charts and tables.** A Plan screen with headline tiles and a year-by-year
@@ -520,7 +527,9 @@ there — it just doesn't bundle an installer.
   balances behind them are.
 - **Getting around.** A labelled sidebar that collapses to icons, and a
   Cmd/Ctrl-K palette that jumps to any screen by name.
-- **Export.** CSV of the projection, and a paginated printable PDF report.
+- **Export.** CSV of the projection, and a paginated printable PDF report. Both
+  wait while the figures are being recalculated, and both say so when the
+  household is the invented example.
 - **Validation before simulation.** Plans are checked before they're simulated
   or saved, with plain-language error messages.
 
@@ -559,11 +568,34 @@ than the return assumption you spent an afternoon on.
   will actually receive, top-up included (SSA's calculator gives it); that is
   exact if they claim at full retirement age and approximate otherwise. The
   *survivor* transition after a death is modelled.
+- **The Social Security earnings test.** Before full retirement age, SSA
+  withholds $1 of benefits for every $2 earned over a yearly limit ($24,480 in
+  2026), and $1 for every $3 over a higher one ($65,160) in the year full
+  retirement age is reached. The app pays the full benefit. This affects anyone
+  paid a benefit before full retirement age while still working, including a
+  survivor, whose benefit the app can start at 60 by itself. For most people it
+  is mostly timing: from full retirement age SSA raises the benefit to make up
+  for the months withheld, though it can take until about 81 to come out even. A
+  survivor whose benefit is already capped because the person who died claimed
+  early may get none of it back. So such a plan shows too much income before
+  full retirement age, and usually too little after it.
 - **The 2026 Roth catch-up mandate.** Anyone with more than $150,000 of
-  prior-year wages from one employer must make catch-up contributions as Roth;
+  prior-year wages from one employer ($155,000 for contributions made in 2027)
+  must make catch-up contributions as Roth;
   the app still treats them as pre-tax, which overstates the deduction in those
   years and understates it in retirement. It touches only high earners over 50
-  contributing the maximum, by at most $8,000 a year each ($11,250 at ages 60–63).
+  contributing the maximum, by at most $8,500 a year each ($11,750 at ages 60–63).
+- **The 3.8% net investment income tax.** It is added to investment income,
+  such as dividends and capital gains, once modified adjusted gross income
+  passes $250,000 for a joint return or $200,000 for a single filer ($125,000
+  married filing separately). It applies to the smaller of that income and the
+  amount MAGI is over the threshold. The thresholds are not indexed for
+  inflation, so a long projection can cross them. The app does not compute it.
+  A rough trial on the example household and three demo plans, with and
+  without a 1.5% dividend yield, found at most about $640 a year of extra tax
+  in retirement, in today's dollars, and at most 0.4 points off the chance of
+  success. That figure counts gains and dividends but not savings interest, and
+  large brokerage gains would make the tax matter more.
 - **Illiquid assets.** A house is not in net worth. You can model selling one
   as a one-time contribution, but until that year it isn't there — so compare
   such scenarios on probability of success and depletion year rather than on
@@ -746,7 +778,8 @@ The fixtures under `fixtures/demo/` are generated from
 `src-tauri/tests/demo_fixtures.rs`, which also asserts they still parse,
 validate, and simulate — so a schema change fails CI rather than quietly
 rotting them. It also writes `fixtures/demo/screens/`, the engine's output the
-screen smoke tests render. Regenerate after an intentional change:
+screen smoke tests render, and `fixtures/demo/growth-cases.json`, which the
+growth tests add up. Regenerate after an intentional change:
 
 ```bash
 UPDATE_FIXTURES=1 cargo test -p retirement --test demo_fixtures

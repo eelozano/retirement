@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../../fixtures/demo/screens/demo-base.json";
-import { planSummary, taxFigures } from "../../test/fixtures";
+import { NO_EFFECTS, planSummary, taxFigures } from "../../test/fixtures";
 import type { Plan } from "../../types/generated/Plan";
 import type { Presets } from "../../types/generated/Presets";
 import type { Projection } from "../../types/generated/Projection";
@@ -44,6 +44,7 @@ beforeEach(() => {
   vi.mocked(api.savePlan).mockImplementation(async (plan) => {
     wrote.push(inUse);
     folders[inUse] = plan;
+    return NO_EFFECTS;
   });
   vi.mocked(api.getStorageInfo).mockImplementation(async () => ({
     effective_dir: inUse,
@@ -67,7 +68,7 @@ beforeEach(() => {
   vi.mocked(api.getMonteCarloLimits).mockResolvedValue({
     min_paths: 100,
     max_paths: 100000,
-    auto_run_max_paths: 5000,
+    auto_run_max_paths: 10_000,
   });
   vi.mocked(api.chooseStorageDir).mockResolvedValue(NEW);
   vi.mocked(api.setStorageDir).mockImplementation(async (path) => {

@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import { exportReportPdf } from "../../lib/api";
 import { dateStamp, sanitizedPlanName } from "../../lib/exportFilename";
+import { exportBlock, NO_FIGURES } from "../../lib/exportGuard";
 import { ratePercent, rateToPercent, yearMonth } from "../../lib/format";
+import { FILING_STATUS_OPTIONS, STATE_LABELS, STRATEGIES } from "../../lib/names";
 import { depletionYear as computeDepletionYear } from "../../lib/projection";
 import { realReturn } from "../../lib/returns";
 import { readableWarnings } from "../../lib/warnings";
@@ -11,6 +13,7 @@ import { cashFlowRows } from "../charts/cashFlowData";
 import { chartRows, seriesDefs } from "../charts/chartData";
 import { DataTable } from "../charts/DataTable";
 import { HeadlineTiles } from "../charts/HeadlineTiles";
+import { NetWorthLegend } from "../charts/NetWorthLegend";
 import { ProjectionChart } from "../charts/ProjectionChart";
 import {
   DETERMINISTIC_LINE_NOTE,
@@ -18,11 +21,6 @@ import {
   headlineMetrics,
 } from "../charts/planData";
 import { WhyPathsFail } from "../charts/WhyPathsFail";
-import {
-  FILING_STATUS_OPTIONS,
-  STATE_LABELS,
-  STRATEGIES,
-} from "../inputs/AssumptionsSection";
 import { Modal } from "./Modal";
 
 // The document version of the Plan screen: the same numbers, assembled once
@@ -37,19 +35,33 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
   const projection = usePlanStore((s) => s.projection);
   const monteCarlo = usePlanStore((s) => s.monteCarlo);
   const monteCarloStale = usePlanStore((s) => s.monteCarloStale);
+  // A rerun in flight answers for the plan on screen, not the one the rate
+  // was measured on, so until it lands the rate is stale too (#275).
+  const monteCarloRunning = usePlanStore((s) => s.monteCarloRun !== null);
+  const rateStale = monteCarloStale || monteCarloRunning;
   const realDollars = usePlanStore((s) => s.realDollars);
+  // Why the report can't be shown or saved right now, or null. While this is
+  // set the figures are not drawn at all, so the PDF (which is printed from
+  // what is on screen) cannot carry them either (#275).
+  const blocked = usePlanStore((s) => exportBlock(s));
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savingPdf, setSavingPdf] = useState(false);
 
   const handleSavePdf = async () => {
-    if (!plan) return;
+    // Read again now: an edit may have started or failed since this was drawn.
+    const now = usePlanStore.getState();
+    const reason = exportBlock(now);
+    if (!now.plan || reason) {
+      setActionError(reason ?? NO_FIGURES);
+      return;
+    }
     setActionError(null);
     setSavingPdf(true);
     try {
-      const basis = realDollars ? "real" : "nominal";
-      const name = `${sanitizedPlanName(plan)}-report-${basis}-${dateStamp()}.pdf`;
+      const basis = now.realDollars ? "real" : "nominal";
+      const name = `${sanitizedPlanName(now.plan)}-report-${basis}-${dateStamp()}.pdf`;
       await exportReportPdf(name);
     } catch (e) {
       setActionError(String(e));
@@ -77,10 +89,10 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
             monteCarlo,
             depletionYear,
             realDollars,
-            monteCarloStale,
+            rateStale,
           )
         : null,
-    [plan, projection, monteCarlo, depletionYear, realDollars, monteCarloStale],
+    [plan, projection, monteCarlo, depletionYear, realDollars, rateStale],
   );
   const warnings = useMemo(
     () => (plan && projection ? readableWarnings(plan, projection) : []),
@@ -101,8 +113,11 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
       title="Printable report"
       size="lg"
     >
-      {!plan || !projection || !metrics ? (
-        <p className="empty-state">Nothing to report yet.</p>
+      {blocked || !plan || !projection || !metrics ? (
+        <>
+          <p className="empty-state">Nothing to report yet.</p>
+          {blocked && <p className="storage-badge">{blocked}</p>}
+        </>
       ) : (
         <div className="report">
           <header className="report-header">
@@ -114,6 +129,19 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
               <p className="report-meta">
                 Balances as of {yearMonth(plan.sim_config.start)}
               </p>
+              {/* A printed report is what people keep, so it says the
+                  household is invented wherever the plan is (#103, #277). */}
+              {plan.sample && (
+                <p className="report-meta">
+                  <span
+                    className="sample-badge"
+                    title="Invented data — not your finances"
+                  >
+                    Example
+                  </span>{" "}
+                  Invented data — not your finances
+                </p>
+              )}
               <p className="report-meta">
                 Generated {generated} · {basisLabel}
                 {/* A printed report outlives the session it came from, so it
@@ -235,7 +263,7 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
               <WhyPathsFail
                 result={monteCarlo}
                 depletionYear={depletionYear}
-                stale={monteCarloStale}
+                stale={rateStale}
                 heading={false}
               />
             </section>
@@ -251,6 +279,7 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
               {hasVolatility(plan) && (
                 <p className="chart-note">{DETERMINISTIC_LINE_NOTE}</p>
               )}
+              <NetWorthLegend series={series} showBand={false} />
               <ProjectionChart
                 rows={rows}
                 series={series}

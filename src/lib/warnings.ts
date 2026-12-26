@@ -46,7 +46,7 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
         key,
         title: "Surplus cash is not being invested",
         detail:
-          "Leftover cash is set to be swept into a taxable account, but the plan has no taxable account for it to land in. The surplus is reported but left uninvested.",
+          "Leftover cash is set to be invested, but the plan has no taxable or savings account for it to land in. The surplus is reported but left uninvested.",
       };
     }
     if (warning === "SweepBoundaryUnresolved") {
@@ -99,7 +99,7 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
         key,
         title: `Required withdrawals have nowhere to go${year !== null ? ` from ${year}` : ""}`,
         detail:
-          "From this year the IRS forces a minimum withdrawal out of a pre-tax account, but the plan has no taxable account to hold what is left after tax. That money leaves the pre-tax balance and lands nowhere, so net worth drops by it every year and the projection understates the plan. Add a taxable brokerage account to hold it.",
+          "From this year the IRS forces a minimum withdrawal out of a pre-tax account, but the plan has no taxable or savings account to hold what is left after tax. That money leaves the pre-tax balance and lands nowhere, so net worth drops by it every year and the projection understates the plan. Add a taxable or savings account to hold it.",
       };
     }
     if ("DepletedFunds" in warning) {

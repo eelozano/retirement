@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { diagnostics, planSummary } from "../test/fixtures";
+import { diagnostics, NO_EFFECTS, planSummary } from "../test/fixtures";
 import type { MonteCarloConfig } from "../types/generated/MonteCarloConfig";
 import type { MonteCarloResult } from "../types/generated/MonteCarloResult";
 import type { Plan } from "../types/generated/Plan";
@@ -155,7 +155,7 @@ describe("switchScenario", () => {
 
     usePlanStore.setState({ plan: base, projection, scenarios: [] });
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     vi.mocked(api.loadPlanNamed).mockResolvedValue(sellHome);
     vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
 
@@ -201,20 +201,27 @@ describe("duplicateActive", () => {
 
     await usePlanStore.getState().duplicateActive("Sell the home");
 
-    expect(api.duplicatePlan).toHaveBeenCalledWith("base-plan", "Sell the home");
+    expect(api.duplicatePlan).toHaveBeenCalledWith(
+      "base-plan",
+      "Sell the home",
+      undefined,
+    );
     expect(usePlanStore.getState().scenarios).toHaveLength(2);
     expect(usePlanStore.getState().plan?.id).toBe("sell-home");
   });
 });
 
 describe("promoteToScenario", () => {
-  it("applies the recipe to the copy, saves it, and switches to it", async () => {
+  it("writes the new scenario with the recipe applied, and switches to it", async () => {
     const base = makePlan({ id: "base-plan", name: "Base plan" });
-    const copy = makePlan({ id: "spend-less", name: "Spend less" });
 
     usePlanStore.setState({ plan: base, projection, scenarios: [] });
-    vi.mocked(api.duplicatePlan).mockResolvedValue(copy);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.loadPlanNamed).mockResolvedValue(structuredClone(base));
+    vi.mocked(api.duplicatePlan).mockImplementation(async (_id, name, changes) => ({
+      ...(changes as Plan),
+      id: "spend-less",
+      name,
+    }));
     vi.mocked(api.listPlans).mockResolvedValue([
       planSummary("base-plan", "Base plan"),
       planSummary("spend-less", "Spend less"),
@@ -226,41 +233,20 @@ describe("promoteToScenario", () => {
       draft.assumptions.inflation = 0.05;
     });
 
-    expect(api.duplicatePlan).toHaveBeenCalledWith("base-plan", "Spend less");
-    expect(api.savePlan).toHaveBeenCalledWith(
+    expect(api.duplicatePlan).toHaveBeenCalledWith(
+      "base-plan",
+      "Spend less",
       expect.objectContaining({
-        id: "spend-less",
         assumptions: expect.objectContaining({ inflation: 0.05 }),
       }),
     );
+    // One write: nothing is left to save that could fail (#248).
+    expect(api.savePlan).not.toHaveBeenCalled();
     expect(usePlanStore.getState().plan?.id).toBe("spend-less");
     expect(usePlanStore.getState().plan?.assumptions.inflation).toBe(0.05);
     // The scenario it was promoted from is untouched — that is the whole
     // point of promoting rather than editing.
     expect(base.assumptions.inflation).toBe(0.03);
-  });
-
-  it("keeps the copy's identity whatever the recipe does to it", async () => {
-    const base = makePlan({ id: "base-plan", name: "Base plan" });
-    const copy = makePlan({ id: "spend-less", name: "Spend less" });
-
-    usePlanStore.setState({ plan: base, projection, scenarios: [] });
-    vi.mocked(api.duplicatePlan).mockResolvedValue(copy);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
-    vi.mocked(api.listPlans).mockResolvedValue([]);
-    vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
-
-    await usePlanStore.getState().promoteToScenario("Spend less", (draft) => {
-      draft.id = "base-plan";
-      draft.name = "Base plan";
-    });
-
-    // A recipe that reaches for the id must not be able to write over the
-    // plan it was branched from.
-    expect(api.savePlan).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "spend-less", name: "Spend less" }),
-    );
   });
 });
 
@@ -313,7 +299,7 @@ describe("refreshHousehold", () => {
 
     usePlanStore.setState({ plan: before, projection, scenarios: [] });
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
     vi.mocked(api.refreshHousehold).mockResolvedValue(after);
 
@@ -420,7 +406,7 @@ describe("deleteScenario", () => {
 // The point of these: Monte Carlo used to be awaited in the same
 // `Promise.all` as the deterministic projection, so every tile on the Plan
 // screen waited on it. Once the path count became a user setting that can
-// reach 25,000 paths (~900ms), that coupling would have stalled every edit.
+// reach 25,000 paths (~350ms), that coupling would have stalled every edit.
 // The contract now is that the projection never waits on Monte Carlo, and
 // that a Monte Carlo result is only applied if it is still relevant when it
 // lands.
@@ -437,11 +423,11 @@ describe("Monte Carlo decoupling", () => {
       monteCarloPaths: 5000,
     });
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     runMonteCarlo.mockReturnValue(run.promise);
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited";
+      draft.assumptions.inflation = 0.04;
     });
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
 
@@ -473,18 +459,18 @@ describe("Monte Carlo decoupling", () => {
       monteCarloPaths: 5000,
     });
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     runMonteCarlo.mockReturnValue(run.promise);
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited once";
+      draft.assumptions.inflation = 0.04;
     });
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
 
     // A second edit lands while the first run is still going, so the run in
     // flight now describes a plan the user has already moved past.
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited twice";
+      draft.assumptions.inflation = 0.05;
     });
     run.resolve(mcResult(0.42, 5000));
     await vi.advanceTimersByTimeAsync(0);
@@ -549,12 +535,12 @@ describe("Monte Carlo decoupling", () => {
 
 /** The threshold as the backend would report it, with the path count set
  * either side of it. */
-const limits = { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 5000 };
+const limits = { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 10_000 };
 
 describe("Monte Carlo run control", () => {
   beforeEach(() => {
     vi.mocked(api.runProjection).mockResolvedValue(projection);
-    vi.mocked(api.savePlan).mockResolvedValue(undefined);
+    vi.mocked(api.savePlan).mockResolvedValue(NO_EFFECTS);
     vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);
   });
 
@@ -572,7 +558,7 @@ describe("Monte Carlo run control", () => {
     });
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited";
+      draft.assumptions.inflation = 0.04;
     });
     // Stale from the keystroke, before the debounce has fired.
     expect(usePlanStore.getState().monteCarloStale).toBe(true);
@@ -586,12 +572,12 @@ describe("Monte Carlo run control", () => {
 
   it("at or below the threshold, an edit re-runs as before without flagging stale", async () => {
     const base = makePlan({ id: "base-plan" });
-    const fresh = mcResult(0.88, 5000);
+    const fresh = mcResult(0.88, 10_000);
     usePlanStore.setState({
       plan: base,
       projection,
-      monteCarlo: mcResult(0.9, 5000),
-      monteCarloPaths: 5000,
+      monteCarlo: mcResult(0.9, 10_000),
+      monteCarloPaths: 10_000,
       monteCarloLimits: limits,
       monteCarloStale: false,
       monteCarloRun: null,
@@ -599,7 +585,7 @@ describe("Monte Carlo run control", () => {
     runMonteCarlo.mockResolvedValue(fresh);
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited";
+      draft.assumptions.inflation = 0.04;
     });
     expect(usePlanStore.getState().monteCarloStale).toBe(false);
 
@@ -627,7 +613,7 @@ describe("Monte Carlo run control", () => {
     expect(runId).toEqual(expect.any(Number));
 
     usePlanStore.getState().updatePlan((draft) => {
-      draft.name = "Edited";
+      draft.assumptions.inflation = 0.04;
     });
     expect(api.cancelMonteCarlo).toHaveBeenCalledWith(runId);
 
@@ -875,6 +861,7 @@ describe("changeStorageDir", () => {
     vi.mocked(api.savePlan).mockImplementation(async (plan) => {
       wrote.push(`${inUse}: ${plan.name}`);
       folders[inUse] = plan;
+      return NO_EFFECTS;
     });
     vi.mocked(api.setStorageDir).mockImplementation(async (path) => {
       if (path === inUse) return "unchanged";
@@ -935,7 +922,7 @@ describe("changeStorageDir", () => {
   it("waits for a save already on its way before switching", async () => {
     twoFolders();
     await usePlanStore.getState().init();
-    const saving = deferred<void>();
+    const saving = deferred<api.AccountEffects>();
     vi.mocked(api.savePlan).mockReturnValueOnce(saving.promise);
     rename("Edited before");
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
@@ -944,7 +931,7 @@ describe("changeStorageDir", () => {
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);
     expect(api.setStorageDir).not.toHaveBeenCalled();
 
-    saving.resolve();
+    saving.resolve(NO_EFFECTS);
     await change;
     expect(api.setStorageDir).toHaveBeenCalledWith("/new");
     expect(api.savePlan).toHaveBeenCalledTimes(1);
@@ -1009,7 +996,10 @@ describe("changeStorageDir", () => {
   it("still projects a pending edit when it stays put", async () => {
     const { wrote } = twoFolders();
     await usePlanStore.getState().init();
-    rename("Edited before");
+    usePlanStore.getState().updatePlan((draft) => {
+      draft.name = "Edited before";
+      draft.assumptions.inflation = 0.04;
+    });
 
     await usePlanStore.getState().changeStorageDir("/old");
     await vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS);

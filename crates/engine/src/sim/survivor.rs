@@ -2,9 +2,9 @@
 //!
 //! Everything here is expressed as `CashFlowStream`s the main loop already
 //! knows how to run, so the survivor transition adds no branch to the
-//! simulation loop itself. The two exceptions, handled in `sim::simulate`,
-//! are the expense step-down (a per-period factor on household spending) and
-//! the filing-status change (a `TaxModel` — see `strategies::SurvivorTax`).
+//! simulation loop itself. The two exceptions are the expense step-down (a
+//! per-period factor on household spending, in `sim::planning`) and the
+//! filing-status change (a `TaxModel` — see `strategies::SurvivorTax`).
 //!
 //! Mortality is deterministic here (`Person::life_expectancy_age`), so the
 //! transition month is known before the loop starts.
@@ -14,7 +14,7 @@ use crate::model::{
     StreamDirection, StreamKind, YearMonth, WIDOW_BENEFIT_EARLIEST_AGE,
 };
 
-use super::SimWarning;
+use super::{resolve_boundary, SimWarning};
 
 /// Materializes `plan.social_security` into Income streams, applying the
 /// survivor rule at the first death: the household stops drawing two
@@ -184,12 +184,15 @@ pub(super) fn social_security_streams(
 /// paired with the plan stream it continues, whose start a pension's COLA
 /// is still counted from after the death (`StreamKind::Pension`).
 ///
-/// Each one starts at its owner's death and runs to the end of the plan,
-/// which is the last survivor's death: a continuation whose owner is the
-/// last to die is a zero-length window and contributes nothing, with no
-/// special case needed. The owner's own portion is stopped at that same
-/// month by `simulate` clamping the base stream's end, so the two never
-/// overlap.
+/// Each one starts at its owner's death, or at the stream's own start if
+/// that is later: nothing that had not begun, spending as much as a
+/// pension, is brought forward by a death (#235). A plan may pay a pension
+/// from an earlier retirement age than the start typed, which the plan does
+/// not record. It runs to the end of the plan, which is the last survivor's
+/// death: a continuation whose owner is the last to die is a zero-length
+/// window and contributes nothing, with no special case needed. The owner's
+/// own portion is stopped at the death by `simulate` clamping the base
+/// stream's end, so the two never overlap.
 ///
 /// The continuation is household income (`owner: None`) rather than the
 /// decedent's: it is paid to whoever is left, and tagging it with a dead
@@ -201,13 +204,19 @@ pub(super) fn stream_continuations(plan: &Plan) -> Vec<(CashFlowStream, &CashFlo
         .filter_map(|stream| {
             let percentage = stream.survivor_percentage?;
             let owner = plan.person(stream.owner.as_ref()?)?;
+            let death = owner.death_month();
+            let (start, end) = (plan.sim_config.start, plan.end_month());
+            // An unresolvable start (a deleted person) falls back to the
+            // death; the base stream already warns.
+            let begins = resolve_boundary(plan, &stream.start, start, end)
+                .map_or(death, |own_start| own_start.max(death));
             let continuation = CashFlowStream {
                 id: format!("survivor-{}", stream.id),
                 name: format!("{} (survivor share)", stream.name),
                 owner: None,
                 direction: stream.direction,
                 annual_amount: stream.annual_amount * percentage,
-                start: StreamBoundary::Date(owner.month_at_age(owner.life_expectancy_age)),
+                start: StreamBoundary::Date(begins),
                 end: StreamBoundary::PlanEnd,
                 growth: stream.growth,
                 survivor_percentage: None,
@@ -225,5 +234,5 @@ pub(super) fn stream_continuations(plan: &Plan) -> Vec<(CashFlowStream, &CashFlo
 pub(super) fn full_amount_ends_at(plan: &Plan, stream: &CashFlowStream) -> Option<YearMonth> {
     stream.survivor_percentage?;
     let owner = plan.person(stream.owner.as_ref()?)?;
-    Some(owner.month_at_age(owner.life_expectancy_age))
+    Some(owner.death_month())
 }

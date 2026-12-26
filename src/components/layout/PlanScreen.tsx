@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { currencyCompact, yearMonth } from "../../lib/format";
-import { depletionYear as computeDepletionYear } from "../../lib/projection";
+import { depletionYear as computeDepletionYear, yearInside } from "../../lib/projection";
 import { readableWarnings } from "../../lib/warnings";
 import { usePlanStore } from "../../store/planStore";
 import { cashFlowRows, cashFlowSummary } from "../charts/cashFlowData";
@@ -8,6 +8,7 @@ import { chartRows, seriesDefs } from "../charts/chartData";
 import { DataTable } from "../charts/DataTable";
 import { HeadlineTiles } from "../charts/HeadlineTiles";
 import { fanRows } from "../charts/monteCarloData";
+import { NetWorthLegend } from "../charts/NetWorthLegend";
 import { mergeFan, ProjectionChart } from "../charts/ProjectionChart";
 import {
   DETERMINISTIC_LINE_NOTE,
@@ -55,9 +56,13 @@ export function PlanScreen(props: {
     () => (plan && projection ? chartRows(plan, projection, realDollars) : []),
     [plan, projection, realDollars],
   );
+  // A simulation run before the plan was lengthened or shortened has no
+  // figure for some of its years, so it is left off until it is run again.
+  const bandFits = monteCarlo !== null && monteCarlo.percentiles.length === rows.length;
   const chartData = useMemo(
-    () => (monteCarlo ? mergeFan(rows, fanRows(monteCarlo, realDollars)) : rows),
-    [rows, monteCarlo, realDollars],
+    () =>
+      bandFits && monteCarlo ? mergeFan(rows, fanRows(monteCarlo, realDollars)) : rows,
+    [rows, monteCarlo, bandFits, realDollars],
   );
 
   const depletionYear = projection ? computeDepletionYear(projection) : null;
@@ -94,9 +99,26 @@ export function PlanScreen(props: {
   // anyone clicks through.
   const flows = cashFlowRows(projection, realDollars);
   const firstFlow = flows[0];
-  const crossover = cashFlowSummary(flows).crossoverYear;
-  const atCrossover =
-    crossover !== null ? flows.find((f) => f.year === crossover) : undefined;
+  const summary = cashFlowSummary(flows);
+  const atCrossover = flows.find((f) => f.year === summary.crossoverYear);
+  // Withdrawals that never overtake income still happen, so the third number
+  // is then the largest of them (#260). Emptied accounts pay out nothing,
+  // which is not income staying ahead: a plan that runs out says so.
+  const runsOut =
+    depletionYear !== null ? `Runs out of money in ${depletionYear}.` : null;
+  const drawn = atCrossover
+    ? { label: `Withdrawals ${atCrossover.year}`, value: atCrossover.withdrawals }
+    : summary.peakWithdrawalYear !== null
+      ? {
+          label: `Largest withdrawal ${summary.peakWithdrawalYear}`,
+          value: summary.peakWithdrawal,
+          note:
+            runsOut ??
+            (summary.withdrawalsPassedIncome
+              ? "Income stays ahead, RMDs aside."
+              : "Income stays ahead."),
+        }
+      : { label: "Withdrawals", value: 0, note: runsOut };
   const cashPeek = [
     {
       label: `Income ${firstFlow?.year ?? ""}`,
@@ -105,24 +127,27 @@ export function PlanScreen(props: {
     },
     {
       label: `Outflow ${firstFlow?.year ?? ""}`,
-      value: Math.abs((firstFlow?.expenses ?? 0) + (firstFlow?.taxes ?? 0)),
+      // Everything the year details list as money out.
+      value: Math.abs(
+        (firstFlow?.expenses ?? 0) +
+          (firstFlow?.taxes ?? 0) +
+          (firstFlow?.penalty ?? 0) +
+          (firstFlow?.contributions ?? 0),
+      ),
       color: "var(--series-3)",
     },
-    {
-      label: atCrossover ? `Withdrawals ${atCrossover.year}` : "Withdrawals",
-      value: atCrossover?.withdrawals ?? 0,
-      color: "var(--series-1)",
-    },
+    { ...drawn, color: "var(--series-1)" },
   ];
 
   const defaultPin = defaultPinYear(plan, projection);
-  const activeYear = hoverYear ?? pinnedYear ?? defaultPin;
+  const pinned = yearInside(projection, pinnedYear ?? defaultPin);
+  const activeYear = yearInside(projection, hoverYear ?? pinned);
   const detail = yearDetail(plan, projection, activeYear, series, realDollars);
 
-  const bandOn = showBand && monteCarlo !== null;
-  // `chartData` already carries the percentile fields when `monteCarlo` is
-  // set (via `mergeFan`), regardless of whether the band is toggled on.
-  const activeFanRow = monteCarlo
+  const bandOn = showBand && bandFits;
+  // `chartData` already carries the percentile fields when the simulation
+  // fits (via `mergeFan`), regardless of whether the band is toggled on.
+  const activeFanRow = bandFits
     ? chartData.find((r) => r.year === activeYear)
     : undefined;
   const activeFan = activeFanRow
@@ -142,6 +167,7 @@ export function PlanScreen(props: {
         warnings={warnings}
         asOf={plan.sim_config.start}
         onOpenRefresh={props.onOpenRefresh}
+        simulating={monteCarloRun !== null}
       />
 
       <div className="plan-scroll">
@@ -213,11 +239,13 @@ export function PlanScreen(props: {
                     role="switch"
                     className="chart-switch"
                     aria-checked={bandOn}
-                    disabled={monteCarlo === null}
+                    disabled={!bandFits}
                     title={
                       monteCarlo === null
                         ? "Monte Carlo results are not available for this plan"
-                        : "Show the Monte Carlo percentile band on this chart"
+                        : bandFits
+                          ? "Show the Monte Carlo percentile band on this chart"
+                          : "The last simulation ran for a different plan length"
                     }
                     aria-describedby="monte-carlo-toggle-hint"
                     onClick={() => setShowBand(!showBand)}
@@ -238,47 +266,14 @@ export function PlanScreen(props: {
                       : "Monte Carlo percentile band hidden."}
                   </span>
                 </div>
-                <div className="chart-legend">
-                  {series.map((s) => (
-                    <span className="legend-item" key={s.key}>
-                      <span className="row-swatch" style={{ background: s.color }} />
-                      {s.label}
-                    </span>
-                  ))}
-                  <span className="legend-item">
-                    <span className="legend-rule" />
-                    Net worth
-                  </span>
-                  {bandOn && (
-                    <>
-                      <span className="legend-item">
-                        <span
-                          className="legend-swatch"
-                          style={{ background: "var(--band)" }}
-                        />
-                        10th–90th percentile
-                      </span>
-                      <span className="legend-item">
-                        <span
-                          className="legend-swatch"
-                          style={{ background: "var(--band-inner)" }}
-                        />
-                        25th–75th percentile
-                      </span>
-                      <span className="legend-item">
-                        <span className="legend-rule legend-rule-dashed" />
-                        Median (p50)
-                      </span>
-                    </>
-                  )}
-                </div>
+                <NetWorthLegend series={series} showBand={bandOn} />
                 <ProjectionChart
                   rows={chartData}
                   series={series}
                   plan={plan}
                   depletionYear={depletionYear}
                   showBand={bandOn}
-                  pinnedYear={pinnedYear ?? defaultPin}
+                  pinnedYear={pinned}
                   onHoverYear={setHoverYear}
                   onPinYear={setPinnedYear}
                 />
@@ -316,19 +311,23 @@ export function PlanScreen(props: {
               <span className="entry-card-text">
                 <span className="entry-card-title">Cash flow</span>
                 <span className="entry-card-sub">
-                  Where money comes from and where it goes — and how that inverts at
-                  retirement.
+                  Where money comes from and where it goes, year by year.
                 </span>
               </span>
               <span className="card-spacer" />
-              {cashPeek.map((c) => (
-                <span className="entry-card-peek" key={c.label}>
-                  <span className="tile-label">{c.label}</span>
-                  <span className="entry-card-value" style={{ color: c.color }}>
-                    {currencyCompact(c.value)}
+              <span className="entry-card-peeks">
+                {cashPeek.map((c) => (
+                  <span className="entry-card-peek" key={c.label}>
+                    <span className="tile-label">{c.label}</span>
+                    <span className="entry-card-value" style={{ color: c.color }}>
+                      {currencyCompact(c.value)}
+                    </span>
+                    {"note" in c && c.note && (
+                      <span className="entry-card-note">{c.note}</span>
+                    )}
                   </span>
-                </span>
-              ))}
+                ))}
+              </span>
               <svg
                 width="16"
                 height="16"

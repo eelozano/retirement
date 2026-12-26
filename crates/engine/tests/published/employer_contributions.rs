@@ -128,10 +128,7 @@ fn first_year(destination: Option<MatchDestination>) -> (f64, f64) {
         2026,
         vec![1980],
     );
-    let returns = FixedReturns::new(
-        &plan.assumptions.strategy_returns,
-        plan.sim_config.period.months(),
-    );
+    let returns = FixedReturns::new(&plan.assumptions.strategy_returns);
     let projection = simulate(&plan, &figures, &returns, &tax, &ProportionalDrawdown, 0);
     let p0 = &projection.snapshots[0];
     (p0.taxes, p0.magi)

@@ -119,7 +119,10 @@ describe("ranking start years", () => {
     // Compact currency is ICU's to spell ("$3M" or "$3.0M" by Node version),
     // so the expectation is built with the same formatter.
     expect(outcomePhrase(cohorts[0], 30)).toBe(
-      `Lasted all 30 years · ends ${currencyCompact(3_000_000)}`,
+      `Lasted all 30 years · ends ${currencyCompact(3_000_000)} in today's dollars`,
+    );
+    expect(outcomePhrase(cohort({ status: "InProgress", periods_covered: 7 }), 30)).toBe(
+      `Still going after 7 years of history · ${currencyCompact(1_000_000)} in today's dollars`,
     );
   });
 

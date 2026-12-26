@@ -5,6 +5,7 @@ import {
   type RunOutcome,
   withinAutoRun,
 } from "../lib/monteCarloRunner";
+import { answerKey } from "../lib/planResults";
 import type { MonteCarloResult } from "../types/generated/MonteCarloResult";
 import type { Plan } from "../types/generated/Plan";
 import { usePlanStore } from "./planStore";
@@ -16,15 +17,18 @@ import { usePlanStore } from "./planStore";
 //
 // Path count, seed and limits come from the store, because they are the app's
 // one setting: every plan on a screen is measured at the same seed, so the
-// differences between them mean something.
+// differences between them mean something. So does the revision of the tax
+// figures, which every answer depends on and no plan shows. And so does the
+// open plan's own answer, which the Plan screen has usually worked out already:
+// it is used here instead of running that plan again (#269).
 
 /** How many answers to keep. Going back to an earlier selection or slider
  * position should show the answer it already has, but a long session should
  * not hold every percentile fan it has ever computed. */
 const REMEMBERED = 12;
 
-/** One plan a screen wants an answer for. The same `key` must always mean the
- * same plan: it is what a remembered answer is found by. */
+/** One plan a screen wants an answer for. `key` is the plan's `resultInputs`:
+ * it is what a remembered answer, and the Plan screen's, is found by. */
 export interface MonteCarloJob {
   key: string;
   plan: Plan;
@@ -80,6 +84,10 @@ export function useMonteCarloBatch(
   const limits = usePlanStore((s) => s.monteCarloLimits);
   const seed = usePlanStore((s) => s.monteCarloSeed);
   const waiting = usePlanStore((s) => s.monteCarloRun !== null);
+  const taxFigures = usePlanStore((s) => s.taxFiguresRevision);
+  // The open plan's own answer, and what it is the answer to.
+  const planAnswer = usePlanStore((s) => s.monteCarlo);
+  const planAnswerKey = usePlanStore((s) => s.monteCarloKey);
 
   const [runner] = useState(createMonteCarloRunner);
   const [remembered, setRemembered] = useState<ReadonlyMap<string, RunOutcome>>(
@@ -93,11 +101,17 @@ export function useMonteCarloBatch(
   const [runToken, setRunToken] = useState(0);
   const consumedToken = useRef(0);
 
-  // An answer is only reusable at the same seed and path count.
+  // An answer is only reusable at the same seed, path count and tax figures.
   const storedKey = useCallback(
-    (key: string) => `${key}:${seed}:${paths ?? 0}`,
-    [seed, paths],
+    (key: string) => answerKey(key, { seed, n_paths: paths ?? 0 }, taxFigures),
+    [seed, paths, taxFigures],
   );
+  const outcomeFor = (key: string): RunOutcome | undefined => {
+    const stored = storedKey(key);
+    return planAnswer !== null && planAnswerKey === stored
+      ? planAnswer
+      : remembered.get(stored);
+  };
 
   // Screens rebuild their job lists on every render. The joined keys are what
   // says whether the question actually changed.
@@ -109,12 +123,29 @@ export function useMonteCarloBatch(
   useEffect(() => {
     if (!ready || paths === null) return;
 
+    const asked = latestJobs.current;
+    const askedKeys = new Set(asked.map((job) => storedKey(job.key)));
+
+    // Remembered like any other answer, so that it is still here once the Plan
+    // screen has moved on to another scenario. This effect then runs again,
+    // with only the rest left to do.
+    if (
+      planAnswer !== null &&
+      planAnswerKey !== null &&
+      askedKeys.has(planAnswerKey) &&
+      remembered.get(planAnswerKey) !== planAnswer
+    ) {
+      setRemembered((previous) =>
+        remember(previous, [planAnswerKey], [planAnswer], askedKeys),
+      );
+      return;
+    }
+
     // The backend keeps one run slot, and a batch here would cancel the Plan
     // screen's own run, whose number that screen is showing. Wait instead:
     // this effect re-runs when the slot frees.
     if (waiting) return;
 
-    const asked = latestJobs.current;
     const work = asked.filter((job) => !remembered.has(storedKey(job.key)));
     if (work.length === 0) {
       setNeedsRun(false);
@@ -133,7 +164,6 @@ export function useMonteCarloBatch(
     setNeedsRun(false);
 
     const keys = work.map((job) => storedKey(job.key));
-    const askedKeys = new Set(asked.map((job) => storedKey(job.key)));
     void runner
       .start(
         work.map((job) => job.plan),
@@ -167,16 +197,18 @@ export function useMonteCarloBatch(
     waiting,
     askedKey,
     remembered,
+    planAnswer,
+    planAnswerKey,
     storedKey,
     runToken,
     runner,
   ]);
 
-  const missing = jobs.filter((job) => !remembered.has(storedKey(job.key))).length;
+  const missing = jobs.filter((job) => outcomeFor(job.key) === undefined).length;
 
   return {
     result: (key) => {
-      const outcome = remembered.get(storedKey(key));
+      const outcome = outcomeFor(key);
       return outcome === undefined || outcome === "failed" ? null : outcome;
     },
     progress,

@@ -28,15 +28,6 @@ pub enum PeriodLength {
     Month,
 }
 
-impl PeriodLength {
-    pub fn months(self) -> i64 {
-        match self {
-            PeriodLength::Year => 12,
-            PeriodLength::Month => 1,
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 pub struct SimConfig {

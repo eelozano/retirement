@@ -213,7 +213,9 @@ pub struct PeriodSnapshot {
     /// and HSA deferrals and counts RMDs, savings interest and pre-tax
     /// withdrawals; capital gains are realized gains plus qualified
     /// dividends; Social Security counts in *full*, not only its taxable
-    /// part. Roth withdrawals and returned basis add nothing.
+    /// part. Roth withdrawals and returned basis add nothing. Never below
+    /// zero, even when an HSA deduction exceeds the year's income (Form 8962
+    /// line 3).
     ///
     /// Not IRMAA's MAGI, which leaves untaxed Social Security out and looks
     /// back two years. Tax-exempt interest and excluded foreign income, the
@@ -316,16 +318,22 @@ impl SimWarning {
     }
 }
 
+/// `Projection::depleted_period`, for a Monte Carlo path, which has the
+/// warnings and no projection.
+pub(super) fn depleted_period(warnings: &[SimWarning]) -> Option<usize> {
+    warnings.iter().find_map(|w| match w {
+        SimWarning::DepletedFunds { period } => Some(*period),
+        _ => None,
+    })
+}
+
 impl Projection {
     /// The period the portfolio first could not cover spending — the
     /// `DepletedFunds` warning, which a run emits at most once. `None` is
     /// what "succeeded" means, for a Monte Carlo path and a historical
     /// cohort alike.
     pub fn depleted_period(&self) -> Option<usize> {
-        self.warnings.iter().find_map(|w| match w {
-            SimWarning::DepletedFunds { period } => Some(*period),
-            _ => None,
-        })
+        depleted_period(&self.warnings)
     }
 
     /// The projection as far as period `periods`, exclusive: snapshots,

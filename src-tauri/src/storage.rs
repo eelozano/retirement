@@ -32,10 +32,12 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use engine::model::{
-    compose, decompose, empty_household, Household, HouseholdFile, HouseholdId, Plan, PlanId,
-    Scenario, YearMonth, SCHEMA_VERSION,
+    compose, decompose, empty_household, AccountsBefore, Household, HouseholdFile, HouseholdId,
+    Plan, PlanId, Scenario, YearMonth, SCHEMA_VERSION,
 };
+use ts_rs::TS;
 
+use crate::account_changes::{settle_stored, AccountEffects};
 use crate::opened::ScenarioRef;
 use crate::tax_figures;
 
@@ -309,8 +311,9 @@ pub fn load_household_file(path: &Path) -> Result<HouseholdFile, String> {
 /// What keeps a household file from opening. Only `Damaged` is a reason to
 /// put a snapshot in its place: the others say nothing against what is in
 /// the file, which may be newer than any snapshot (#242).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum Problem {
     /// It was read, and what is in it makes no household.
     Damaged,
@@ -433,9 +436,9 @@ pub(crate) fn yaml_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// A household file the app reads past, because another file holds the same
-/// household. Both are names within the plans directory. The frontend mirrors
-/// it as `IgnoredFile` in `src/lib/api.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+/// household. Both are names within the plans directory.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, TS)]
+#[ts(export)]
 pub struct IgnoredFile {
     pub file: String,
     /// The file in use instead.
@@ -447,9 +450,9 @@ pub struct IgnoredFile {
     pub newer: bool,
 }
 
-/// A household file the app can't open, for it to name on screen (#242). The
-/// frontend mirrors it as `UnreadableFile` in `src/lib/api.ts`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+/// A household file the app can't open, for it to name on screen (#242).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, TS)]
+#[ts(export)]
 pub struct UnreadableFile {
     /// Its name within the plans directory.
     pub file: String,
@@ -861,6 +864,9 @@ pub struct PlanSummary {
     /// The household's `sample` flag, so the switcher can label an example
     /// household's scenarios without loading each one.
     pub sample: bool,
+    /// The first scenario in its household's file, which the others are
+    /// compared with. File order, so no rename changes it (#267).
+    pub first: bool,
 }
 
 /// Every scenario of every household, households in file order and
@@ -871,12 +877,14 @@ pub fn list_plans(base: &Path) -> Result<Vec<PlanSummary>, String> {
         let mut group: Vec<PlanSummary> = file
             .scenarios
             .iter()
-            .map(|s| PlanSummary {
+            .enumerate()
+            .map(|(i, s)| PlanSummary {
                 id: s.id.clone(),
                 name: s.name.clone(),
                 household_id: file.id.clone(),
                 household_name: file.name.clone(),
                 sample: file.sample,
+                first: i == 0,
             })
             .collect();
         group.sort_by(|a, b| a.name.cmp(&b.name));
@@ -956,12 +964,17 @@ pub(crate) fn last_open(base: &Path, at: &ScenarioRef) -> Option<(HouseholdId, P
 /// deleted here is gone everywhere, and `compose` stays total without ever
 /// inventing a retirement date.
 ///
+/// When an account was added, removed, retyped or re-owned, the settings that
+/// depend on it are then brought into line in every scenario, this one
+/// included, by `engine::model::settle_accounts`. Returns what that changed.
+/// The app has already done the same to the open plan, before projecting it.
+///
 /// `at` says which scenario of which household this is, whatever `plan.id` is.
 pub fn save_plan_at<'a>(
     base: &Path,
     at: impl Into<ScenarioRef<'a>>,
     plan: &Plan,
-) -> Result<(), String> {
+) -> Result<AccountEffects, String> {
     let at = at.into();
     if plan.schema_version != SCHEMA_VERSION {
         return Err(format!(
@@ -973,14 +986,21 @@ pub fn save_plan_at<'a>(
         return Err("plan is missing an id".to_string());
     }
     let (path, mut file) = household_of(base, &at)?;
-    let (household, mut scenario) = decompose(plan, &file.household());
+    let stored = file.household();
+    let before = AccountsBefore::from(&stored);
+    let (household, mut scenario) = decompose(plan, &stored);
     scenario.id = at.id.clone();
+    let mut effects = AccountEffects::default();
+    let settled = settle_stored(&mut scenario, &household, &before)?;
+    effects.add(&scenario.name, settled);
 
     for sibling in &mut file.scenarios {
         if sibling.id == scenario.id {
             continue;
         }
         fill_in(sibling, &scenario);
+        let settled = settle_stored(sibling, &household, &before)?;
+        effects.add(&sibling.name, settled);
     }
     let slot = file
         .scenarios
@@ -989,18 +1009,20 @@ pub fn save_plan_at<'a>(
         .expect("household_of found this scenario");
     *slot = scenario;
 
-    write_back(&at, &path, &HouseholdFile::new(household, file.scenarios))
+    write_back(&at, &path, &HouseholdFile::new(household, file.scenarios))?;
+    Ok(effects)
 }
 
 /// `save_plan_at`, for a plan whose own id is enough to go by.
 #[cfg(test)]
-pub fn save_plan(base: &Path, plan: &Plan) -> Result<(), String> {
+pub fn save_plan(base: &Path, plan: &Plan) -> Result<AccountEffects, String> {
     save_plan_at(base, &plan.id, plan)
 }
 
 /// Brings `sibling` into line with the household `saved` just described:
 /// entities it has no opinion about are copied from `saved`, and entities
-/// that no longer exist are dropped.
+/// that no longer exist are dropped. Settings elsewhere in it that depend on
+/// an account are `settle_stored`'s, which comes after.
 pub(crate) fn fill_in(sibling: &mut Scenario, saved: &Scenario) {
     sibling.people.retain(|id, _| saved.people.contains_key(id));
     sibling
@@ -1009,21 +1031,6 @@ pub(crate) fn fill_in(sibling: &mut Scenario, saved: &Scenario) {
     sibling
         .social_security
         .retain(|id, _| saved.social_security.contains_key(id));
-    // An employer formula that named a now-deleted account as where its
-    // money goes falls back to the automatic rule rather than leaving the
-    // sibling unloadable over an account no scenario has any more (#175).
-    for policy in sibling.accounts.values_mut() {
-        if let Some(employer) = &mut policy.employer_match {
-            if employer
-                .deposit_into
-                .as_ref()
-                .is_some_and(|id| !saved.accounts.contains_key(id))
-            {
-                employer.deposit_into = None;
-            }
-        }
-    }
-
     for (id, policy) in &saved.people {
         sibling.people.entry(id.clone()).or_insert(policy.clone());
     }
@@ -1116,23 +1123,44 @@ fn store_new_household(base: &Path, mut plan: Plan) -> Result<Plan, String> {
 /// Branches a scenario: the same household facts, a copy of this scenario's
 /// policy, a new name and a fresh id. No balances are copied, because there
 /// were never two copies of them to begin with.
+///
+/// With `changes`, the scenario's plan with other settings, the copy takes its
+/// policy from that instead. It is one write: a copy written first and changed
+/// after is left behind unchanged when the change fails (#248). Only the
+/// policy is taken. The household's facts stay as they are on file, and the
+/// plan's own id and name are ignored. Validating it is the caller's job.
+pub fn duplicate_plan_with<'a>(
+    base: &Path,
+    at: impl Into<ScenarioRef<'a>>,
+    new_name: &str,
+    changes: Option<&Plan>,
+) -> Result<Plan, String> {
+    let at = at.into();
+    let (path, mut file) = household_of(base, &at)?;
+    let household = file.household();
+    let mut copy = match changes {
+        Some(plan) => decompose(plan, &household).1,
+        None => file
+            .scenario(&at.id)
+            .ok_or_else(|| format!("no scenario {:?}", at.id))?
+            .clone(),
+    };
+    copy.id = generate_id(base, new_name);
+    copy.name = new_name.to_string();
+    let plan = compose(&household, &copy).map_err(|e| e.to_string())?;
+    file.scenarios.push(copy);
+    write_back(&at, &path, &file)?;
+    Ok(plan)
+}
+
+/// `duplicate_plan_with`, for a copy with nothing changed.
+#[cfg(test)]
 pub fn duplicate_plan<'a>(
     base: &Path,
     at: impl Into<ScenarioRef<'a>>,
     new_name: &str,
 ) -> Result<Plan, String> {
-    let at = at.into();
-    let (path, mut file) = household_of(base, &at)?;
-    let mut copy = file
-        .scenario(&at.id)
-        .ok_or_else(|| format!("no scenario {:?}", at.id))?
-        .clone();
-    copy.id = generate_id(base, new_name);
-    copy.name = new_name.to_string();
-    let plan = compose(&file.household(), &copy).map_err(|e| e.to_string())?;
-    file.scenarios.push(copy);
-    write_back(&at, &path, &file)?;
-    Ok(plan)
+    duplicate_plan_with(base, at, new_name, None)
 }
 
 /// Removes a scenario, after snapshotting the household — every time, not
@@ -2098,6 +2126,47 @@ mod tests {
 
         let original = load_plan(&base.0, "base-plan").unwrap();
         assert_eq!(original.name, "Base plan");
+    }
+
+    #[test]
+    fn a_duplicate_with_changes_takes_the_policy_and_leaves_the_rest() {
+        let base = TempBase::new("duplicate-changes");
+        seed(&base.0);
+        let path = household_path(&base.0, "base-plan");
+        let before = load_household_file(&path).unwrap();
+        let original = load_plan(&base.0, "base-plan").unwrap();
+
+        let mut changes = original.clone();
+        changes.assumptions.inflation = 0.05;
+        // A fact about the household, which a new scenario has no say in.
+        changes.accounts[0].balance += 1_000.0;
+        let copy = duplicate_plan_with(&base.0, "base-plan", "Hotter", Some(&changes)).unwrap();
+
+        assert_eq!((copy.id.as_str(), copy.name.as_str()), ("hotter", "Hotter"));
+        assert_eq!(copy.assumptions.inflation, 0.05);
+        assert_eq!(copy.accounts[0].balance, original.accounts[0].balance);
+        assert_eq!(
+            format!("{:?}", load_plan(&base.0, "hotter").unwrap()),
+            format!("{copy:?}")
+        );
+        let mut after = load_household_file(&path).unwrap();
+        after.scenarios.pop();
+        assert_eq!(format!("{after:?}"), format!("{before:?}"));
+    }
+
+    #[test]
+    fn a_duplicate_that_cannot_be_written_as_asked_writes_nothing() {
+        let base = TempBase::new("duplicate-refused");
+        seed(&base.0);
+        let path = household_path(&base.0, "base-plan");
+        let before = fs::read(&path).unwrap();
+
+        // Says nothing about one of the household's accounts.
+        let mut changes = load_plan(&base.0, "base-plan").unwrap();
+        changes.accounts.remove(0);
+        duplicate_plan_with(&base.0, "base-plan", "Refused", Some(&changes)).unwrap_err();
+
+        assert_eq!(fs::read(&path).unwrap(), before);
     }
 
     #[test]
@@ -3082,7 +3151,7 @@ mod tests {
         assert_eq!(files[1].snapshot, Some(stamp));
     }
 
-    /// The strings `UnreadableFile` in `src/lib/api.ts` is written against.
+    /// The strings the generated `Problem` type lists.
     #[test]
     fn a_problem_is_sent_as_the_frontend_spells_it() {
         use Problem::*;
@@ -3090,6 +3159,39 @@ mod tests {
             serde_json::to_string(&[Damaged, NewerVersion, NoAccess]).unwrap(),
             r#"["damaged","newer_version","no_access"]"#
         );
+    }
+
+    #[test]
+    fn a_households_first_scenario_is_the_first_in_its_file_whatever_it_is_called() {
+        let base = TempBase::new("267-first");
+        seed(&base.0);
+        duplicate_plan(&base.0, "base-plan", "Claim early").unwrap();
+        // The names in the order they are listed, and the one marked first.
+        let listed = || {
+            let rows = list_plans(&base.0).unwrap();
+            let marked: Vec<String> = rows
+                .iter()
+                .filter(|r| r.first)
+                .map(|r| r.name.clone())
+                .collect();
+            let names: Vec<String> = rows.into_iter().map(|r| r.name).collect();
+            (names, marked)
+        };
+        assert_eq!(listed().1, ["Base plan"]);
+
+        let mut plan = load_plan(&base.0, "base-plan").unwrap();
+        plan.name = "Current plan".to_string();
+        save_plan(&base.0, &plan).unwrap();
+        assert_eq!(listed().1, ["Current plan"]);
+
+        duplicate_plan(&base.0, "base-plan", "A copy").unwrap();
+        let (names, marked) = listed();
+        assert_eq!(names, ["A copy", "Claim early", "Current plan"]);
+        assert_eq!(marked, ["Current plan"]);
+
+        // The next one in the file takes over, not the next by name.
+        delete_plan(&base.0, "base-plan").unwrap();
+        assert_eq!(listed().1, ["Claim early"]);
     }
 
     // ---- two households whose scenarios share their ids (#302) ----
@@ -3137,7 +3239,27 @@ mod tests {
     }
 
     fn save(base: &Path, session: &Session, household: &str, plan: &Plan) -> Result<(), String> {
-        save_plan_at(base, session.at(&key(household, &plan.id)), plan)
+        save_plan_at(base, session.at(&key(household, &plan.id)), plan).map(|_| ())
+    }
+
+    #[test]
+    fn households_sharing_scenario_ids_each_have_their_own_first() {
+        let base = TempBase::new("267-shared-ids");
+        let session = Session::default();
+        arrive(&base.0, "parents", 777_000.0);
+        arrive(&base.0, "smiths", 120_000.0);
+        let mut plan = open(&base.0, &session, "smiths", "base-plan");
+        plan.name = "Where we are".to_string();
+        save(&base.0, &session, "smiths", &plan).unwrap();
+
+        let firsts: Vec<(String, String)> = list_plans(&base.0)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.first)
+            .map(|r| (r.household_id, r.id))
+            .collect();
+        let expected = [("parents", "base-plan"), ("smiths", "base-plan")];
+        assert_eq!(firsts, expected.map(|(h, s)| (h.into(), s.into())));
     }
 
     #[test]
@@ -3246,7 +3368,7 @@ mod tests {
 
         for refused in [
             load_plan(&base.0, "base-plan").map(|_| ()),
-            save_plan(&base.0, &plan),
+            save_plan(&base.0, &plan).map(|_| ()),
             delete_plan(&base.0, "base-plan"),
             duplicate_plan(&base.0, "base-plan", "Copy").map(|_| ()),
         ] {

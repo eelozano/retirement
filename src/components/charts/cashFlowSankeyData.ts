@@ -1,8 +1,8 @@
+import { oneTimeName } from "../../lib/accountContribution";
 import { isWorkingPeriod } from "../../lib/currentSpending";
 import type { PeriodSnapshot } from "../../types/generated/PeriodSnapshot";
 import type { Plan } from "../../types/generated/Plan";
 import type { Projection } from "../../types/generated/Projection";
-import { oneTimeName } from "../inputs/accountContribution";
 import { OTHER_KEY, type SeriesDef } from "./chartData";
 
 // One year's cash flow as a graph: what came in, pooled through the

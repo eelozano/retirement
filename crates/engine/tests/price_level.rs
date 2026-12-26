@@ -50,7 +50,7 @@ fn a_path_at_the_plan_rate_projects_as_the_constant() {
         let constant = run_deterministic(&plan, &figures);
 
         let path = PriceLevel::Path(PricePath::new(start, vec![rate; 100], rate));
-        let returns = FixedReturns::new(&plan.assumptions.strategy_returns, 12);
+        let returns = FixedReturns::new(&plan.assumptions.strategy_returns);
         let replayed = run_with(&plan, &figures, &path, &returns, 0);
 
         assert_eq!(constant.snapshots.len(), replayed.snapshots.len());

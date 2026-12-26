@@ -67,6 +67,9 @@ export interface CashFlowSummary {
    * started living off their portfolio.
    */
   crossoverYear: number | null;
+  /** Whether any year's withdrawals, required ones included, exceed its
+   * income. With no crossover, it is the required ones that did. */
+  withdrawalsPassedIncome: boolean;
   /** Year of the largest single withdrawal, and its size. */
   peakWithdrawalYear: number | null;
   peakWithdrawal: number;
@@ -85,6 +88,7 @@ export interface CashFlowSummary {
 
 export function cashFlowSummary(rows: CashFlowRow[]): CashFlowSummary {
   let crossoverYear: number | null = null;
+  let withdrawalsPassedIncome = false;
   let peakWithdrawalYear: number | null = null;
   let peakWithdrawal = 0;
   let lifetimeTaxes = 0;
@@ -97,6 +101,7 @@ export function cashFlowSummary(rows: CashFlowRow[]): CashFlowSummary {
     ) {
       crossoverYear = row.year;
     }
+    if (row.withdrawals > row.income) withdrawalsPassedIncome = true;
     if (row.withdrawals > peakWithdrawal) {
       peakWithdrawal = row.withdrawals;
       peakWithdrawalYear = row.year;
@@ -108,6 +113,7 @@ export function cashFlowSummary(rows: CashFlowRow[]): CashFlowSummary {
 
   return {
     crossoverYear,
+    withdrawalsPassedIncome,
     peakWithdrawalYear,
     peakWithdrawal,
     lifetimeTaxes,

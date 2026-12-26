@@ -162,7 +162,8 @@ function open(state: State) {
     monteCarlo: state.monteCarlo === "finished" ? fixture.monte_carlo : null,
     monteCarloRun:
       state.monteCarlo === "running" ? { runId: 1, completed: 250, total: 1000 } : null,
-    projecting: state.monteCarlo === "running",
+    // The deterministic projection only: a Monte Carlo run never sets it.
+    projecting: false,
     monteCarloPaths: 1000,
     monteCarloLimits: { min_paths: 100, max_paths: 100_000, auto_run_max_paths: 10_000 },
     realDollars: true,

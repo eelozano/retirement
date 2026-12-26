@@ -175,7 +175,7 @@ fn brackets(raw: &[(Option<f64>, f64)]) -> Vec<TaxBracket> {
 
 impl TaxFigures {
     /// The figures this release ships with: the latest tax year published,
-    /// which is [`TaxFigures::tax_year_2026`].
+    /// which is [`TaxFigures::tax_year_2027`].
     ///
     /// Only what a missing `tax-figures.yaml` is written with. Once that
     /// file exists the app never replaces it, so a later release changing
@@ -186,7 +186,7 @@ impl TaxFigures {
     /// that need fixed figures name a year, so moving the built-ins moves
     /// nothing but the app's default (`.claude/skills/update-tax-figures`).
     pub fn built_in() -> Self {
-        Self::tax_year_2026()
+        Self::tax_year_2027()
     }
 
     /// Tax year 2026, as published. Brackets and the standard deduction are
@@ -256,6 +256,82 @@ impl TaxFigures {
                 hsa_family: 8_750.0,
                 sep_ira: 72_000.0,
                 simple_ira: 17_000.0,
+                simple_ira_catch_up_50: 4_000.0,
+                simple_ira_catch_up_60_63: 5_250.0,
+            },
+        }
+    }
+
+    /// Tax year 2027, as published. Brackets and the standard deduction are
+    /// IRS Rev. Proc. 2026-35; contribution limits are IRS Notice 2026-66;
+    /// the HSA limits are Rev. Proc. 2026-24. Checked against those
+    /// documents in `tests/published/`.
+    ///
+    /// Frozen, like every year: the next one is added beside it.
+    pub fn tax_year_2027() -> Self {
+        TaxFigures {
+            tax_year: 2027,
+            federal: FederalTax {
+                // Rev. Proc. 2026-35 §3.15(1).
+                standard_deduction: ByFilingStatus {
+                    single: 16_600.0,
+                    married_filing_jointly: 33_200.0,
+                },
+                // Rev. Proc. 2026-35 §3.15(3): $1,700 per spouse aged 65 or
+                // older on a joint return, $2,100 for an unmarried filer.
+                additional_standard_deduction_65: ByFilingStatus {
+                    single: 2_100.0,
+                    married_filing_jointly: 1_700.0,
+                },
+                // Rev. Proc. 2026-35 §3.01, Tables 3 and 1.
+                ordinary_brackets: ByFilingStatus {
+                    single: brackets(&[
+                        (Some(12_800.0), 0.10),
+                        (Some(52_025.0), 0.12),
+                        (Some(109_125.0), 0.22),
+                        (Some(208_325.0), 0.24),
+                        (Some(264_550.0), 0.32),
+                        (Some(661_375.0), 0.35),
+                        (None, 0.37),
+                    ]),
+                    married_filing_jointly: brackets(&[
+                        (Some(25_600.0), 0.10),
+                        (Some(104_050.0), 0.12),
+                        (Some(218_250.0), 0.22),
+                        (Some(416_650.0), 0.24),
+                        (Some(529_100.0), 0.32),
+                        (Some(793_650.0), 0.35),
+                        (None, 0.37),
+                    ]),
+                },
+                // Rev. Proc. 2026-35 §3.03.
+                capital_gains_brackets: ByFilingStatus {
+                    single: brackets(&[
+                        (Some(51_050.0), 0.0),
+                        (Some(563_200.0), 0.15),
+                        (None, 0.20),
+                    ]),
+                    married_filing_jointly: brackets(&[
+                        (Some(102_100.0), 0.0),
+                        (Some(633_600.0), 0.15),
+                        (None, 0.20),
+                    ]),
+                },
+            },
+            // Notice 2026-66, apart from the two HSA figures.
+            contribution_limits: ContributionLimits {
+                employer_plan: 25_500.0,
+                employer_plan_catch_up_50: 8_500.0,
+                employer_plan_catch_up_60_63: 11_750.0,
+                ira: 7_500.0,
+                ira_catch_up_50: 1_100.0,
+                annual_additions: 75_000.0,
+                plan_457b: 25_500.0,
+                // Rev. Proc. 2026-24 §3.01(1).
+                hsa: 4_500.0,
+                hsa_family: 9_000.0,
+                sep_ira: 75_000.0,
+                simple_ira: 17_500.0,
                 simple_ira_catch_up_50: 4_000.0,
                 simple_ira_catch_up_60_63: 5_250.0,
             },
@@ -366,10 +442,11 @@ impl TaxFigures {
 
     /// The annual limit for `plan_type` in calendar year `year`, for an owner
     /// who reaches `age` during that year, indexed forward from `tax_year`
-    /// by `prices`. Each figure rounds down to its statutory increment —
-    /// $500 for the deferral, IRA and employer catch-up limits, $100 for the
-    /// IRA catch-up — which is what makes a limit sit still for a few years
-    /// and then step, as the real schedule does.
+    /// by `prices`. Each figure's increase over `tax_year` rounds down to its
+    /// statutory increment — $500 for the deferral, IRA and employer catch-up
+    /// limits, $100 for the IRA catch-up — which is what makes a limit sit
+    /// still for a few years and then step, as the real schedule does. In
+    /// `tax_year` itself the figure is used as written, on the step or off it.
     ///
     /// `None` means "no statutory cap" — a taxable brokerage.
     ///
@@ -531,6 +608,30 @@ mod tests {
                 "missing {expected:?} in:\n{errors}"
             );
         }
+    }
+
+    /// A figure off its step is the figure used in its own year, and what
+    /// rounds afterwards is the increase over it (#303).
+    #[test]
+    fn a_figure_off_its_step_is_used_as_written() {
+        let mut figures = TaxFigures::tax_year_2026();
+        let l = &mut figures.contribution_limits;
+        l.employer_plan = 24_507.0;
+        l.employer_plan_catch_up_60_63 = 11_257.0;
+        l.annual_additions = 72_007.0;
+        l.ira = 7_650.0;
+        l.ira_catch_up_50 = 1_107.0;
+        let prices = PriceLevel::Constant(0.03);
+
+        let limit = |plan_type, age, year| figures.annual_limit(plan_type, age, year, &prices);
+        assert_eq!(limit(PlanType::EmployerPlan, 61, 2026), Some(35_764.0));
+        assert_eq!(limit(PlanType::Ira, 55, 2026), Some(8_757.0));
+        assert_eq!(figures.annual_additions_limit(61, 2026, &prices), 83_264.0);
+
+        // 7,650 x (1.03^2 - 1) = 465.89: under a step. A year later it is
+        // 7,650 x (1.03^3 - 1) = 709.36: one step.
+        assert_eq!(limit(PlanType::Ira, 40, 2028), Some(7_650.0));
+        assert_eq!(limit(PlanType::Ira, 40, 2029), Some(8_150.0));
     }
 
     /// The limits index from `tax_year`, so moving it moves every year's

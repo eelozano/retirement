@@ -1,9 +1,17 @@
+import { takesOutsideMoney, unofferedAccount } from "../../lib/accountContribution";
 import { currencyCompact, ratePercent } from "../../lib/format";
+import { FILING_STATUS_OPTIONS, STATE_LABELS, STRATEGIES } from "../../lib/names";
 import { medianCompoundedReturn, realReturn, stockBondMix } from "../../lib/returns";
 import {
   SS_TRUST_FUND_DEPLETION_YEAR,
   SS_TRUSTEES_PAYABLE_FRACTION,
 } from "../../lib/socialSecurity";
+import { isUntouchedPreset, presetFor, stateTaxHint } from "../../lib/stateTax";
+import {
+  boundaryOptions,
+  boundaryToChoice,
+  choiceToBoundary,
+} from "../../lib/streamBoundary";
 import { usePlanStore } from "../../store/planStore";
 import type { FilingStatus } from "../../types/generated/FilingStatus";
 import type { Plan } from "../../types/generated/Plan";
@@ -16,95 +24,7 @@ import {
   SelectField,
   YearMonthField,
 } from "./fields";
-import { boundaryOptions, boundaryToChoice, choiceToBoundary } from "./streamBoundary";
 import { TaxBracketEditor } from "./TaxBracketEditor";
-
-/**
- * The investment strategies in risk order: the key each is stored under on
- * `StrategyRates`, the `AllocationRef` variant that selects it, and the name
- * it is shown under.
- *
- * Each tier's stock/bond mix comes from the engine's presets
- * (`strategy_stock_share`), the mix the shipped default figures describe and
- * a historical replay earns. A projection prices a strategy from its return
- * and volatility alone, so the mix is said only in a tooltip beside the
- * figures it explains, never in the account picker, where an edited return
- * would make it untrue.
- *
- * An ordered list rather than `Object.keys` over the rates, so nothing
- * starts rendering them alphabetically, and one source of truth for the
- * assumptions editor, the per-account picker and the report.
- */
-export const STRATEGIES = [
-  { key: "very_aggressive", variant: "VeryAggressive", label: "Very Aggressive" },
-  { key: "aggressive", variant: "Aggressive", label: "Aggressive" },
-  { key: "moderate", variant: "Moderate", label: "Moderate" },
-  { key: "conservative", variant: "Conservative", label: "Conservative" },
-  { key: "very_conservative", variant: "VeryConservative", label: "Very Conservative" },
-] as const;
-
-export type StrategyKey = (typeof STRATEGIES)[number]["key"];
-export type StrategyVariant = (typeof STRATEGIES)[number]["variant"];
-
-export const FILING_STATUS_OPTIONS: { value: FilingStatus; label: string }[] = [
-  { value: "Single", label: "Single" },
-  { value: "MarriedFilingJointly", label: "Married filing jointly" },
-];
-
-export const STATE_LABELS: Record<StateCode, string> = {
-  Alabama: "Alabama",
-  Alaska: "Alaska",
-  Arizona: "Arizona",
-  Arkansas: "Arkansas",
-  California: "California",
-  Colorado: "Colorado",
-  Connecticut: "Connecticut",
-  Delaware: "Delaware",
-  Florida: "Florida",
-  Georgia: "Georgia",
-  Hawaii: "Hawaii",
-  Idaho: "Idaho",
-  Illinois: "Illinois",
-  Indiana: "Indiana",
-  Iowa: "Iowa",
-  Kansas: "Kansas",
-  Kentucky: "Kentucky",
-  Louisiana: "Louisiana",
-  Maine: "Maine",
-  Maryland: "Maryland",
-  Massachusetts: "Massachusetts",
-  Michigan: "Michigan",
-  Minnesota: "Minnesota",
-  Mississippi: "Mississippi",
-  Missouri: "Missouri",
-  Montana: "Montana",
-  Nebraska: "Nebraska",
-  Nevada: "Nevada",
-  NewHampshire: "New Hampshire",
-  NewJersey: "New Jersey",
-  NewMexico: "New Mexico",
-  NewYork: "New York",
-  NorthCarolina: "North Carolina",
-  NorthDakota: "North Dakota",
-  Ohio: "Ohio",
-  Oklahoma: "Oklahoma",
-  Oregon: "Oregon",
-  Pennsylvania: "Pennsylvania",
-  RhodeIsland: "Rhode Island",
-  SouthCarolina: "South Carolina",
-  SouthDakota: "South Dakota",
-  Tennessee: "Tennessee",
-  Texas: "Texas",
-  Utah: "Utah",
-  Vermont: "Vermont",
-  Virginia: "Virginia",
-  Washington: "Washington",
-  WashingtonDc: "Washington, DC",
-  WestVirginia: "West Virginia",
-  Wisconsin: "Wisconsin",
-  Wyoming: "Wyoming",
-  Other: "Other / custom",
-};
 
 const STATE_OPTIONS = (Object.keys(STATE_LABELS) as StateCode[]).map((value) => ({
   value,
@@ -132,20 +52,24 @@ const SWEEP_OPTIONS = (plan: Plan) => [
 
 /**
  * Where the sweep and any RMD remainder land, offered as the plan's taxable
- * accounts plus a sentinel for "unset" — `reinvest_into: null`, which means
- * the first taxable account in plan order (#58). All taxable accounts are
- * offered, not just the account owner's: today, receiving reinvested cash
- * has no owner-specific consequence the way RMD age or contribution limits
- * do.
+ * and savings accounts plus a sentinel for "unset" — `reinvest_into: null`,
+ * which means the first of either kind in plan order (#58), as the engine's
+ * `reinvest_target` resolves it (#251). Everyone's accounts are offered:
+ * receiving reinvested cash has no owner-specific consequence the way RMD
+ * age or contribution limits do.
  */
 const DEFAULT_DESTINATION = "Default";
 
 const REINVEST_OPTIONS = (plan: Plan) => {
-  const taxable = plan.accounts.filter((a) => a.kind === "Taxable");
-  const firstName = taxable[0]?.name || "the first taxable account";
+  const accounts = plan.accounts.filter(takesOutsideMoney);
+  const first = accounts[0];
+  const firstName = first ? first.name || "Untitled account" : "none yet";
   return [
-    { value: DEFAULT_DESTINATION, label: `First taxable account (${firstName})` },
-    ...taxable.map((a) => ({ value: a.id, label: a.name || "Untitled account" })),
+    {
+      value: DEFAULT_DESTINATION,
+      label: `First taxable or savings account (${firstName})`,
+    },
+    ...accounts.map((a) => ({ value: a.id, label: a.name || "Untitled account" })),
   ];
 };
 
@@ -200,6 +124,14 @@ export function AssumptionsSection() {
           onChange={(filing_status: FilingStatus) =>
             updatePlan((d) => {
               d.assumptions.filing_status = filing_status;
+              // The state's schedule is per filing status too, so figures
+              // nobody has edited follow the change. Edited ones, and a
+              // preset from an earlier release, stay as they are.
+              const { state_tax } = d.assumptions;
+              const preset = presets?.state_tax_presets[state_tax.state];
+              if (preset && isUntouchedPreset(state_tax, preset)) {
+                d.assumptions.state_tax = presetFor(preset, filing_status);
+              }
             })
           }
         />
@@ -207,13 +139,26 @@ export function AssumptionsSection() {
           label="State"
           value={assumptions.state_tax.state}
           options={STATE_OPTIONS}
+          hint={stateTaxHint(
+            assumptions.state_tax,
+            assumptions.filing_status,
+            presets?.state_tax_presets[assumptions.state_tax.state],
+            STATE_LABELS[assumptions.state_tax.state],
+          )}
           onChange={(state: StateCode) =>
             updatePlan((d) => {
-              // Prefill from the preset table; the brackets below stay
-              // fully editable afterward regardless of this pick.
-              const preset = presets?.state_tax_profiles[state];
+              // "Other / custom" keeps the figures already there: the person
+              // is adjusting them, and a preset's schedule would erase them
+              // (#255). Any other state prefills from its preset for this
+              // filing status. The brackets below stay fully editable either
+              // way.
+              if (state === "Other") {
+                d.assumptions.state_tax = { ...d.assumptions.state_tax, state };
+                return;
+              }
+              const preset = presets?.state_tax_presets[state];
               d.assumptions.state_tax = preset
-                ? { ...preset, brackets: preset.brackets.map((b) => ({ ...b })) }
+                ? presetFor(preset, d.assumptions.filing_status)
                 : { state, brackets: [{ up_to: null, rate: 0 }], standard_deduction: 0 };
             })
           }
@@ -256,9 +201,10 @@ export function AssumptionsSection() {
         )}
         <SelectField
           label="Reinvest leftover cash into"
-          tooltip="Where swept surplus and the after-tax remainder of a required minimum distribution land. Left at the default, it's the first taxable account in plan order — whichever happens to be listed first. With more than one taxable account, naming one directly keeps that from being an accident: which account it is changes how the money grows and what later withdrawals cost in tax."
+          tooltip="Where swept surplus and the after-tax remainder of a required minimum distribution land. Left at the default, it's the first taxable or savings account in plan order — whichever happens to be listed first. With more than one, naming one directly keeps that from being an accident: which account it is changes how the money grows and what later withdrawals cost in tax."
           value={reinvestChoice}
           options={REINVEST_OPTIONS(plan)}
+          otherLabel={unofferedAccount(plan, reinvestChoice)}
           onChange={(choice) =>
             updatePlan((d) => {
               d.assumptions.reinvest_into =

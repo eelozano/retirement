@@ -1,4 +1,3 @@
-import { boundaryResolvedDate } from "../components/inputs/streamBoundary";
 import type { Account } from "../types/generated/Account";
 import type { AccountKind } from "../types/generated/AccountKind";
 import type { DrawdownPhase } from "../types/generated/DrawdownPhase";
@@ -8,6 +7,7 @@ import type { PhaseStart } from "../types/generated/PhaseStart";
 import type { Plan } from "../types/generated/Plan";
 import type { StackSource } from "../types/generated/StackSource";
 import type { YearMonth } from "../types/generated/YearMonth";
+import { boundaryResolvedDate } from "./streamBoundary";
 
 // The drawdown policy as the editor needs it: when a phase starts, when an
 // account's withdrawals stop being early, and the two presets. The early-
@@ -214,25 +214,6 @@ export function bridgePolicy(plan: Plan): DrawdownPolicy | null {
     stack: [],
   };
   return { Phased: [bridge, standard] };
-}
-
-/** Removes every stack entry naming `accountId` — run when the account is
- * deleted, so a stack never names an account the plan no longer has. An
- * employer formula that paid into it goes back to the automatic account
- * (#175) rather than pointing nowhere. */
-export function forgetAccount(plan: Plan, accountId: string): void {
-  for (const account of plan.accounts) {
-    if (account.employer_match?.deposit_into === accountId) {
-      account.employer_match.deposit_into = null;
-    }
-  }
-  const { drawdown } = plan.assumptions;
-  if (drawdown === "Proportional") return;
-  for (const phase of drawdown.Phased) {
-    phase.stack = phase.stack.filter(
-      (e) => !("Account" in e.source) || e.source.Account !== accountId,
-    );
-  }
 }
 
 export function sameSource(a: StackSource, b: StackSource): boolean {

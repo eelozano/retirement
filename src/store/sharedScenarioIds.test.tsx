@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../fixtures/demo/screens/demo-base.json";
-import { planSummary } from "../test/fixtures";
+import { NO_EFFECTS, planSummary } from "../test/fixtures";
 import type { Plan } from "../types/generated/Plan";
 import type { Presets } from "../types/generated/Presets";
 import type { Projection } from "../types/generated/Projection";
@@ -42,6 +42,7 @@ beforeEach(async () => {
   vi.mocked(api.loadPlanNamed).mockImplementation(async (id) => disk.get(id) as Plan);
   vi.mocked(api.savePlan).mockImplementation(async (plan) => {
     disk.set(plan.id, plan);
+    return NO_EFFECTS;
   });
   vi.mocked(api.deletePlan).mockImplementation(async (id) => {
     disk.delete(id);
@@ -53,6 +54,9 @@ beforeEach(async () => {
     plans.map(() => ({ Ok: demo.projection })),
   );
   vi.mocked(api.runMonteCarlos).mockResolvedValue(null);
+  // Called only if a run is still going when it is stopped, so only on a
+  // slow machine.
+  vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);
   vi.mocked(api.listIgnoredFiles).mockResolvedValue([]);
   vi.mocked(api.getPresets).mockResolvedValue({} as Presets);
   vi.mocked(api.getMonteCarloPaths).mockResolvedValue(1000);
@@ -85,16 +89,21 @@ describe("two households with the same scenario ids", () => {
     expect(store().plan?.id).toBe("smiths/base-plan");
   });
 
-  it("lists and compares both, with one of them current", async () => {
+  it("lists both, and compares only the current one's household (#266)", async () => {
+    for (const key of KEYS) {
+      const id = key.replace("base-plan", "early");
+      disk.set(id, { ...structuredClone(demo.plan), id, name: "Early" });
+    }
+    usePlanStore.setState({ scenarios: await api.listPlans() });
     render(<ScenariosScreen />);
 
     expect(screen.getAllByText("Current")).toHaveLength(1);
     const theirs = screen.getByText("The parents").parentElement as HTMLElement;
-    expect(within(theirs).getByRole("button", { name: "Switch" })).toBeEnabled();
+    expect(within(theirs).getAllByRole("button", { name: "Switch" })).toHaveLength(2);
     await waitFor(() =>
       expect(
         vi.mocked(api.runProjections).mock.lastCall?.[0].map((plan) => plan.id),
-      ).toEqual(["smiths/base-plan", "parents/base-plan"]),
+      ).toEqual(["smiths/base-plan", "smiths/early"]),
     );
   });
 });

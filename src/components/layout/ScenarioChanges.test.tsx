@@ -39,7 +39,7 @@ describe("ScenarioChanges", () => {
     const items = screen.getAllByRole("listitem").map((li) => li.textContent);
     expect(items).toEqual([
       "Alex's retirementJun 2031Base plan: Jun 2033",
-      "House sale removedBase plan: $350,000 in today's dollars in Jun 2040",
+      "House sale removedBase plan: $350,000 in today's dollars in Jun 2040, into Joint Brokerage",
     ]);
   });
 });

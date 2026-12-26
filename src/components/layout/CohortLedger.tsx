@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import { exportTextFile } from "../../lib/api";
 import { dateStamp, sanitizedPlanName } from "../../lib/exportFilename";
+import { exportBlock, replayBlock } from "../../lib/exportGuard";
 import { currency, ratePercent } from "../../lib/format";
-import { depletionYear } from "../../lib/projection";
+import { depletionYear, yearInside } from "../../lib/projection";
+import { usePlanStore } from "../../store/planStore";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
 import type { Plan } from "../../types/generated/Plan";
 import {
@@ -33,9 +35,15 @@ import { YearInspector } from "../charts/YearInspector";
 export function CohortLedger(props: {
   plan: Plan;
   detail: CohortDetail;
+  /** The start year picked. `detail` is the last one replayed, which is this
+   * one only once its replay is in. */
+  wanted: number;
   horizon: number;
   realDollars: boolean;
   loading: boolean;
+  /** Why the last replay asked for failed, if it did. The ledger still shows
+   * the replay before it, so the CSV must not be written. */
+  error: string | null;
   onPrevious: (() => void) | null;
   onNext: (() => void) | null;
 }) {
@@ -43,7 +51,29 @@ export function CohortLedger(props: {
   const projection = detail.projection;
   const [hoverYear, setHoverYear] = useState<number | null>(null);
   const [pinnedYear, setPinnedYear] = useState<number | null>(null);
-  const [exportNote, setExportNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ saved: string } | { failed: string } | null>(null);
+  // A new start year starts its pinned year and export note again. Reset here
+  // rather than by remounting, which would lose the scroll position (#273).
+  const [shownYear, setShownYear] = useState(detail.start_year);
+  if (shownYear !== detail.start_year) {
+    setShownYear(detail.start_year);
+    setPinnedYear(null);
+    setHoverYear(null);
+    setNote(null);
+  }
+  const replay = {
+    loading: props.loading,
+    error: props.error,
+    shown: detail.start_year,
+    wanted: props.wanted,
+  };
+  // The ledger is drawn from the projection, which is held while a
+  // recalculation runs and gone after a failed one, so it is blocked the same
+  // way as the other exports (#275).
+  const storeBlock = usePlanStore((s) => exportBlock(s));
+  // Which year is on screen comes first: the store's reason doesn't say.
+  const otherYear = detail.start_year !== props.wanted;
+  const blocked = otherYear ? replayBlock(replay) : (storeBlock ?? replayBlock(replay));
 
   const series = useMemo(() => seriesDefs(plan), [plan]);
   const rows = useMemo(
@@ -61,8 +91,8 @@ export function CohortLedger(props: {
     lastYear,
     Math.max(firstYear, defaultPinYear(plan, projection)),
   );
-  const pin = pinnedYear !== null && pinnedYear <= lastYear ? pinnedYear : defaultPin;
-  const activeYear = hoverYear ?? pin;
+  const pin = yearInside(projection, pinnedYear ?? defaultPin);
+  const activeYear = yearInside(projection, hoverYear ?? pin);
   const inspected = yearDetail(plan, projection, activeYear, series, realDollars);
   const era = NOTABLE_ERAS.find((e) => e.year === detail.start_year);
   const basis = realDollars
@@ -70,14 +100,21 @@ export function CohortLedger(props: {
     : "nominal dollars";
 
   async function exportCsv() {
+    // Read again now: an edit may have started or failed since this was drawn.
+    if (exportBlock(usePlanStore.getState()) ?? replayBlock(replay)) return;
+    setNote(null);
     const name = `${sanitizedPlanName(plan)}-history-${detail.start_year}-${dateStamp()}.csv`;
-    const written = await exportTextFile(name, ledgerCsv(plan, detail, realDollars));
-    setExportNote(written ? `Saved to ${written}` : null);
+    try {
+      const written = await exportTextFile(name, ledgerCsv(plan, detail, realDollars));
+      if (written) setNote({ saved: written });
+    } catch (e) {
+      setNote({ failed: String(e) });
+    }
   }
 
   return (
     <section
-      className={`card cohort-ledger ${props.loading ? "refreshing" : ""}`}
+      className={`card cohort-ledger ${blocked !== null ? "refreshing" : ""}`}
       aria-label={`Starting in ${detail.start_year}`}
     >
       <div className="card-head">
@@ -96,7 +133,7 @@ export function CohortLedger(props: {
           onClick={props.onPrevious ?? undefined}
           aria-label="Previous start year"
         >
-          ← {detail.start_year - 1}
+          ← {props.wanted - 1}
         </button>
         <button
           type="button"
@@ -105,16 +142,35 @@ export function CohortLedger(props: {
           onClick={props.onNext ?? undefined}
           aria-label="Next start year"
         >
-          {detail.start_year + 1} →
+          {props.wanted + 1} →
         </button>
-        <button type="button" className="card-action" onClick={() => void exportCsv()}>
+        <button
+          type="button"
+          className="card-action"
+          disabled={blocked !== null}
+          onClick={() => void exportCsv()}
+        >
           Export CSV
         </button>
       </div>
+      {/* Keeps its line when empty, so the figures under it don't jump each
+          time a year loads. */}
+      <p className="card-note cohort-state" role="status">
+        {blocked ?? (note && "saved" in note ? `Saved to ${note.saved}` : "")}
+      </p>
+      {note && "failed" in note && (
+        <p role="alert" className="banner critical">
+          {note.failed}
+        </p>
+      )}
+      {props.error && (
+        <p role="alert" className="banner critical">
+          {props.error}
+        </p>
+      )}
       <p className="cohort-verdict">
         {cohortVerdict(plan, detail, props.horizon, realDollars)}
       </p>
-      {exportNote && <p className="card-note">{exportNote}</p>}
 
       <div className="projection-zone cohort-zone">
         <div className="projection-card">

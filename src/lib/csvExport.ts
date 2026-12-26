@@ -1,8 +1,10 @@
-import { MAGI_LABEL } from "../components/charts/chartData";
 import type { Plan } from "../types/generated/Plan";
 import type { Projection } from "../types/generated/Projection";
+import { csvCell, csvFile } from "./csv";
+import { growthLabel, growthShown } from "./deflate";
 import { phaseName } from "./drawdown";
 import { dateStamp, sanitizedPlanName } from "./exportFilename";
+import { MAGI_LABEL } from "./names";
 
 // The CSV twin of the year table, minus the account-count cap the chart
 // applies for legibility (`MAX_SERIES` in chartData.ts) — a spreadsheet has
@@ -15,11 +17,10 @@ import { dateStamp, sanitizedPlanName } from "./exportFilename";
 // their total, then a column for each entry the engine actually deposited
 // (`projection.one_time`), zero outside the year it landed.
 
-/** Wraps a field in quotes and escapes internal quotes if it needs it — the
- * free-text values here are account, stream and one-time contribution names. */
+/** A field as text, quoted if it needs it (see `csvCell`) — the free-text
+ * values here are account, stream and one-time contribution names. */
 function csvField(value: string | number): string {
-  const s = typeof value === "number" ? String(value) : value;
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  return csvCell(typeof value === "number" ? String(value) : value);
 }
 
 /** A nominal snapshot figure, converted to the displayed basis and rounded
@@ -35,7 +36,9 @@ function money(nominal: number, deflator: number, realDollars: boolean): number 
  * displayed basis, plus both deflators so the other basis is always
  * recoverable from the file alone. Balances and net worth are end-of-period
  * figures and are divided by the end factor; every flow by the start factor
- * (#146) — which is why there are two columns and not one. The basis is also
+ * (#146) — which is why there are two columns and not one. Growth in today's
+ * dollars is what was earned above inflation, as on screen (#258), so its
+ * column is named for it. The basis is also
  * named in a metadata block up top — filename and header row are both easy
  * to lose track of once a file has been saved, forwarded, or opened in
  * something else.
@@ -49,6 +52,9 @@ export function buildProjectionCsv(
   const meta = [
     "# Retirement Planner projection export",
     `# Plan: ${plan.name}`,
+    // Same wording as the on-screen badge (#103, #277): a sample plan's
+    // numbers are invented, and the file has to say so on its own.
+    ...(plan.sample ? ["# Example household: invented data — not your finances"] : []),
     `# Basis: ${basisLabel}`,
     `# Generated: ${new Date().toISOString()}`,
   ];
@@ -76,7 +82,7 @@ export function buildProjectionCsv(
     "Surplus",
     ...plan.accounts.map((a) => `${a.name} withdrawal`),
     "Withdrawal phase",
-    "Growth",
+    realDollars ? growthLabel(true) : "Growth",
     "Net worth",
     MAGI_LABEL,
     "Deflator (start of year)",
@@ -105,7 +111,7 @@ export function buildProjectionCsv(
       m(s.surplus),
       ...plan.accounts.map((a) => m(s.withdrawals[a.id] ?? 0)),
       phaseName(plan, s.drawdown_phase) ?? "",
-      m(s.growth),
+      money(growthShown(s, realDollars), 1, false),
       balance(s.net_worth),
       m(s.magi),
       s.deflator,
@@ -119,7 +125,7 @@ export function buildProjectionCsv(
     header.map(csvField).join(","),
     ...rows.map((r) => r.map(csvField).join(",")),
   ];
-  return lines.join("\r\n");
+  return csvFile(lines, { eol: "\r\n", trailingNewline: false });
 }
 
 /** `<plan name>-projection-{real,nominal}-<date>.csv`, filesystem-safe — the

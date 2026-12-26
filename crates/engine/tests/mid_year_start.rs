@@ -39,7 +39,7 @@ fn run_with_flat_tax(plan: &Plan, rate: f64) -> Projection {
     // Annual rates, scaled to a period the same way `run_deterministic`
     // does: a period is a calendar year, and the loop takes the stub's
     // share of the year's return itself.
-    let returns = FixedReturns::new(&plan.assumptions.strategy_returns, 12);
+    let returns = FixedReturns::new(&plan.assumptions.strategy_returns);
     simulate(
         plan,
         &TaxFigures::tax_year_2026(),

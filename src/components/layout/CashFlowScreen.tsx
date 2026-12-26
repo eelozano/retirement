@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { currency, currencyCompact } from "../../lib/format";
+import { depletionYear, yearInside } from "../../lib/projection";
 import { usePlanStore } from "../../store/planStore";
 import { CashFlowChart } from "../charts/CashFlowChart";
 import { CashFlowSankey } from "../charts/CashFlowSankey";
@@ -33,8 +34,11 @@ export function CashFlowScreen() {
   const basisNote = realDollars ? "today's dollars · deflated" : "nominal dollars";
   // Pinned from the stack, not hovered: a diagram that re-laid itself out
   // under the pointer would be unreadable.
-  const year = pinnedYear ?? defaultPinYear(plan, projection);
+  const year = yearInside(projection, pinnedYear ?? defaultPinYear(plan, projection));
   const composition = yearComposition(plan, projection, year, series, realDollars);
+  // Emptied accounts pay out nothing, which is not income staying ahead. The
+  // status band's rule, so the two cannot disagree (#260).
+  const runsOut = depletionYear(projection);
 
   return (
     <main className={`plan-screen ${projecting ? "refreshing" : ""}`}>
@@ -48,7 +52,13 @@ export function CashFlowScreen() {
             <div className="tile-sub">
               {summary.crossoverYear !== null
                 ? "The first year the portfolio funds more of the household than earnings do."
-                : "Earnings cover the household for the whole projection."}
+                : runsOut !== null
+                  ? `Runs out of money in ${runsOut}.`
+                  : summary.peakWithdrawalYear === null
+                    ? "Nothing is withdrawn in any year."
+                    : summary.withdrawalsPassedIncome
+                      ? "Income stays ahead, required distributions aside."
+                      : "Income stays ahead of withdrawals in every year."}
             </div>
           </div>
 

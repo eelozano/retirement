@@ -67,8 +67,8 @@ function TimingFindingBlock(props: { timing: TimingFinding; textId: string }) {
   const sentence =
     t.shape === "early" ? (
       <>
-        {share(t.early, t.failed)} failures happen in the first {t.windowYears} years of
-        retirement.
+        {share(t.early, t.failed)} failures happen by the end of the first {t.windowYears}{" "}
+        years of retirement.
       </>
     ) : t.shape === "late" ? (
       <>
@@ -78,8 +78,8 @@ function TimingFindingBlock(props: { timing: TimingFinding; textId: string }) {
     ) : t.shape === "mixed" ? (
       <>
         <strong>{t.early.toLocaleString()}</strong> of {t.failed.toLocaleString()}{" "}
-        failures happen in the first {t.windowYears} years of retirement; the other{" "}
-        <strong>{t.late.toLocaleString()}</strong> come later.
+        failures happen by the end of the first {t.windowYears} years of retirement; the
+        other <strong>{t.late.toLocaleString()}</strong> come later.
       </>
     ) : (
       <>
@@ -215,7 +215,11 @@ function FailureTooltip(props: { active?: boolean; payload?: readonly TooltipRow
 function ReturnsFindingBlock(props: { returns: ReturnsFinding }) {
   const r = props.returns;
   const per = r.basis === "annual" ? " a year" : "";
-  const window = `the first ${r.windowYears} retirement years`;
+  // A window of one year reads "the first retirement year", not "1 retirement years".
+  const window =
+    r.windowYears === 1
+      ? "the first retirement year"
+      : `the first ${r.windowYears} retirement years`;
 
   return (
     <div className="why-fail-finding">

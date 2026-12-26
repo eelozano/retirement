@@ -103,6 +103,7 @@ function branch(siblings: Record<string, (plan: Plan) => void>) {
     Object.entries(siblings).map(([id, edit]) => {
       const sibling = structuredClone(usePlanStore.getState().plan as Plan);
       sibling.id = id;
+      sibling.name = `Named ${id}`;
       edit(sibling);
       return [id, sibling];
     }),
@@ -203,6 +204,31 @@ describe("RefreshScreen", () => {
     expect(sent().rates[0].amount).toBe(152_000);
   });
 
+  it("keeps a Grow answer when the box beside it is only passed through", async () => {
+    render(<RefreshScreen />);
+    const grow = screen.getByRole("radio", { name: "Grow to $143,205" });
+    await userEvent.click(grow);
+    await userEvent.click(screen.getByLabelText("Alex salary new amount"));
+    await userEvent.tab();
+
+    expect((grow as HTMLInputElement).checked).toBe(true);
+    await record();
+    expect(sent().rates[0]?.amount).toBe(143_205);
+  });
+
+  it("goes back to the answer it had when the new amount is left empty", async () => {
+    render(<RefreshScreen />);
+    const grow = screen.getByRole("radio", { name: "Grow to $143,205" });
+    await userEvent.click(grow);
+    const field = screen.getByLabelText("Alex salary new amount");
+    await userEvent.click(field);
+    await userEvent.keyboard("{End}{Backspace>6/}");
+    await userEvent.tab();
+
+    expect((grow as HTMLInputElement).checked).toBe(true);
+    expect(field).toHaveValue(140_000);
+  });
+
   it("keeps the sibling offer out of a household with one scenario", () => {
     render(<RefreshScreen />);
     expect(screen.queryByText(/Apply to the/)).toBeNull();
@@ -236,7 +262,7 @@ describe("RefreshScreen", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Grow to $143,205" }));
     await userEvent.click(
       await screen.findByRole("checkbox", {
-        name: "Apply to the 2 other scenarios whose figure is the same",
+        name: "Apply to the 2 other scenarios whose figure is the same: “Named retire-early”, “Named leaner”",
       }),
     );
     await record();
@@ -268,12 +294,12 @@ describe("RefreshScreen", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Grow to $143,205" }));
     await userEvent.click(
       await screen.findByRole("checkbox", {
-        name: "Apply to the 1 other scenario whose figure is the same",
+        name: "Apply to the 1 other scenario whose figure is the same: “Named retire-early”",
       }),
     );
     expect(
       screen.getByText(
-        "1 other scenario holds this figure as fixed dollars, so growing it leaves that one alone.",
+        "1 other scenario holds this figure as fixed dollars, so growing it leaves that one alone: “Named no-raises”",
       ),
     ).toBeTruthy();
     await record();

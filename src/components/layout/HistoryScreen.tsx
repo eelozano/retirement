@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useBacktest, useCohort } from "../../lib/backtest";
-import { currencyCompact, ratePercent } from "../../lib/format";
+import { currencyCompact, ratePercent, successPercent } from "../../lib/format";
 import { stockBondMix } from "../../lib/returns";
 import { usePlanStore } from "../../store/planStore";
 import type { CohortSummary } from "../../types/generated/CohortSummary";
@@ -15,6 +15,7 @@ import {
   yearsLasted,
 } from "../charts/backtestData";
 import { CohortChart, STATUS_COLOR } from "../charts/CohortChart";
+import { successMargin } from "../charts/planData";
 import { CohortLedger } from "./CohortLedger";
 
 // The History destination (#178): the plan replayed against every start
@@ -61,6 +62,9 @@ export function HistoryScreen() {
   const presets = usePlanStore((s) => s.presets);
   const monteCarlo = usePlanStore((s) => s.monteCarlo);
   const monteCarloStale = usePlanStore((s) => s.monteCarloStale);
+  // Until a rerun lands the rate is from before the latest change, as the
+  // report and the tile say.
+  const monteCarloRunning = usePlanStore((s) => s.monteCarloRun !== null);
   const realDollars = usePlanStore((s) => s.realDollars);
 
   const backtest = useBacktest(plan, projection);
@@ -97,8 +101,10 @@ export function HistoryScreen() {
     return byYear.has(year) ? () => setPicked(year) : null;
   };
   const mcRate = monteCarlo && !monteCarloStale ? monteCarlo.success_rate : null;
-  const detail =
-    cohort.data && cohort.data.start_year === selectedYear ? cohort.data : null;
+  // The last ledger stays up while another start year is replayed, so the
+  // page doesn't lose its place (#273). It says it is out of date, under its
+  // own year, until the picked one arrives.
+  const detail = cohort.data;
 
   return (
     <main className={`plan-screen ${backtest.loading ? "refreshing" : ""}`}>
@@ -108,7 +114,7 @@ export function HistoryScreen() {
             <span className="tile-label">Lasted through history</span>
             <div className="tile-hero-row">
               <span className="tile-hero">
-                {headline.rate === null ? "—" : `${Math.round(headline.rate * 100)}%`}
+                {headline.rate === null ? "—" : successPercent(headline.rate, null)}
               </span>
               <span className="tile-aside">
                 {headline.failed} of {headline.decided} start years ran out
@@ -154,12 +160,18 @@ export function HistoryScreen() {
               <p className="why-fail-sentence">
                 <strong>
                   History:{" "}
-                  {headline.rate === null ? "—" : `${Math.round(headline.rate * 100)}%`}
+                  {headline.rate === null ? "—" : successPercent(headline.rate, null)}
                 </strong>{" "}
                 asks whether your plan would have survived the years that actually
                 happened, in the order they came.{" "}
                 <strong>
-                  Monte Carlo: {mcRate === null ? "—" : `${Math.round(mcRate * 100)}%`}
+                  Monte Carlo:{" "}
+                  {mcRate === null || !monteCarlo
+                    ? "—"
+                    : successPercent(mcRate, successMargin(mcRate, monteCarlo.n_paths))}
+                  {mcRate !== null &&
+                    monteCarloRunning &&
+                    " (from before the latest change)"}
                 </strong>{" "}
                 asks whether it survives the returns you typed in, with every year drawn
                 at random.
@@ -244,14 +256,15 @@ export function HistoryScreen() {
           </fieldset>
         </section>
 
-        {detail ? (
+        {detail && selectedYear !== null ? (
           <CohortLedger
-            key={detail.start_year}
+            wanted={selectedYear}
             plan={plan}
             detail={detail}
             horizon={headline.horizon}
             realDollars={realDollars}
             loading={cohort.loading}
+            error={cohort.error}
             onPrevious={step(-1)}
             onNext={step(1)}
           />

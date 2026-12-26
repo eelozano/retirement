@@ -18,6 +18,7 @@ import {
   siblingsToUpdate,
 } from "./refreshRates";
 import { useScenarioPlans } from "./ScenarioChanges";
+import { useFocusReturn } from "./useFocusReturn";
 
 // The "I sat down and updated everything" screen (#111).
 //
@@ -86,6 +87,9 @@ interface RateAnswer {
   siblings: boolean;
 }
 
+/** In quotes, because a scenario's name can hold a comma. */
+const quotedNames = (plans: Plan[]) => plans.map((p) => `“${p.name}”`).join(", ");
+
 function RefreshForm(props: { plan: Plan; household: Household }) {
   const { plan, household } = props;
   const refreshHousehold = usePlanStore((s) => s.refreshHousehold);
@@ -116,6 +120,7 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
     ),
   );
   const [saving, setSaving] = useState(false);
+  const rememberFocus = useFocusReturn(saving);
   const [refused, setRefused] = useState<string | null>(null);
 
   // The household's other scenarios, loaded because the sibling offer depends
@@ -158,6 +163,7 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
     }));
 
   const submit = async () => {
+    rememberFocus();
     setSaving(true);
     setRefused(null);
     const accounts: AccountReading[] = plan.accounts.map((a) => ({
@@ -180,7 +186,7 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
           target: rate.target,
           amount:
             mode === "grow" ? grownRate(rate.amount, inflation, elapsed) : answer.typed,
-          sibling_ids: answer.siblings ? siblingsFor(rate).ids : [],
+          sibling_ids: answer.siblings ? siblingsFor(rate).matching.map((s) => s.id) : [],
         },
       ];
     });
@@ -415,7 +421,7 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
                 const mode = modeFor(rate);
                 const fixed = fixedReason(rate, asOf);
                 const grown = grownRate(rate.amount, inflation, elapsed);
-                const matching = mode === "keep" ? null : siblingsFor(rate);
+                const others = mode === "keep" ? null : siblingsFor(rate);
                 const name = `rate-${rate.key}`;
                 return (
                   <li key={rate.key}>
@@ -465,10 +471,15 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
                       <AmountInput
                         ariaLabel={`${rate.label} new amount`}
                         value={answer.typed}
+                        // Typing picks "It is now", so giving up on it goes
+                        // back to whichever answer stood before.
+                        remember={() => () =>
+                          setAnswer(rate.key, { mode: answer.mode, typed: answer.typed })
+                        }
                         onChange={(v) => setAnswer(rate.key, { mode: "new", typed: v })}
                       />
                     </fieldset>
-                    {matching && matching.ids.length > 0 && (
+                    {others && others.matching.length > 0 && (
                       <label className="refresh-rate-siblings">
                         <input
                           type="checkbox"
@@ -478,16 +489,18 @@ function RefreshForm(props: { plan: Plan; household: Household }) {
                           }
                         />
                         <span>
-                          Apply to the {matching.ids.length} other scenario
-                          {matching.ids.length === 1 ? "" : "s"} whose figure is the same
+                          Apply to the {others.matching.length} other scenario
+                          {others.matching.length === 1 ? "" : "s"} whose figure is the
+                          same: {quotedNames(others.matching)}
                         </span>
                       </label>
                     )}
-                    {matching && matching.heldFixed > 0 && (
+                    {others && others.heldFixed.length > 0 && (
                       <p className="field-hint">
-                        {matching.heldFixed === 1
-                          ? "1 other scenario holds this figure as fixed dollars, so growing it leaves that one alone."
-                          : `${matching.heldFixed} other scenarios hold this figure as fixed dollars, so growing it leaves those alone.`}
+                        {others.heldFixed.length === 1
+                          ? "1 other scenario holds this figure as fixed dollars, so growing it leaves that one alone: "
+                          : `${others.heldFixed.length} other scenarios hold this figure as fixed dollars, so growing it leaves those alone: `}
+                        {quotedNames(others.heldFixed)}
                       </p>
                     )}
                   </li>

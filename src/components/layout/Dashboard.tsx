@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useRailCollapsed } from "../../lib/railPreference";
 import { usePlanStore } from "../../store/planStore";
 import { InputsScreen, type InputsSection } from "../inputs/InputsScreen";
+import { AccountEffectsNotice } from "./AccountEffectsNotice";
 import { CashFlowScreen } from "./CashFlowScreen";
 import { CommandPalette } from "./CommandPalette";
 import { GrowthScreen } from "./GrowthScreen";
@@ -230,6 +231,7 @@ export function Dashboard() {
           </p>
         )}
 
+        <AccountEffectsNotice />
         <UnreadableFilesNotice />
         <IgnoredFilesNotice />
 

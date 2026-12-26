@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadPlanNamed, type ProjectionResult, runProjections } from "../../lib/api";
 import { yearMonth } from "../../lib/format";
+import { resultInputs } from "../../lib/planResults";
 import { usePlanStore } from "../../store/planStore";
 import { useMonteCarloBatch } from "../../store/useMonteCarloBatch";
 import type { Plan } from "../../types/generated/Plan";
@@ -29,60 +30,70 @@ export function ComparisonView() {
   const activePlan = usePlanStore((s) => s.plan);
   const realDollars = usePlanStore((s) => s.realDollars);
   const monteCarloPaths = usePlanStore((s) => s.monteCarloPaths);
+  const taxFigures = usePlanStore((s) => s.taxFiguresRevision);
+  const household = usePlanStore((s) => s.householdRevision);
 
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // What was ticked, and in which household: only that household's scenarios
+  // are offered, so a selection made in another one says nothing here.
+  const [selection, setSelection] = useState<{ household: string; ids: string[] }>();
   const [results, setResults] = useState<ScenarioResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [showBand, setShowBand] = useState(false);
 
-  // The active plan's own revision: its object identity, which the store
-  // replaces on every edit. Others cannot change while this screen is up.
-  const revisions = useRef(new WeakMap<Plan, number>());
-  const nextRevision = useRef(0);
-  let activeRevision = 0;
-  if (activePlan) {
-    let revision = revisions.current.get(activePlan);
-    if (revision === undefined) {
-      revision = ++nextRevision.current;
-      revisions.current.set(activePlan, revision);
-    }
-    activeRevision = revision;
-  }
   const activeId = activePlan?.id;
-  // What a scenario's Monte Carlo answer is found by. Only the active plan can
-  // be edited; every other scenario is read from disk and cannot change while
-  // this screen is up, so revision 0 stands for "unchanging" rather than being
-  // tracked per plan.
-  const keyFor = (id: string) => `${id}:${id === activeId ? activeRevision : 0}`;
+  // The store replaces the plan object on every edit, so what is loaded again
+  // goes by what the figures are worked out from: a rename moves none.
+  const activeInputs = activePlan ? resultInputs(activePlan) : "";
+  const latestActive = useRef(activePlan);
+  latestActive.current = activePlan;
+  // What a scenario's Monte Carlo answer is found by. It goes by the plan that
+  // was loaded, which is the one the run is given, not by what the store holds
+  // now: the two differ until the reload lands. By contents, not id, because a
+  // new scenario can take a deleted one's.
+  const keyFor = (r: ScenarioResult) => resultInputs(r.plan);
+
+  // Scenarios are comparable because they share one household's people and
+  // balances, so only the open one's household is offered (#266). The open
+  // scenario is off the list for a moment while it is being deleted, and then
+  // nothing is offered: what was last ticked may be another household's.
+  const householdId = scenarios.find((s) => s.id === activeId)?.household_id;
+  const offered = scenarios.filter((s) => s.household_id === householdId);
+  const selectedIds =
+    selection && selection.household === householdId ? selection.ids : [];
 
   // Default to the active scenario plus as many others as fit the cap —
-  // set once when scenarios first arrive, not on every list refresh, so a
-  // rename or a duplicate made elsewhere doesn't silently change what's
-  // selected here.
+  // set once per household, not on every list refresh, so a rename or a
+  // duplicate made elsewhere doesn't silently change what's selected here.
   useEffect(() => {
-    if (!activePlan || scenarios.length === 0 || selectedIds.length > 0) return;
-    const others = scenarios.map((s) => s.id).filter((id) => id !== activePlan.id);
-    setSelectedIds([activePlan.id, ...others].slice(0, MAX_COMPARE));
-  }, [activePlan, scenarios, selectedIds]);
+    if (!activeId || !householdId || offered.length < 2 || selectedIds.length > 0) {
+      return;
+    }
+    const others = offered.map((s) => s.id).filter((id) => id !== activeId);
+    setSelection({
+      household: householdId,
+      ids: [activeId, ...others].slice(0, MAX_COMPARE),
+    });
+  }, [activeId, householdId, offered, selectedIds]);
 
   // `selectedIds` is what was ticked; `compared` is what of it still exists.
   // Keyed by the joined ids so a list refresh that changes nothing doesn't
-  // rerun every projection.
-  const scenarioKey = scenarios.map((s) => s.id).join("\n");
-  const comparedKey = activeId
-    ? comparedIds(selectedIds, scenarioKey ? scenarioKey.split("\n") : [], activeId).join(
-        "\n",
-      )
-    : "";
+  // rerun every projection. A lone scenario has nothing to be compared with.
+  const offeredKey = offered.map((s) => s.id).join("\n");
+  const comparedKey =
+    activeId && offered.length > 1
+      ? comparedIds(selectedIds, offeredKey.split("\n"), activeId).join("\n")
+      : "";
   const compared = useMemo(
     () => (comparedKey ? comparedKey.split("\n") : []),
     [comparedKey],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `activeInputs` stands for the open plan, read through a ref. Nothing here reads `taxFigures` or `household`, but every projection is worked out under the figures, and the other scenarios are read again when their file is rewritten.
   useEffect(() => {
-    if (!activePlan || compared.length === 0) return;
+    const active = latestActive.current;
+    if (!active || compared.length === 0) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -90,7 +101,7 @@ export function ComparisonView() {
     (async () => {
       try {
         const plans: Plan[] = await Promise.all(
-          compared.map((id) => (id === activePlan.id ? activePlan : loadPlanNamed(id))),
+          compared.map((id) => (id === active.id ? active : loadPlanNamed(id))),
         );
         const projections = await runProjections(plans);
         if (cancelled) return;
@@ -117,29 +128,40 @@ export function ComparisonView() {
     return () => {
       cancelled = true;
     };
-  }, [activePlan, compared]);
+  }, [activeInputs, compared, taxFigures, household]);
 
-  const projectable = results.filter((r) => r.projection);
+  // Only what is still compared: after a switch of household the last one's
+  // figures are still held until the new ones land. The open scenario's name
+  // is as it is now, since renaming it loads nothing again.
+  const named = results
+    .filter((r) => compared.includes(r.id))
+    .map((r) =>
+      activePlan && r.id === activePlan.id ? { ...r, name: activePlan.name } : r,
+    );
+  const projectable = named.filter((r) => r.projection);
 
   // Monte Carlo runs only once the deterministic table is on screen: the
   // four deterministic columns are milliseconds of work and should not wait
   // behind seconds of sampling. Answers are kept per scenario, so ticking a
   // fifth runs that one only.
   const batch = useMonteCarloBatch(
-    projectable.map((r) => ({ key: keyFor(r.id), plan: r.plan })),
+    projectable.map((r) => ({ key: keyFor(r), plan: r.plan })),
     !loading,
   );
-  const monteCarloFor = (id: string) => batch.result(keyFor(id));
+  const monteCarloFor = (id: string) => {
+    const scenario = projectable.find((r) => r.id === id);
+    return scenario ? batch.result(keyFor(scenario)) : null;
+  };
 
-  if (!activePlan) return null;
+  if (!activePlan || !householdId || offered.length < 2) return null;
 
   const toggle = (id: string, checked: boolean) => {
     if (checked) {
       if (!compared.includes(id) && compared.length < MAX_COMPARE) {
-        setSelectedIds([...compared, id]);
+        setSelection({ household: householdId, ids: [...compared, id] });
       }
     } else {
-      setSelectedIds(compared.filter((x) => x !== id));
+      setSelection({ household: householdId, ids: compared.filter((x) => x !== id) });
     }
   };
 
@@ -158,23 +180,31 @@ export function ComparisonView() {
     ok.map((r) => ({
       id: r.id,
       name: r.name,
+      people: r.plan.people,
       projection: r.projection!,
       monteCarlo: monteCarloFor(r.id),
     })),
     activePlan.id,
     realDollars,
   );
-  const failed = results.filter((r) => r.error);
+  const failed = named.filter((r) => r.error);
   const baseFailed = failed.some((r) => r.id === activePlan.id);
 
   return (
     <section className="card compare-view">
-      <h2>Compare scenarios</h2>
+      <div className="card-head">
+        <h2>Compare scenarios</h2>
+        {/* The chart and table are both in these; worded as on the other
+            screens, since the switch is long scrolled past (#309). */}
+        <span className="card-note">
+          {realDollars ? "today's dollars · deflated" : "nominal dollars"}
+        </span>
+      </div>
       <p className="compare-hint">
         {baseFailed
           ? `${activePlan.name} is the base, but it can't be projected, so the others have nothing to be measured against.`
           : `${activePlan.name} is the base — other scenarios are shown relative to it.`}
-        {scenarios.length > MAX_COMPARE && ` Up to ${MAX_COMPARE} at a time.`}
+        {offered.length > MAX_COMPARE && ` Up to ${MAX_COMPARE} at a time.`}
       </p>
       {/* Every scenario compared here is a projection of the same household's
           balances (#110) — a record of what the numbers were computed from,
@@ -183,7 +213,7 @@ export function ComparisonView() {
         Balances as of {yearMonth(activePlan.sim_config.start)}
       </p>
       <div className="compare-picker">
-        {scenarios.map((s) => {
+        {offered.map((s) => {
           const checked = compared.includes(s.id);
           const isBase = s.id === activePlan.id;
           return (

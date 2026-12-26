@@ -238,11 +238,12 @@ bundled app so every image has the same frame. What the last retake did:
    follows the system theme, and every README image is light:
 
    ```bash
-   open --env "RETIREMENT_DATA_DIR=/tmp/retirement-demo" "$APP" --args -NSRequiresAquaSystemAppearance YES
+   open --env "RETIREMENT_DATA_DIR=/tmp/retirement-demo" "$APP" --args -NSRequiresAquaSystemAppearance YES -AppleShowScrollBars WhenScrolling
    ```
 
-   That flag reaches only this launch, through the argument domain; it
-   changes no setting.
+   The second flag hides the scroll bars a Mac with a mouse always shows, which
+   narrow every screen. Both reach only this launch, through the argument
+   domain; they change no setting.
 2. Confirm the demo household (the EXAMPLE badge, Alex and Jordan), that the
    rail is **expanded** (it stays as the last session left it), and keep the
    default 1280×800 window. Leave the dollar basis on **Nominal**.
@@ -280,11 +281,11 @@ What each image shows (Base plan unless it says otherwise):
 | `withdrawals.png` | *Retire at 55 on a bridge*: Inputs → Withdrawals, top |
 | `one-time-contribution.png` | *Sell the house at retirement*: Inputs → Accounts → Joint brokerage, scrolled to the "Car paid off" and "House sale" cards |
 | `update-balances.png` | *Sell the house at retirement*: Update balances |
-| `what-if.png` | What-if with Alex retires at −2y and Spending at 92% (click the slider tracks), then **Run** for the Monte Carlo columns |
-| `scenarios.png` | Scenarios with the default five compared, **Run**, scrolled to the table |
+| `what-if.png` | What-if with Alex retires at −2y and Spending at 92% (click the slider tracks), once the Monte Carlo columns have filled |
+| `scenarios.png` | Scenarios with the default five compared, once the Monte Carlo columns have filled, scrolled to the table |
 | `tax-figures.png` | Settings → **Edit figures…**, top of the editor; close with Escape, never Save |
 
 `update-balances.png` and the Plan screen's staleness notice both say how old
 the demo's January balances are ("8 months ago"), which changes with the
-month the image is taken. Monte Carlo runs above 5,000 paths are on demand,
+month the image is taken. Monte Carlo runs above 10,000 paths are on demand,
 so wait for the columns to fill before capturing.

@@ -8,7 +8,9 @@ import { AccountsSection } from "./AccountsSection";
 
 // Everything about an account is edited here: kind, statutory bucket,
 // owner, allocation, balance, the dated contributions going into it, and
-// any employer match. Contributions passed through the People pane for a
+// any employer match. What a change of type or owner does to the settings that
+// depend on the account is the engine's (`account_changes.rs`), and the store
+// asks for it (`accountChanges.test.ts`). Contributions passed through the People pane for a
 // while; dated entries brought them back to the account.
 
 const presets = {
@@ -134,22 +136,6 @@ describe("AccountsSection", () => {
     expect(currentAccount()?.plan_type).toBe("Plan457b");
   });
 
-  it("rewrites a federal-maximum entry when the account is retyped to an uncapped bucket", async () => {
-    render(<AccountsSection />);
-    await addAccount();
-    await userEvent.selectOptions(screen.getByLabelText("Type"), "roth_ira");
-    act(() => {
-      usePlanStore.getState().updatePlan((d) => {
-        d.accounts[0].contributions[0].rule = "FederalMaximum";
-      });
-    });
-
-    await userEvent.selectOptions(screen.getByLabelText("Type"), "taxable");
-    expect(currentAccount()?.contributions[0].rule).toEqual({
-      FlatAmount: { amount: 0, growth: "None" },
-    });
-  });
-
   it("starts a savings account on a fixed rate rather than a strategy", async () => {
     render(<AccountsSection />);
     await addAccount();
@@ -166,11 +152,6 @@ describe("AccountsSection", () => {
     expect(screen.getByLabelText<HTMLSelectElement>("Allocation").value).toBe(
       "FixedRate",
     );
-
-    // Leaving Savings keeps the rate: it is legal on any kind now, so
-    // silently replacing a rate the user typed would be the wrong move.
-    await userEvent.selectOptions(screen.getByLabelText("Type"), "taxable");
-    expect(currentAccount()?.allocation).toEqual({ FixedRate: expect.any(Number) });
   });
 
   it("offers all five strategies by name and rate", async () => {
@@ -384,6 +365,23 @@ describe("AccountsSection", () => {
     expect(within(mode).queryByRole("option", { name: "Federal maximum" })).toBeNull();
   });
 
+  it("names a stored federal maximum on an account that has none, and lets it go", async () => {
+    render(<AccountsSection />);
+    await addAccount();
+    act(() =>
+      usePlanStore.getState().updatePlan((d) => {
+        const account = d.accounts[d.accounts.length - 1];
+        account.plan_type = "None";
+        account.contributions[0].rule = "FederalMaximum";
+      }),
+    );
+    const mode = screen.getByLabelText("Contribution") as HTMLSelectElement;
+    expect(mode.selectedOptions[0].text).toBe("Federal maximum (this account has none)");
+    await userEvent.selectOptions(mode, "FlatAmount");
+    expect(currentAccount()?.contributions[0].rule).not.toBe("FederalMaximum");
+    expect(within(mode).queryByRole("option", { name: /Federal maximum/ })).toBeNull();
+  });
+
   it("adds a second contribution entry, dated in its own window", async () => {
     render(<AccountsSection />);
     await addAccount();
@@ -442,17 +440,6 @@ describe("AccountsSection", () => {
     expect(currentAccount()?.contributions).toHaveLength(0);
     expect(screen.getByText("Nothing goes into this account yet.")).toBeTruthy();
     expect(screen.getByRole("cell", { name: "—" })).toBeTruthy();
-  });
-
-  it("re-points retirement boundaries at the new owner when the account changes hands", async () => {
-    render(<AccountsSection />);
-    await addAccount();
-    await userEvent.selectOptions(screen.getByLabelText("Owner"), "p2");
-
-    expect(currentAccount()?.contributions[0].end).toEqual({ AtRetirement: "p2" });
-    expect(
-      screen.getByText("$0/yr from plan start until Partner retires (Jan 2045)"),
-    ).toBeTruthy();
   });
 
   it("summarises what is going in, in the table, for each mode and for several entries", async () => {
@@ -568,11 +555,6 @@ describe("AccountsSection", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Add match tier" }));
     expect(currentAccount()?.employer_match?.tiers).toHaveLength(2);
-
-    // Retyping away from an employer plan takes the match with it.
-    await userEvent.selectOptions(screen.getByLabelText("Type"), "roth_ira");
-    expect(currentAccount()?.employer_match).toBeNull();
-    expect(screen.queryByLabelText("Employer contributions")).toBeNull();
   });
 
   it("names the account the employer's money is paid into (#175)", async () => {
@@ -639,6 +621,68 @@ describe("AccountsSection", () => {
         (o) => o.text,
       ),
     ).toEqual(["Automatic (Roth 403(b))", "Roth 403(b)"]);
+  });
+
+  /** A plan whose one employer formula pays into `deposit_into`. */
+  function paysInto(deposit_into: string, other: Partial<Plan["accounts"][number]>) {
+    const employerPlan = {
+      owner: "p1",
+      kind: "TraditionalPreTax",
+      balance: 0,
+      cost_basis: null,
+      allocation: "Moderate",
+      plan_type: "EmployerPlan",
+      contributions: [],
+      one_time_contributions: [],
+      employer_match: null,
+      rule_of_55: false,
+    };
+    const employer_match = {
+      nonelective_percent: 0.05,
+      tiers: [],
+      destination: "PreTax",
+      deposit_into,
+    };
+    usePlanStore.setState((s) => {
+      const draft = structuredClone(s.plan) as Plan;
+      draft.accounts = [
+        { ...employerPlan, id: "current", name: "Current 401(k)", employer_match },
+        { ...employerPlan, id: "contract", name: "Employer contract", ...other },
+      ] as Plan["accounts"];
+      return { plan: draft };
+    });
+  }
+  const paidInto = () => screen.getByLabelText("Paid into") as HTMLSelectElement;
+
+  it("shows an account that can't take the employer's money as such, and lets it go (#227)", async () => {
+    paysInto("contract", { owner: "p2" });
+    render(<AccountsSection />);
+    expect(paidInto().selectedOptions[0]?.text).toBe(
+      "Employer contract (can't receive this money)",
+    );
+
+    await userEvent.selectOptions(paidInto(), "Automatic");
+    expect(currentAccount()?.employer_match?.deposit_into).toBeNull();
+    expect(paidInto().selectedOptions[0]?.text).toBe("Automatic (Current 401(k))");
+  });
+
+  it("says when the account the employer pays into is gone (#227)", () => {
+    paysInto("gone", {});
+    render(<AccountsSection />);
+    expect(paidInto().selectedOptions[0]?.text).toBe("An account that was removed");
+  });
+
+  it("lets employer contributions left on an account that can't have them be turned off (#227)", async () => {
+    paysInto("contract", {});
+    act(() => {
+      usePlanStore.getState().updatePlan((d) => {
+        d.accounts[0].plan_type = "Ira";
+      });
+    });
+    render(<AccountsSection />);
+    await userEvent.click(screen.getByLabelText("Employer contributions"));
+    expect(currentAccount()?.employer_match).toBeNull();
+    expect(screen.queryByLabelText("Employer contributions")).toBeNull();
   });
 
   it("takes an employer contribution that does not depend on a match", async () => {
@@ -749,26 +793,6 @@ describe("AccountsSection", () => {
     expect(currentAccount()?.one_time_contributions).toEqual([]);
   });
 
-  it("keeps a one-time contribution's date when the account changes hands", async () => {
-    render(<AccountsSection />);
-    await addAccount();
-    await userEvent.click(
-      screen.getByRole("button", { name: "Add one-time contribution" }),
-    );
-    await userEvent.selectOptions(
-      within(oneTimeCard()).getByLabelText("Lands"),
-      "Retirement:p1",
-    );
-
-    await userEvent.selectOptions(screen.getByLabelText("Owner"), "p2");
-    // The recurring entry is paid from its owner's paycheck and follows them;
-    // a sale at Solo's retirement does not move because the account did.
-    expect(currentAccount()?.contributions[0].end).toEqual({ AtRetirement: "p2" });
-    expect(currentAccount()?.one_time_contributions[0].date).toEqual({
-      AtRetirement: "p1",
-    });
-  });
-
   it("takes a Roth's contributions to date as its basis, and keeps them across Roth types", async () => {
     render(<AccountsSection />);
     await addAccount();
@@ -789,7 +813,7 @@ describe("AccountsSection", () => {
     expect(currentAccount()?.cost_basis).toBeNull();
   });
 
-  it("offers the Rule of 55 on an employer plan only, and clears it when the type changes", async () => {
+  it("offers the Rule of 55 on an employer plan only", async () => {
     render(<AccountsSection />);
     await addAccount();
     expect(screen.queryByRole("checkbox", { name: /Rule of 55/ })).toBeNull();
@@ -801,44 +825,7 @@ describe("AccountsSection", () => {
     expect(screen.getByText(/qualifies from Jan 2040/)).toBeInTheDocument();
 
     await userEvent.selectOptions(screen.getByLabelText("Type"), "traditional_ira");
-    expect(currentAccount()?.rule_of_55).toBe(false);
     expect(screen.queryByRole("checkbox", { name: /Rule of 55/ })).toBeNull();
-  });
-
-  it("drops a removed account from every withdrawal list", async () => {
-    render(<AccountsSection />);
-    await addAccount();
-    const id = currentAccount()?.id ?? "";
-    act(() => {
-      usePlanStore.setState((s) => {
-        const draft = structuredClone(s.plan) as Plan;
-        draft.assumptions.drawdown = {
-          Phased: [
-            {
-              id: "only",
-              name: "Only",
-              start: { Boundary: "PlanStart" },
-              rule: "Stack",
-              stack: [{ source: { Account: id }, floor: 0 }],
-            },
-          ],
-        };
-        return { plan: draft };
-      });
-    });
-    await userEvent.click(screen.getByRole("button", { name: "Remove account" }));
-    const drawdown = usePlanStore.getState().plan?.assumptions.drawdown;
-    expect(drawdown).toEqual({
-      Phased: [
-        {
-          id: "only",
-          name: "Only",
-          start: { Boundary: "PlanStart" },
-          rule: "Stack",
-          stack: [],
-        },
-      ],
-    });
   });
 
   it("removes the selected account and clears the editor", async () => {

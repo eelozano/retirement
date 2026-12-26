@@ -4,6 +4,7 @@ import {
   retirementSpendingIsModelled,
 } from "../../lib/currentSpending";
 import { currency } from "../../lib/format";
+import { newStream } from "../../lib/newStream";
 import { usePlanStore } from "../../store/planStore";
 import { InfoTooltip } from "./fields";
 import { StreamCard } from "./StreamCard";
@@ -45,34 +46,31 @@ export function SpendingSection() {
 
   const seedRetirementSpending = (retireeId: string) =>
     updatePlan((d) => {
-      d.streams.push({
-        id: `stream-${Date.now()}`,
-        name: "Retirement spending",
-        owner: null,
-        direction: "Expense",
-        annual_amount: seedAmount,
-        start: { AtRetirement: retireeId },
-        end: "PlanEnd",
-        growth: "Inflation",
-        survivor_percentage: null,
-        kind: "General",
-      });
+      d.streams.push(
+        newStream({
+          id: `stream-${Date.now()}`,
+          name: "Retirement spending",
+          owner: null,
+          direction: "Expense",
+          annual_amount: seedAmount,
+          start: { AtRetirement: retireeId },
+          end: "PlanEnd",
+        }),
+      );
     });
 
   const addExpense = () =>
     updatePlan((d) => {
-      d.streams.push({
-        id: `stream-${Date.now()}`,
-        name: "New expense",
-        owner: null,
-        direction: "Expense",
-        annual_amount: 0,
-        start: "PlanStart",
-        end: "PlanEnd",
-        growth: "Inflation",
-        survivor_percentage: null,
-        kind: "General",
-      });
+      d.streams.push(
+        newStream({
+          id: `stream-${Date.now()}`,
+          name: "New expense",
+          owner: null,
+          direction: "Expense",
+          start: "PlanStart",
+          end: "PlanEnd",
+        }),
+      );
     });
 
   return (

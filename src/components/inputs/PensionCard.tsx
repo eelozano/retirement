@@ -1,5 +1,7 @@
+import { applyLifespan, colaRate, lifespanOf, lifespanOptions } from "../../lib/pension";
+import { boundaryOptions } from "../../lib/streamBoundary";
 import type { Plan } from "../../types/generated/Plan";
-import { BoundaryDetail } from "./BoundaryDetail";
+import { BoundaryField } from "./BoundaryField";
 import {
   CheckboxField,
   NumberField,
@@ -7,20 +9,7 @@ import {
   SelectField,
   TextField,
 } from "./fields";
-import {
-  applyLifespan,
-  colaRate,
-  lifespanOf,
-  lifespanOptions,
-  monthlyBenefit,
-} from "./pension";
 import type { UpdatePlan } from "./shared";
-import {
-  boundaryDateHint,
-  boundaryOptions,
-  boundaryToChoice,
-  choiceToBoundary,
-} from "./streamBoundary";
 
 /**
  * A `CashFlowStream` of `kind: "Pension"`, asked the way a pension
@@ -53,31 +42,24 @@ export function PensionCard(props: {
       <NumberField
         label="Monthly benefit ($)"
         hint="The check at its first payment, as your pension statement quotes it."
-        value={monthlyBenefit(stream)}
+        value={stream.annual_amount}
+        monthly
         step={50}
-        onChange={(monthly) =>
+        onChange={(annual) =>
           updatePlan((d) => {
-            d.streams[i].annual_amount = monthly * 12;
+            d.streams[i].annual_amount = annual;
           })
         }
       />
-      <SelectField
+      <BoundaryField
+        plan={plan}
         label="Starts"
-        value={boundaryToChoice(stream.start)}
-        options={boundaryOptions(plan, "start")}
-        tooltip={boundaryDateHint(stream.start, plan)}
-        onChange={(choice) =>
-          updatePlan((d) => {
-            d.streams[i].start = choiceToBoundary(choice, d.streams[i].start);
-          })
-        }
-      />
-      <BoundaryDetail
-        label="Start"
+        detailLabel="Start"
         boundary={stream.start}
-        onChange={(boundary) =>
+        options={boundaryOptions(plan, "start")}
+        onChange={(change) =>
           updatePlan((d) => {
-            d.streams[i].start = boundary;
+            d.streams[i].start = change(d.streams[i].start);
           })
         }
       />
@@ -101,6 +83,14 @@ export function PensionCard(props: {
               d.streams[i].growth = { Fixed: rate };
             })
           }
+          // "Follows inflation" shows as a rate here, and isn't one.
+          remember={() => {
+            const { growth } = stream;
+            return () =>
+              updatePlan((d) => {
+                d.streams[i].growth = growth;
+              });
+          }}
         />
       )}
       <SelectField
@@ -116,7 +106,7 @@ export function PensionCard(props: {
       {lifespan === "Joint" && stream.survivor_percentage !== null && (
         <PercentField
           label="Survivor share"
-          hint="The full check stops when this pension's owner dies; this share of it continues for the survivor."
+          hint="When this pension's owner dies, this share continues for the survivor. If they die before the Starts date, it begins on that date. If your plan would pay the survivor sooner, set Starts to the survivor's first check, in a scenario where the owner dies first."
           rate={stream.survivor_percentage}
           minPercent={0}
           maxPercent={100}

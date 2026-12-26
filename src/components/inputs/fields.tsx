@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { percentToRate, perMonth, rateToPercent } from "../../lib/format";
 import type { YearMonth } from "../../types/generated/YearMonth";
 
@@ -11,8 +11,14 @@ import type { YearMonth } from "../../types/generated/YearMonth";
 // to NaN, so nothing commits and React restores the DOM), and clamping a
 // half-typed number rewrites the box mid-keystroke, so typing "95" into a
 // min=50 field lands as "9595". Buffering also keeps a partial value like
-// "2." intact long enough to finish typing "2.5", and guarantees the engine
-// never receives a half-typed number.
+// "2." intact long enough to finish typing "2.5".
+//
+// Two rules keep the stored figure what somebody meant by it. Only typing
+// changes it: the box shows less than is stored (two decimals of a percent, a
+// month of a year to the cent), so writing it back on leaving moved numbers
+// nobody touched (#253). And while the box holds nothing that can be taken —
+// empty, half a year, a decimal of an age — the figure from before the edit is
+// back upstream at once, so quitting or switching from there keeps it (#254).
 
 /**
  * Local edit buffer for a text-backed control.
@@ -32,28 +38,82 @@ function useEditBuffer(canonical: string) {
   return { text, setText, editing, setEditing };
 }
 
+/** A figure typed in another unit than it is stored in. */
+interface Unit {
+  /** The figure as the box shows it, or `NaN` when there is none. */
+  show: (stored: number) => number;
+  read: (typed: number) => number;
+}
+
+const AS_STORED: Unit = { show: (n) => n, read: (n) => n };
+/** Stored as a rate, typed as a percent. */
+const PERCENT: Unit = {
+  show: (rate) => Number.parseFloat(rateToPercent(rate)),
+  read: percentToRate,
+};
+/** Stored per year, typed per month. */
+const MONTHLY: Unit = { show: perMonth, read: (month) => month * 12 };
+
+/** Called as an edit begins, for a field whose `onChange` cannot undo itself:
+ * returns what does. */
+type Remember = () => () => void;
+
+/** Whole numbers only; a year is also refused, not limited, outside its range,
+ * since "204" is not 1900. */
+type Accepts = "whole" | "year";
+
 /** Shared numeric input body: commit when valid, clamp once on blur. */
 function BufferedNumberInput(props: {
   /** Ties the wrapping <label> to this input via htmlFor. */
   id?: string;
   ariaLabel: string;
-  canonical: string;
+  /** The stored figure, which is what an abandoned edit goes back to. */
+  value: number;
+  unit?: Unit;
+  /** In the unit typed. */
   min: number;
   max?: number;
   step: number;
-  /** Commit a parsed, in-range number upstream. */
-  onCommit: (value: number) => void;
+  accepts?: Accepts;
+  /** Store a figure. Called only for something typed. */
+  onChange: (value: number) => void;
+  remember?: Remember;
 }) {
-  const { min, max } = props;
-  const buffer = useEditBuffer(props.canonical);
+  const { min, max, accepts, unit = AS_STORED } = props;
+  const shown = unit.show(props.value);
+  const buffer = useEditBuffer(Number.isFinite(shown) ? String(shown) : "");
+  // From the first keystroke until the field is left.
+  const edit = useRef<{ before: number; undo?: () => void; wrote: boolean } | null>(null);
 
+  /** The number typed, or null when the text is not one this field takes. */
+  const parse = (text: string) => {
+    const n = text.trim() === "" ? Number.NaN : Number(text);
+    if (!Number.isFinite(n)) return null;
+    return accepts && !Number.isInteger(n) ? null : n;
+  };
   const inRange = (n: number) => n >= min && (max === undefined || n <= max);
+
+  const write = (typed: number) => {
+    if (!edit.current) return;
+    const { before } = edit.current;
+    // The figure that was shown, typed again, is the one stored and not its
+    // rounding.
+    props.onChange(typed === unit.show(before) ? before : unit.read(typed));
+    edit.current.wrote = true;
+  };
+
+  const putBack = () => {
+    if (!edit.current?.wrote) return;
+    if (edit.current.undo) edit.current.undo();
+    else props.onChange(edit.current.before);
+    edit.current.wrote = false;
+  };
 
   return (
     <input
       id={props.id}
       type="number"
-      inputMode="decimal"
+      inputMode={accepts ? "numeric" : "decimal"}
       aria-label={props.ariaLabel}
       value={buffer.text}
       step={props.step}
@@ -64,23 +124,24 @@ function BufferedNumberInput(props: {
         const next = e.currentTarget.value;
         buffer.setEditing(true);
         buffer.setText(next);
-        // Only in-range values reach the store. Anything partial ("", "-",
-        // "2.", or a number still below min) stays local until blur.
-        const parsed = Number(next);
-        if (next.trim() !== "" && Number.isFinite(parsed) && inRange(parsed)) {
-          props.onCommit(parsed);
-        }
+        edit.current ??= {
+          before: props.value,
+          undo: props.remember?.(),
+          wrote: false,
+        };
+        const typed = parse(next);
+        if (typed !== null && inRange(typed)) write(typed);
+        else putBack();
       }}
       onBlur={() => {
         buffer.setEditing(false);
-        const parsed = Number(buffer.text);
-        if (buffer.text.trim() === "" || !Number.isFinite(parsed)) {
-          buffer.setText(props.canonical);
-          return;
+        // A number out of range is limited now rather than mid-keystroke.
+        // Everything else was settled as it was typed.
+        const typed = parse(buffer.text);
+        if (typed !== null && !inRange(typed) && accepts !== "year") {
+          write(Math.min(max ?? Infinity, Math.max(min, typed)));
         }
-        const clamped = Math.min(max ?? Infinity, Math.max(min, parsed));
-        buffer.setText(String(clamped));
-        props.onCommit(clamped);
+        edit.current = null;
       }}
     />
   );
@@ -96,14 +157,16 @@ export function AmountInput(props: {
   value: number;
   onChange: (value: number) => void;
   step?: number;
+  remember?: Remember;
 }) {
   return (
     <BufferedNumberInput
       ariaLabel={props.ariaLabel}
-      canonical={String(props.value)}
+      value={props.value}
       min={0}
       step={props.step ?? 1000}
-      onCommit={props.onChange}
+      onChange={props.onChange}
+      remember={props.remember}
     />
   );
 }
@@ -148,6 +211,10 @@ export function NumberField(props: {
   step?: number;
   min?: number;
   max?: number;
+  accepts?: Accepts;
+  /** `value` is a yearly figure, typed here per month. */
+  monthly?: boolean;
+  remember?: Remember;
   hint?: string;
   /** A fact shown on hover/focus of an "i" badge next to the label, rather
    * than as a permanent line under the control — see `InfoTooltip`. */
@@ -163,11 +230,14 @@ export function NumberField(props: {
       <BufferedNumberInput
         id={id}
         ariaLabel={props.label}
-        canonical={String(props.value)}
+        value={props.value}
+        unit={props.monthly ? MONTHLY : AS_STORED}
         min={props.min ?? 0}
         max={props.max}
+        accepts={props.accepts}
         step={props.step ?? 1000}
-        onCommit={props.onChange}
+        onChange={props.onChange}
+        remember={props.remember}
       />
       {props.hint && <small className="field-hint">{props.hint}</small>}
     </label>
@@ -201,8 +271,6 @@ export function AmountField(props: {
   const step = props.step ?? 1000;
   const monthly = unit === "month";
 
-  const displayed = monthly ? perMonth(props.value) : props.value;
-
   return (
     <label
       className={props.hint ? "field field-amount field-with-hint" : "field field-amount"}
@@ -216,11 +284,12 @@ export function AmountField(props: {
         <BufferedNumberInput
           id={id}
           ariaLabel={props.label}
-          canonical={String(displayed)}
+          value={props.value}
+          unit={monthly ? MONTHLY : AS_STORED}
           min={monthly ? min / 12 : min}
           max={props.max === undefined ? undefined : monthly ? props.max / 12 : props.max}
           step={monthly ? step / 12 : step}
-          onCommit={(typed) => props.onChange(monthly ? typed * 12 : typed)}
+          onChange={props.onChange}
         />
         <select
           aria-label={`${props.label} unit`}
@@ -248,6 +317,7 @@ export function PercentField(props: {
   /** A fact shown on hover/focus of an "i" badge next to the label, rather
    * than as a permanent line under the control — see `InfoTooltip`. */
   tooltip?: string;
+  remember?: Remember;
 }) {
   const label = `${props.label} (%)`;
   const id = useId();
@@ -260,11 +330,13 @@ export function PercentField(props: {
       <BufferedNumberInput
         id={id}
         ariaLabel={label}
-        canonical={rateToPercent(props.rate)}
+        value={props.rate}
+        unit={PERCENT}
         min={props.minPercent ?? -25}
         max={props.maxPercent}
         step={0.1}
-        onCommit={(percent) => props.onChange(percentToRate(percent))}
+        onChange={props.onChange}
+        remember={props.remember}
       />
       {props.hint && <small className="field-hint">{props.hint}</small>}
     </label>
@@ -364,11 +436,12 @@ export function YearMonthField(props: {
         </select>
         <BufferedNumberInput
           ariaLabel={`${props.label} year`}
-          canonical={String(year)}
+          value={year}
           min={props.minYear ?? 1900}
           max={props.maxYear ?? 2200}
           step={1}
-          onCommit={(nextYear) => props.onChange({ year: Math.round(nextYear), month })}
+          accepts="year"
+          onChange={(nextYear) => props.onChange({ year: nextYear, month })}
         />
       </span>
       {props.hint && <small className="field-hint">{props.hint}</small>}
@@ -410,12 +483,17 @@ export function SelectField<T extends string>(props: {
   label: string;
   value: T;
   options: readonly { value: T; label: string }[];
+  /** What to call a stored value that is none of `options`. A `<select>`
+   * would show its first option for one, and picking the option already shown
+   * does nothing (#227). */
+  otherLabel?: string;
   onChange: (value: T) => void;
   hint?: string;
   /** A fact shown on hover/focus of an "i" badge next to the label, rather
    * than as a permanent line under the control — see `InfoTooltip`. */
   tooltip?: string;
 }) {
+  const offered = props.options.some((o) => o.value === props.value);
   return (
     <label className={props.hint ? "field field-with-hint" : "field"}>
       <span>
@@ -430,6 +508,9 @@ export function SelectField<T extends string>(props: {
         value={props.value}
         onChange={(e) => props.onChange(e.currentTarget.value as T)}
       >
+        {!offered && (
+          <option value={props.value}>{props.otherLabel ?? "No longer valid"}</option>
+        )}
         {props.options.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}

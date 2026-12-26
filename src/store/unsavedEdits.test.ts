@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import demoBaseJson from "../../fixtures/demo/screens/demo-base.json";
-import { planSummary } from "../test/fixtures";
+import { NO_EFFECTS, planSummary } from "../test/fixtures";
 import type { Household } from "../types/generated/Household";
 import type { Plan } from "../types/generated/Plan";
 import type { Presets } from "../types/generated/Presets";
@@ -82,10 +82,11 @@ beforeEach(async () => {
     calls.push(`save ${plan.id}`);
     if (invalid(plan)) throw REFUSED;
     disk.set(plan.id, plan);
+    return NO_EFFECTS;
   });
-  vi.mocked(api.duplicatePlan).mockImplementation(async (id, name) => {
+  vi.mocked(api.duplicatePlan).mockImplementation(async (id, name, changes) => {
     calls.push(`duplicate ${id}`);
-    const copy = { ...onDisk(id), id: "copy", name };
+    const copy = { ...(changes ?? onDisk(id)), id: "copy", name };
     disk.set("copy", copy);
     return copy;
   });
@@ -133,6 +134,9 @@ beforeEach(async () => {
   vi.mocked(api.setActivePlan).mockResolvedValue(undefined);
   vi.mocked(api.runProjection).mockResolvedValue(demo.projection);
   vi.mocked(api.runMonteCarlos).mockResolvedValue(null);
+  // Called only if a run is still going when it is stopped, so only on a
+  // slow machine.
+  vi.mocked(api.cancelMonteCarlo).mockResolvedValue(undefined);
   vi.mocked(api.getPresets).mockResolvedValue({} as Presets);
   vi.mocked(api.getMonteCarloPaths).mockResolvedValue(1000);
   vi.mocked(api.getMonteCarloLimits).mockResolvedValue({
@@ -178,7 +182,8 @@ const leaving: {
       store().promoteToScenario("What if", (draft) => {
         draft.assumptions.plan_end_age = 99;
       }),
-    does: "duplicate base",
+    // What it writes starts from this read, so it must follow the save.
+    does: "load base",
     opens: "What if",
   },
   {
@@ -325,6 +330,7 @@ describe.each(leaving)("$name", ({ run, does, opens }) => {
     setInflation(9);
     const failing = {
       "load other": api.loadPlanNamed,
+      "load base": api.loadPlanNamed,
       "duplicate base": api.duplicatePlan,
       "refresh base": api.refreshHousehold,
       "restore base": api.restoreSnapshot,
@@ -343,6 +349,52 @@ describe.each(leaving)("$name", ({ run, does, opens }) => {
     expect(store().plan?.assumptions.inflation).toBe(9);
     expect(store().saveState).toBe("failed");
     expect(store().projecting).toBe(false);
+  });
+});
+
+describe("a What-if that can't be written (#248)", () => {
+  const promote = () =>
+    store().promoteToScenario("What if", (draft) => {
+      draft.assumptions.plan_end_age = 99;
+    });
+
+  /** The next write of a new scenario is refused when told to be. */
+  function refuseWrite() {
+    let refuse = () => {};
+    vi.mocked(api.duplicatePlan).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          refuse = () => reject("the disk is full");
+        }),
+    );
+    return () => refuse();
+  }
+
+  it("saves the waiting edit, and adds nothing", async () => {
+    const refuse = refuseWrite();
+    setInflation(0.05);
+    const done = promote();
+    await settle();
+    refuse();
+    await done;
+    await settle();
+
+    expect([...disk.keys()]).toEqual(["base", "other"]);
+    expect(onDisk("base").assumptions.inflation).toBe(0.05);
+    expect(store().plan?.id).toBe("base");
+    expect(store()).toMatchObject({ error: "the disk is full", saveState: "saved" });
+  });
+
+  it("doesn't hold up a switch asked for meanwhile", async () => {
+    const refuse = refuseWrite();
+    const done = promote();
+    await settle();
+    const switched = store().switchScenario("other");
+    refuse();
+    await Promise.all([done, switched]);
+
+    expect([...disk.keys()]).toEqual(["base", "other"]);
+    expect(store().plan?.id).toBe("other");
   });
 });
 
@@ -539,13 +591,12 @@ describe("an action asked for while another is running", () => {
   });
 
   // Each of these carries something worked out from the scenario that was
-  // open: its id, its balances, its knobs, its list of snapshots.
-  it.each([
-    ...leaving.filter(({ name }) =>
+  // open: its id, its balances, its knobs.
+  it.each(
+    leaving.filter(({ name }) =>
       ["duplicating", "saving a What-if", "updating balances"].includes(name),
     ),
-    ...leaving.filter(({ name }) => name === "restoring a snapshot"),
-  ])("is refused when $name and another scenario has opened", async ({ run, does }) => {
+  )("is refused when $name and another scenario has opened", async ({ run, does }) => {
     const release = hold(api.loadPlanNamed);
     const first = store().switchScenario("other");
     const second = run();
@@ -565,6 +616,26 @@ describe("an action asked for while another is running", () => {
     await run();
     expect(calls[1]).toBe(does.replace("base", "other"));
     expect(store().error).toBeNull();
+  });
+
+  // Its list of snapshots was that scenario's too. Settings, which asked, is
+  // told rather than the banner behind it (#281).
+  it("refuses a restore when another scenario has opened", async () => {
+    const restore = () => store().restoreSnapshot("2026-09-01T10-00-00-000Z");
+    const release = hold(api.loadPlanNamed);
+    const first = store().switchScenario("other");
+    const second = expect(restore()).rejects.toMatch(/Another scenario opened/);
+    await settle();
+    release();
+    await Promise.all([first, second]);
+    await settle();
+
+    expect(calls).toEqual(["load other"]);
+    expect(store().plan?.id).toBe("other");
+    expect(store().error).toBeNull();
+
+    await restore();
+    expect(calls[1]).toBe("restore other");
   });
 
   it("goes ahead when the same scenario is still open", async () => {
@@ -695,6 +766,7 @@ describe("quitting", () => {
     vi.mocked(api.savePlan).mockImplementation(async (plan) => {
       await gate;
       await real?.(plan);
+      return NO_EFFECTS;
     });
     return () => release();
   }
