@@ -579,7 +579,6 @@ The review issues still open in v1.7, and where this plan meets them.
 | Where | Issues |
 |---|---|
 | A test here runs into it | #262 |
-| Nothing to test by hand yet | #236, #269 |
 
 ## Not covered
 
