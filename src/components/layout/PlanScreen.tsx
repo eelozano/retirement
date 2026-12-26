@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { currencyCompact, yearMonth } from "../../lib/format";
+import { partialYear, wholeFigureYear, yearLabel } from "../../lib/partialYear";
 import { depletionYear as computeDepletionYear, yearInside } from "../../lib/projection";
 import { readableWarnings } from "../../lib/warnings";
 import { usePlanStore } from "../../store/planStore";
@@ -98,7 +99,8 @@ export function PlanScreen(props: {
   // Three real numbers on the entry card, so the inversion is legible before
   // anyone clicks through.
   const flows = cashFlowRows(projection, realDollars);
-  const firstFlow = flows[0];
+  // A part year's income and outflow would read as a year's (#262).
+  const firstFlow = flows.find((f) => !partialYear(plan, f.year)) ?? flows[0];
   const summary = cashFlowSummary(flows);
   const atCrossover = flows.find((f) => f.year === summary.crossoverYear);
   // Withdrawals that never overtake income still happen, so the third number
@@ -107,10 +109,13 @@ export function PlanScreen(props: {
   const runsOut =
     depletionYear !== null ? `Runs out of money in ${depletionYear}.` : null;
   const drawn = atCrossover
-    ? { label: `Withdrawals ${atCrossover.year}`, value: atCrossover.withdrawals }
+    ? {
+        label: `Withdrawals ${wholeFigureYear(plan, atCrossover.year)}`,
+        value: atCrossover.withdrawals,
+      }
     : summary.peakWithdrawalYear !== null
       ? {
-          label: `Largest withdrawal ${summary.peakWithdrawalYear}`,
+          label: `Largest withdrawal ${wholeFigureYear(plan, summary.peakWithdrawalYear)}`,
           value: summary.peakWithdrawal,
           note:
             runsOut ??
@@ -121,12 +126,12 @@ export function PlanScreen(props: {
       : { label: "Withdrawals", value: 0, note: runsOut };
   const cashPeek = [
     {
-      label: `Income ${firstFlow?.year ?? ""}`,
+      label: `Income ${firstFlow ? yearLabel(plan, firstFlow.year) : ""}`,
       value: firstFlow?.income ?? 0,
       color: "var(--series-2)",
     },
     {
-      label: `Outflow ${firstFlow?.year ?? ""}`,
+      label: `Outflow ${firstFlow ? yearLabel(plan, firstFlow.year) : ""}`,
       // Everything the year details list as money out.
       value: Math.abs(
         (firstFlow?.expenses ?? 0) +
@@ -293,6 +298,7 @@ export function PlanScreen(props: {
               result={monteCarlo}
               depletionYear={depletionYear}
               stale={monteCarloStale}
+              alreadyRetired={metrics.alreadyRetired}
             />
 
             <section className="milestones" aria-label="Milestones">
@@ -300,7 +306,7 @@ export function PlanScreen(props: {
                 <div className="tile" key={m.key}>
                   <span className="tile-label">{m.label}</span>
                   <div className={`tile-metric ${m.critical ? "stat-critical" : ""}`}>
-                    {m.value !== null ? currencyCompact(m.value) : "—"}
+                    {m.text ?? (m.value !== null ? currencyCompact(m.value) : "—")}
                   </div>
                   <div className="tile-sub">{m.sub}</div>
                 </div>
@@ -344,7 +350,7 @@ export function PlanScreen(props: {
               </svg>
             </button>
 
-            <DataTable rows={rows} series={series} />
+            <DataTable plan={plan} rows={rows} series={series} />
           </>
         )}
       </div>

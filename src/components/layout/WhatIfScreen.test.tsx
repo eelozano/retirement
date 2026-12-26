@@ -458,4 +458,63 @@ describe("the run control", () => {
 
     expect(api.runMonteCarlos).toHaveBeenCalledTimes(1);
   });
+
+  it("turns Run into Cancel on the same button, which keeps the keyboard", async () => {
+    vi.mocked(api.runMonteCarlos).mockReturnValue(new Promise(() => {}));
+    usePlanStore.setState({ monteCarloPaths: 50_000 });
+    render(<WhatIfScreen />);
+    drag("Spending", 0.9);
+    await settle();
+    expect(screen.getByText("50,000 paths a side.")).toBeInTheDocument();
+
+    const run = screen.getByRole("button", { name: "Run" });
+    run.focus();
+    fireEvent.click(run);
+    await settle();
+
+    expect(screen.getByRole("progressbar")).toHaveTextContent("0 of 100,000 paths");
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toBe(run);
+    expect(cancel).toHaveFocus();
+
+    fireEvent.click(cancel);
+    expect(api.cancelMonteCarlo).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a slider a contribution limits (#310)", () => {
+  const withContributionEnding = (year: number) =>
+    ({
+      ...plan,
+      accounts: [
+        {
+          id: "a1",
+          owner: "p1",
+          name: "Alex 401(k)",
+          plan_type: "EmployerPlan",
+          contributions: [
+            { id: "c1", start: "PlanStart", end: { Date: { year, month: 1 } } },
+          ],
+        },
+      ],
+    }) as unknown as Plan;
+
+  it("says why beside the slider, and describes the slider with it", async () => {
+    usePlanStore.setState({ plan: withContributionEnding(2038) });
+    render(<WhatIfScreen />);
+    await settle();
+
+    expect(screen.getByLabelText("Alex retires")).toHaveAccessibleDescription(
+      "A contribution to Alex 401(k) ends in Jan 2038, so Alex can't retire before then here. Change it in Inputs.",
+    );
+  });
+
+  it("says nothing when only the ordinary range does", async () => {
+    usePlanStore.setState({ plan: withContributionEnding(2020) });
+    render(<WhatIfScreen />);
+    await settle();
+
+    expect(screen.getByLabelText("Alex retires")).not.toHaveAccessibleDescription();
+    expect(screen.queryByText(/A contribution to/)).not.toBeInTheDocument();
+  });
 });

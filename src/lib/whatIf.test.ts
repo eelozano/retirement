@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Household } from "../types/generated/Household";
 import type { Plan } from "../types/generated/Plan";
+import type { StreamBoundary } from "../types/generated/StreamBoundary";
 import {
   applyOverrides,
   BASELINE,
@@ -8,6 +9,7 @@ import {
   isBaseline,
   lifeExpectancyShiftBounds,
   overrideLabels,
+  retirementLimitNotes,
   retirementShiftBounds,
   savedSsPayable,
   ssCutYear,
@@ -376,6 +378,98 @@ describe("retirementShiftBounds", () => {
 
   it("is inert for a person who is not on the plan", () => {
     expect(retirementShiftBounds(plan, "nobody")).toEqual({ min: 0, max: 0 });
+  });
+});
+
+describe("retirementLimitNotes (#310)", () => {
+  const notes = (p: Plan, id: string) =>
+    retirementLimitNotes(p, id, retirementShiftBounds(p, id));
+
+  /** The plan with Alex's 403(b) contribution ending at `end` instead. */
+  const alexEnding = (end: StreamBoundary) => {
+    const edited = structuredClone(plan);
+    edited.accounts[0]!.contributions[0]!.end = end;
+    return edited;
+  };
+
+  /** Sam's account as an employer plan whose contribution ends when Alex
+   * retires, so Alex cannot be moved past Sam. */
+  const samTiedToAlex = () => {
+    const edited = structuredClone(plan);
+    edited.accounts[1]!.name = "Sam 401(k)";
+    edited.accounts[1]!.plan_type = "EmployerPlan";
+    edited.accounts[1]!.contributions[0]!.end = { AtRetirement: "p1" };
+    return edited;
+  };
+
+  it("names the person and the account that stop an earlier retirement", () => {
+    expect(notes(alexEnding({ Date: { year: 2036, month: 6 } }), "p1")).toEqual([
+      "A contribution to 403(b) ends in Jun 2036, so Alex can't retire before then here. Change it in Inputs.",
+    ]);
+  });
+
+  it("gives the month an end at an age falls in", () => {
+    expect(notes(alexEnding({ AtAge: ["p1", 53] }), "p1")[0]).toContain(
+      "ends in Aug 2036",
+    );
+  });
+
+  it("says whose retirement ends it, as saved, when another person's does", () => {
+    const edited = alexEnding({ AtRetirement: "p2" });
+    edited.people[1]!.retirement = { year: 2036, month: 6 };
+    expect(notes(edited, "p1")).toEqual([
+      "A contribution to 403(b) ends when Sam retires (Jun 2036 as saved), so Alex can't retire before then here. Change it in Inputs.",
+    ]);
+  });
+
+  it("names the person and the account that stop a later retirement", () => {
+    expect(notes(samTiedToAlex(), "p1")).toEqual([
+      "Alex can't retire after Sam here (Jun 2042 as saved), because a contribution to Sam 401(k) runs until Alex retires. Change it in Inputs.",
+    ]);
+  });
+
+  it("calls an account with no name what Inputs does, at either end", () => {
+    const edited = samTiedToAlex();
+    edited.accounts[0]!.contributions[0]!.end = { Date: { year: 2036, month: 6 } };
+    edited.accounts[0]!.name = "";
+    edited.accounts[1]!.name = "  ";
+    const found = notes(edited, "p1");
+    expect(found[0]).toContain("A contribution to Untitled account ends in Jun 2036");
+    expect(found[1]).toContain("a contribution to Untitled account runs until");
+  });
+
+  it("says both when contributions stop each end", () => {
+    const edited = samTiedToAlex();
+    edited.accounts[0]!.contributions[0]!.end = { Date: { year: 2036, month: 6 } };
+    expect(notes(edited, "p1")).toHaveLength(2);
+  });
+
+  it("names the contribution that stops it soonest", () => {
+    const edited = alexEnding({ Date: { year: 2030, month: 1 } });
+    edited.accounts.push({
+      ...structuredClone(edited.accounts[0]!),
+      id: "a3",
+      name: "457(b)",
+      plan_type: "Plan457b",
+    });
+    edited.accounts[2]!.contributions[0]!.end = { Date: { year: 2036, month: 6 } };
+    const found = notes(edited, "p1");
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("457(b)");
+  });
+
+  it("says nothing when only the ordinary range limits the slider", () => {
+    expect(notes(plan, "p1")).toEqual([]);
+    expect(notes(plan, "p2")).toEqual([]);
+    // Ten years or more before retirement: no tighter than the range itself.
+    expect(notes(alexEnding({ Date: { year: 2028, month: 12 } }), "p1")).toEqual([]);
+    expect(notes(alexEnding({ Date: { year: 2020, month: 1 } }), "p1")).toEqual([]);
+  });
+
+  it("says nothing when a birth date is what stops it", () => {
+    const infant = structuredClone(plan);
+    infant.people[0]!.birth = { year: 2030, month: 1 };
+    expect(notes(infant, "p1")).toEqual([]);
   });
 });
 

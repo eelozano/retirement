@@ -10,10 +10,13 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { stillToRetire } from "../../lib/currentSpending";
 import { growthLabel } from "../../lib/deflate";
 import { currency, currencyCompact, unsignedZero } from "../../lib/format";
+import { wholeFigureYear } from "../../lib/partialYear";
 import type { Plan } from "../../types/generated/Plan";
 import type { GrowthRow } from "./growthData";
+import { PartialYearsNote } from "./PartialYearsNote";
 
 // Two panels, one shared year axis: what went in and what grew *this* year as
 // paired bars above, the running totals of both as lines below.
@@ -55,11 +58,12 @@ const rowsShown = (realDollars: boolean) =>
     { key: "totalGrowth", label: "Total growth", color: GROWTH },
   ] as const;
 
-function GrowthTooltip(props: {
+export function GrowthTooltip(props: {
   active?: boolean;
   label?: string | number;
   payload?: { payload?: GrowthRow }[];
   realDollars: boolean;
+  plan: Plan;
   /**
    * Whether this panel is the one under the pointer. `syncId` shares the
    * hovered year between the two charts, which is the point — but it shares
@@ -71,7 +75,7 @@ function GrowthTooltip(props: {
   if (!props.active || !props.hovered || !row) return null;
   return (
     <div className="chart-tooltip">
-      <div className="chart-tooltip-label">{props.label}</div>
+      <div className="chart-tooltip-label">{wholeFigureYear(props.plan, row.year)}</div>
       {rowsShown(props.realDollars).map((s) => (
         <div className="chart-tooltip-row" key={s.key}>
           <span className="line-key" style={{ background: s.color }} />
@@ -95,7 +99,7 @@ function GrowthTooltip(props: {
 
 /** Dashed year markers, drawn on both panels so a year reads straight down. */
 function retirementLines(plan: Plan, labelled: boolean) {
-  return plan.people.map((person, i) => (
+  return stillToRetire(plan).map((person, i) => (
     <ReferenceLine
       key={person.id}
       x={person.retirement.year}
@@ -168,6 +172,7 @@ export function GrowthChart(props: {
                 <GrowthTooltip
                   hovered={hovered === "years"}
                   realDollars={props.realDollars}
+                  plan={props.plan}
                 />
               }
               cursor={{ fill: "var(--surface-3)", opacity: 0.6 }}
@@ -205,6 +210,7 @@ export function GrowthChart(props: {
                 <GrowthTooltip
                   hovered={hovered === "totals"}
                   realDollars={props.realDollars}
+                  plan={props.plan}
                 />
               }
               cursor={{ stroke: "var(--axis)", strokeWidth: 1 }}
@@ -242,6 +248,7 @@ export function GrowthChart(props: {
           </ComposedChart>
         </ResponsiveContainer>
       </div>
+      <PartialYearsNote plan={props.plan} />
     </div>
   );
 }

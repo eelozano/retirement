@@ -498,7 +498,8 @@ there — it just doesn't bundle an installer.
   volatility, inflation, life expectancy and a Social Security cut, projected
   and Monte Carlo'd against the saved plan on the same paths, so the difference
   is the change and not the draw. Inflation moves Social Security's
-  cost-of-living rate with it. The sliders stay as you left them while you look
+  cost-of-living rate with it. A retirement slider that can't go earlier names
+  the contribution stopping it. The sliders stay as you left them while you look
   at other screens. Nothing touches the plan on disk until you save the
   hypothetical as a scenario of its own.
 - **Update balances in one sitting.** A screen that takes every
@@ -523,8 +524,9 @@ there — it just doesn't bundle an installer.
   screen splitting the plan into what you put in and what the market added,
   stacked account balances and net worth, retirement and fund-depletion
   markers, a nominal/today's-dollars toggle, and a table view of every plotted
-  value. The Plan screen, the comparison and the report each say how old the
-  balances behind them are.
+  value. Where a plan's first or last year covers only some months, the screens,
+  the report and the CSV say which. The Plan screen, the comparison and the
+  report each say how old the balances behind them are.
 - **Getting around.** A labelled sidebar that collapses to icons, and a
   Cmd/Ctrl-K palette that jumps to any screen by name.
 - **Export.** CSV of the projection, and a paginated printable PDF report. Both
@@ -568,6 +570,14 @@ than the return assumption you spent an afternoon on.
   will actually receive, top-up included (SSA's calculator gives it); that is
   exact if they claim at full retirement age and approximate otherwise. The
   *survivor* transition after a death is modelled.
+- **Stopping work early, in your Social Security figure.** The app uses the
+  benefit you enter and does not work it out from your earnings. The
+  full-retirement-age figure on an SSA statement assumes you keep working until
+  then, so it may be too high if you stop sooner. To check, enter lower future
+  earnings in the Retirement Calculator in your
+  [my Social Security](https://www.ssa.gov/myaccount/) account; try $0 if you
+  are stopping now. If you will work a few more years, your figure is usually
+  between that and the statement's, and entering less is more cautious.
 - **The Social Security earnings test.** Before full retirement age, SSA
   withholds $1 of benefits for every $2 earned over a yearly limit ($24,480 in
   2026), and $1 for every $3 over a higher one ($65,160) in the year full

@@ -6,6 +6,8 @@ import { buildProjectionCsv, projectionCsvFilename } from "./csvExport";
 
 const plan = {
   name: "Retirement plan",
+  sim_config: { start: { year: 2026, month: 1 } },
+  people: [],
   accounts: [
     { id: "acct-1", name: "Alex 403(b)" },
     { id: "acct-2", name: "Taxable, Alex" },

@@ -8,6 +8,7 @@ import type { Plan } from "../../types/generated/Plan";
 import type { Projection } from "../../types/generated/Projection";
 import { seriesDefs } from "./chartData";
 import {
+  defaultPinYear,
   firstDeath,
   hasVolatility,
   headlineMetrics,
@@ -73,8 +74,12 @@ function account(id: string): Account {
   return { id, name: id } as Account;
 }
 
-function plan(people: Person[], accounts: Account[]): Plan {
-  return { people, accounts } as Plan;
+function plan(
+  people: Person[],
+  accounts: Account[],
+  start = { year: 2025, month: 1 },
+): Plan {
+  return { people, accounts, sim_config: { start } } as Plan;
 }
 
 function mc(overrides: Partial<MonteCarloResult>): MonteCarloResult {
@@ -96,6 +101,7 @@ function household(people: Person[], overrides: Partial<Plan["assumptions"]> = {
   return {
     people,
     accounts: [],
+    sim_config: { start: { year: 2025, month: 1 } },
     streams: [],
     social_security: [],
     assumptions: {
@@ -218,6 +224,58 @@ describe("headlineMetrics", () => {
     const m = headlineMetrics(p, proj, null, null, false);
     expect(m.coverYear).toBe(2027);
     expect(m.coverYears).toBeCloseTo(16.7, 1);
+  });
+
+  it("divides a January retirement's opening balance by that year's expenses (#261)", () => {
+    const p = plan([person("a", 1980, 2038, 1)], []);
+    const proj = projection([
+      snapshot({ period_start: { year: 2037, month: 1 }, net_worth: 2000 }),
+      snapshot({
+        period_start: { year: 2038, month: 1 },
+        net_worth: 1800,
+        expenses: 100,
+      }),
+    ]);
+
+    const m = headlineMetrics(p, proj, null, null, false);
+    expect(m.coverYears).toBe(20);
+    expect(m.coverYear).toBe(2038);
+    expect(m.coverBasis).toBe("at the end of 2037");
+    expect(m.alreadyRetired).toBeNull();
+  });
+
+  it("leaves a mid-year retirement's cover as it was (#261)", () => {
+    const p = plan([person("a", 1980, 2038, 4)], []);
+    const proj = projection([
+      snapshot({ period_start: { year: 2038, month: 1 }, net_worth: 2000 }),
+      snapshot({
+        period_start: { year: 2039, month: 1 },
+        net_worth: 1800,
+        expenses: 100,
+      }),
+    ]);
+
+    const m = headlineMetrics(p, proj, null, null, false);
+    expect(m.coverYears).toBe(18);
+    expect(m.coverYear).toBe(2039);
+    expect(m.coverBasis).toBeNull();
+  });
+
+  it("says who had already retired when the plan starts (#261)", () => {
+    const start = { year: 2026, month: 1 };
+    const proj = projection([
+      snapshot({ period_start: start, net_worth: 2000, expenses: 100 }),
+    ]);
+
+    const alone = plan([person("a", 1955, 2015)], [], start);
+    const m = headlineMetrics(alone, proj, null, null, false);
+    expect(m.alreadyRetired).toBe("Already retired when the plan starts.");
+    expect(m.coverYears).toBe(20);
+
+    const mixed = plan([person("a", 1955, 2015), person("b", 1970, 2035)], [], start);
+    expect(headlineMetrics(mixed, proj, null, null, false).alreadyRetired).toBe(
+      "a is already retired when the plan starts.",
+    );
   });
 
   it("falls back to null when no full retirement period is in the projection", () => {
@@ -398,7 +456,7 @@ describe("successMargin", () => {
 
 describe("milestones", () => {
   it("ends at depletion with zero rather than reporting a plan-end figure", () => {
-    const p = plan([person("a", 1980, 2030)], []);
+    const p = plan([person("a", 1980, 2030, 6)], []);
     const proj = projection([
       snapshot({ period_start: { year: 2030, month: 1 }, net_worth: 900 }),
       snapshot({ period_start: { year: 2050, month: 1 }, net_worth: 0 }),
@@ -411,14 +469,89 @@ describe("milestones", () => {
     expect(end.critical).toBe(true);
   });
 
-  it("labels the retirement milestone's stub year plainly when it is January", () => {
+  it("reads a January retirement's figure at the end of the year before (#261)", () => {
     const p = plan([person("a", 1980, 2038, 1)], []);
     const proj = projection([
+      snapshot({
+        period_start: { year: 2037, month: 1 },
+        net_worth: 1030,
+        deflator: 1,
+        deflator_end: 1.03,
+      }),
       snapshot({ period_start: { year: 2038, month: 1 }, net_worth: 900 }),
     ]);
 
     const [retirement] = milestones(p, proj, null, false);
-    expect(retirement.sub).toBe("2038 · age 58");
+    expect(retirement.value).toBe(1030);
+    expect(retirement.sub).toBe("end of 2037 · age 57");
+    expect(milestones(p, proj, null, true)[0].value).toBeCloseTo(1000, 9);
+  });
+
+  it("reads the year before even when that year is the plan's part year (#261)", () => {
+    const p = plan([person("a", 1980, 2027, 1)], [], { year: 2026, month: 12 });
+    const proj = projection([
+      snapshot({ period_start: { year: 2026, month: 12 }, net_worth: 800 }),
+      snapshot({ period_start: { year: 2027, month: 1 }, net_worth: 700 }),
+    ]);
+
+    const [retirement] = milestones(p, proj, null, false);
+    expect(retirement.value).toBe(800);
+    expect(retirement.sub).toBe("end of 2026 · age 46");
+  });
+
+  it("reads the balances as they stand for a January retirement the plan opens on (#261)", () => {
+    const p = plan(
+      [person("a", 1980, 2026, 1)],
+      [
+        { ...account("x"), balance: 500 },
+        { ...account("y"), balance: 250 },
+      ],
+      { year: 2026, month: 1 },
+    );
+    const proj = projection([
+      snapshot({ period_start: { year: 2026, month: 1 }, net_worth: 700 }),
+    ]);
+
+    const [retirement] = milestones(p, proj, null, false);
+    expect(retirement.value).toBe(750);
+    expect(retirement.sub).toBe("balances as of Jan 2026 · age 46");
+  });
+
+  it("says someone already retired is, rather than showing a dash (#261)", () => {
+    const p = plan([person("a", 1955, 2015)], [], { year: 2026, month: 1 });
+    const proj = projection([
+      snapshot({ period_start: { year: 2026, month: 1 }, net_worth: 900 }),
+    ]);
+
+    const [retirement] = milestones(p, proj, null, false);
+    expect(retirement.label).toBe("a's retirement");
+    expect(retirement.text).toBe("Retired");
+    expect(retirement.value).toBeNull();
+    expect(retirement.sub).toBe("before the plan starts in Jan 2026");
+  });
+
+  it("counts an earlier month of the start year as already retired (#261)", () => {
+    const p = plan([person("a", 1955, 2026, 3)], [], { year: 2026, month: 9 });
+    const proj = projection([
+      snapshot({ period_start: { year: 2026, month: 9 }, net_worth: 900 }),
+    ]);
+
+    expect(milestones(p, proj, null, false)[0].text).toBe("Retired");
+  });
+
+  it("shows a mid-year retirement as before (#261)", () => {
+    const p = plan([person("a", 1980, 2038, 8)], []);
+    const proj = projection([
+      snapshot({ period_start: { year: 2037, month: 1 }, net_worth: 1000 }),
+      snapshot({ period_start: { year: 2038, month: 1 }, net_worth: 900 }),
+    ]);
+
+    expect(milestones(p, proj, null, false)[0]).toEqual({
+      key: "a",
+      label: "At a's retirement",
+      value: 900,
+      sub: "end of 2038 · age 58",
+    });
   });
 
   it("marks the retirement milestone's stub year as 'end of' when retirement is mid-year", () => {
@@ -451,7 +584,7 @@ describe("milestones (real dollars)", () => {
   it("deflates each net worth by its snapshot's end-of-period factor (#146)", () => {
     // 1,030 nominal at the end of a year that started at factor 1.00 and
     // ended at 1.03 is exactly 1,000 of today's dollars.
-    const p = plan([person("a", 1980, 2030, 1, 90)], []);
+    const p = plan([person("a", 1980, 2030, 6, 90)], []);
     const proj = projection([
       snapshot({
         period_start: { year: 2030, month: 1 },
@@ -500,6 +633,87 @@ describe("milestones (survivor transition)", () => {
     expect(
       milestones(p, proj, null, false).some((m) => m.key === "__first-death__"),
     ).toBe(false);
+  });
+});
+
+describe("partial years (#262)", () => {
+  const years = (...all: number[]) =>
+    projection(
+      all.map((year, i) =>
+        snapshot({ period: i, period_start: { year, month: i === 0 ? 12 : 1 } }),
+      ),
+    );
+  const december = { year: 2026, month: 12 };
+  /** Born in January and dying at 95: the last year is whole unless a test
+   * says otherwise. */
+  const retired = (retirement: number, start = december) =>
+    ({
+      ...household([person("a", 1955, retirement)]),
+      sim_config: { start },
+    }) as Plan;
+
+  it("pins the first full year for a household already retired", () => {
+    expect(defaultPinYear(retired(2020), years(2026, 2027, 2028))).toBe(2027);
+  });
+
+  it("keeps a retirement year that is whole", () => {
+    expect(defaultPinYear(retired(2028), years(2026, 2027, 2028))).toBe(2028);
+  });
+
+  it("keeps the only year of a plan with no full one", () => {
+    expect(defaultPinYear(retired(2020), years(2026))).toBe(2026);
+  });
+
+  it("does not pin a part last year", () => {
+    const p = {
+      ...household([person("a", 1955, 2028, 1, 73)]),
+      sim_config: { start: december },
+    } as Plan;
+    // Born in June, dying at 73 in June 2028: that year stops in May.
+    p.people[0].birth.month = 6;
+    expect(defaultPinYear(p, years(2026, 2027, 2028))).toBe(2027);
+  });
+
+  it("carries the months in the year details", () => {
+    const p = retired(2020);
+    const proj = years(2026, 2027);
+    expect(yearDetail(p, proj, 2026, [], false)?.partial).toBe(
+      "2026 covers 1 month (Dec).",
+    );
+    expect(yearDetail(p, proj, 2027, [], false)?.partial).toBeNull();
+  });
+
+  it("does not divide by a part year's expenses as if it were a whole one", () => {
+    // Retiring in the last year, which stops in May: there is no full year of
+    // retirement to measure.
+    const p = household([person("a", 1955, 2028, 1, 73)]);
+    p.people[0].birth.month = 6;
+    const proj = projection([
+      snapshot({ period_start: { year: 2027, month: 1 }, net_worth: 1000 }),
+      snapshot({
+        period_start: { year: 2028, month: 1 },
+        net_worth: 900,
+        expenses: 50,
+      }),
+    ]);
+
+    const m = headlineMetrics(p, proj, null, null, false);
+    expect(m.coverYears).toBeNull();
+    expect(m.coverYear).toBeNull();
+  });
+});
+
+describe("yearDetail: someone already retired", () => {
+  it("says retired, not retires, for a retirement earlier in the start year (#261)", () => {
+    const start = { year: 2026, month: 12 };
+    const p = {
+      ...household([person("a", 1979, 2026, 6), person("b", 1981, 2044, 9)]),
+      sim_config: { start },
+    } as Plan;
+    const proj = projection([snapshot({ period_start: start })]);
+
+    const detail = yearDetail(p, proj, 2026, [], false);
+    expect(detail?.ages.map((a) => a.status)).toEqual(["retired", null]);
   });
 });
 

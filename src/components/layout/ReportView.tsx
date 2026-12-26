@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { exportReportPdf } from "../../lib/api";
+import { retiredBeforeStart } from "../../lib/currentSpending";
 import { dateStamp, sanitizedPlanName } from "../../lib/exportFilename";
 import { exportBlock, NO_FIGURES } from "../../lib/exportGuard";
 import { ratePercent, rateToPercent, yearMonth } from "../../lib/format";
@@ -197,7 +198,10 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
                   <tr key={p.id}>
                     <th>{p.name}</th>
                     <td>
-                      Retires {p.retirement.year} · plans to age {p.life_expectancy_age}
+                      {retiredBeforeStart(plan, p)
+                        ? "Already retired"
+                        : `Retires ${p.retirement.year}`}{" "}
+                      · plans to age {p.life_expectancy_age}
                     </td>
                   </tr>
                 ))}
@@ -265,6 +269,7 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
                 depletionYear={depletionYear}
                 stale={rateStale}
                 heading={false}
+                alreadyRetired={metrics.alreadyRetired}
               />
             </section>
           )}
@@ -305,7 +310,7 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
             aria-label="Year by year"
           >
             <h2>Year by year</h2>
-            <DataTable rows={rows} series={series} open />
+            <DataTable plan={plan} rows={rows} series={series} open />
           </section>
 
           <footer className="report-footer">

@@ -153,7 +153,10 @@ export function HeadlineTiles(props: {
       </div>
 
       <div className="tile">
-        <span className="tile-label">Expenses covered at retirement</span>
+        {/* "At retirement" is only true where the retirement is still ahead. */}
+        <span className="tile-label">
+          Expenses covered{m.alreadyRetired === null && " at retirement"}
+        </span>
         <div className="tile-hero-row">
           <span className="tile-hero">
             {m.coverYears !== null ? m.coverYears.toFixed(1) : "—"}
@@ -161,9 +164,11 @@ export function HeadlineTiles(props: {
           {m.coverYears !== null && <span className="tile-aside">years</span>}
         </div>
         <div className="tile-sub">
-          {m.coverYear !== null
-            ? `Net worth divided by expenses in ${m.coverYear}, the first full year of retirement.`
-            : "No full year of retirement falls inside the projection."}
+          {m.coverYear === null
+            ? "No full year of retirement falls inside the projection."
+            : m.alreadyRetired !== null
+              ? `${m.alreadyRetired} Net worth at the end of ${m.coverYear} divided by that year's expenses.`
+              : `Net worth ${m.coverBasis ? `${m.coverBasis} ` : ""}divided by expenses in ${m.coverYear}, the first full year of retirement.`}
         </div>
       </div>
     </section>

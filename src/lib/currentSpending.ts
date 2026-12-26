@@ -24,6 +24,32 @@ export function atOrAfter(a: YearMonth, b: YearMonth): boolean {
 }
 
 /**
+ * Whether `person` had already retired when the plan starts, so that no year
+ * of the plan is their retirement and no screen should name one (#261). A
+ * retirement in the plan's first month is not before it.
+ */
+export function retiredBeforeStart(plan: Plan, person: Person): boolean {
+  return !atOrAfter(person.retirement, plan.sim_config.start);
+}
+
+/** Everyone whose retirement is still a year of the plan, or after it. */
+export function stillToRetire(plan: Plan): Person[] {
+  return plan.people.filter((p) => !retiredBeforeStart(plan, p));
+}
+
+/** What to say in place of a retirement year when anyone had already retired
+ * as the plan starts, naming who unless it is everyone. `null` otherwise. */
+export function alreadyRetiredNote(plan: Plan): string | null {
+  const retired = plan.people.filter((p) => retiredBeforeStart(plan, p));
+  if (retired.length === 0) return null;
+  if (retired.length === plan.people.length) {
+    return "Already retired when the plan starts.";
+  }
+  const names = retired.map((p) => p.name).join(" and ");
+  return `${names} ${retired.length === 1 ? "is" : "are"} already retired when the plan starts.`;
+}
+
+/**
  * The last person to stop earning — the point after which no salary is
  * covering household spending, so a leftover really is a leftover. `null`
  * for a plan with no people.

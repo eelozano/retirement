@@ -3,6 +3,7 @@ import type { Projection } from "../types/generated/Projection";
 import type { SimWarning } from "../types/generated/SimWarning";
 import { phaseName } from "./drawdown";
 import { currency } from "./format";
+import { partialYear } from "./partialYear";
 
 /** A `SimWarning` rendered for a human: a headline plus what to do about it. */
 export interface ReadableWarning {
@@ -63,11 +64,18 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
       const year = periodYear(projection, period);
       // Statutory limits index and salaries grow, so a clamp starts in a
       // particular year rather than applying flatly to every year — the
-      // engine reports the first one and the headline names it.
+      // engine reports the first one and the headline names it. In a part
+      // year the two figures are those months' and not a year's (#262). The
+      // last year names no months, since a contribution can run past the last
+      // death.
       const from = year !== null ? ` from ${year}` : "";
+      const part = year !== null ? partialYear(plan, year) : null;
+      const when = part && !part.flowsOnly ? `${part.span} ${year}` : year;
       return {
         key,
-        title: `${name}: contributing ${currency(allowed)}/yr, not ${currency(requested)}/yr${from}`,
+        title: part
+          ? `${name}: contributing ${currency(allowed)}, not ${currency(requested)}, in ${when}`
+          : `${name}: contributing ${currency(allowed)}/yr, not ${currency(requested)}/yr${from}`,
         detail:
           allowed === 0
             ? `The limit for this kind of account is shared per person per year, and ${name}'s owner already fills it from accounts listed above this one. Nothing is being contributed here.`
@@ -87,9 +95,13 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
       const { account, period, requested, allowed } = warning.AnnualAdditionsClamped;
       const name = accountName(plan, account);
       const year = periodYear(projection, period);
+      const part = year !== null ? partialYear(plan, year) : null;
+      const when = part && !part.flowsOnly ? `${part.span} ${year}` : year;
       return {
         key,
-        title: `${name}: match cut to ${currency(allowed)}/yr${year !== null ? ` from ${year}` : ""}`,
+        title: part
+          ? `${name}: match cut to ${currency(allowed)} in ${when}`
+          : `${name}: match cut to ${currency(allowed)}/yr${year !== null ? ` from ${year}` : ""}`,
         detail: `Contributions and match together hit the federal cap on everything that can go into one employer plan in a year, so the match was trimmed from ${currency(requested)}. Your own contributions are untouched — only the match gives way.`,
       };
     }
@@ -161,10 +173,13 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
       // number from the one the user chose.
       const deflator = snapshot?.deflator ?? 1;
       const year = snapshot?.period_start.year ?? null;
+      const part = year !== null ? partialYear(plan, year) : null;
+      // The last year's MAGI can hold a whole year's required distribution.
+      const when = part && !part.flowsOnly ? `${part.span} ${year}` : year;
       const over = `MAGI was ${currency(magi / deflator)} against a target of ${currency(target / deflator)}, in today's dollars.`;
       return {
         key,
-        title: `${name}: MAGI goes over the target${year !== null ? ` in ${year}` : ""}`,
+        title: `${name}: MAGI goes over the target${year !== null ? ` in ${when}` : ""}`,
         detail:
           reason === "OtherIncome"
             ? `Income alone was already over the target that year, before anything was withdrawn, so withdrawals came from money that adds nothing to MAGI first. ${over}`
