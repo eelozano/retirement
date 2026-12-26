@@ -30,6 +30,20 @@ const SPOUSAL_NOT_MODELLED =
   "top-up as if it were the person's own benefit, which it is not.";
 
 /**
+ * A statement's figure assumes work goes on (#236), and most people will copy
+ * from one. The app has no earnings history, so it cannot correct the number.
+ * No SSA page was found describing a route to this figure for a later stop
+ * date, so only stopping now gets an exact answer. Shown under the field rather
+ * than in the tooltip, which has no room for it.
+ */
+const STATEMENT_ASSUMES_WORK =
+  "An SSA statement's estimate assumes you keep earning until you claim (for this " +
+  "figure, until full retirement age), so stopping work sooner can lower it. SSA's " +
+  "Retirement Calculator, in a my Social Security account, lets you change future " +
+  "earnings: at $0 it shows the figure as if you stopped now. If you will stop " +
+  "later, yours is between that and the statement's; entering less is more cautious.";
+
+/**
  * One `SocialSecurityBenefit`'s fields, rendered inside its owner's card in
  * the People pane. No owner select: which person's card this sits in *is*
  * the ownership — the old flat panel's owner dropdown was the exact "foreign
@@ -81,6 +95,7 @@ export function SocialSecurityFields(props: {
         step={100}
         min={0}
         tooltip={SPOUSAL_NOT_MODELLED}
+        hint={STATEMENT_ASSUMES_WORK}
         onChange={(amount) =>
           updatePlan((d) => {
             d.social_security[i].benefit_at_fra = amount;
