@@ -9,6 +9,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { stillToRetire } from "../../lib/currentSpending";
 import { currencyCompact } from "../../lib/format";
 import type { Plan } from "../../types/generated/Plan";
 import type { ChartRow, SeriesDef } from "./chartData";
@@ -192,7 +193,7 @@ export function ProjectionChart(props: {
             </>
           )}
 
-          {props.plan.people.map((person, i) => (
+          {stillToRetire(props.plan).map((person, i) => (
             <ReferenceLine
               key={person.id}
               x={person.retirement.year}

@@ -62,6 +62,30 @@ function makePlan(overrides: Partial<Plan> = {}): Plan {
 const projection: Projection = { snapshots: [], warnings: [], streams: [], one_time: [] };
 
 describe("ReportView", () => {
+  it("names no retirement year for someone already retired (#261)", () => {
+    const person = (id: string, name: string, year: number) => ({
+      id,
+      name,
+      birth: { year: 1960, month: 1 },
+      retirement: { year, month: 1 },
+      life_expectancy_age: 90,
+    });
+    usePlanStore.setState({
+      plan: makePlan({
+        people: [person("a", "Alex", 2015), person("b", "Jordan", 2030)],
+      }),
+      projection,
+      monteCarlo: null,
+      monteCarloStale: false,
+      realDollars: false,
+    });
+
+    render(<ReportView open onClose={() => {}} />);
+
+    expect(screen.getByText("Already retired · plans to age 90")).toBeInTheDocument();
+    expect(screen.getByText("Retires 2030 · plans to age 90")).toBeInTheDocument();
+  });
+
   it("carries the balances' as-of date in the header", () => {
     usePlanStore.setState({
       plan: makePlan(),
