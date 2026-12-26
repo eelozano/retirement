@@ -293,6 +293,7 @@ export function PlanScreen(props: {
               result={monteCarlo}
               depletionYear={depletionYear}
               stale={monteCarloStale}
+              alreadyRetired={metrics.alreadyRetired}
             />
 
             <section className="milestones" aria-label="Milestones">
@@ -300,7 +301,7 @@ export function PlanScreen(props: {
                 <div className="tile" key={m.key}>
                   <span className="tile-label">{m.label}</span>
                   <div className={`tile-metric ${m.critical ? "stat-critical" : ""}`}>
-                    {m.value !== null ? currencyCompact(m.value) : "—"}
+                    {m.text ?? (m.value !== null ? currencyCompact(m.value) : "—")}
                   </div>
                   <div className="tile-sub">{m.sub}</div>
                 </div>

@@ -10,6 +10,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { stillToRetire } from "../../lib/currentSpending";
 import { growthLabel } from "../../lib/deflate";
 import { currency, currencyCompact, unsignedZero } from "../../lib/format";
 import type { Plan } from "../../types/generated/Plan";
@@ -95,7 +96,7 @@ function GrowthTooltip(props: {
 
 /** Dashed year markers, drawn on both panels so a year reads straight down. */
 function retirementLines(plan: Plan, labelled: boolean) {
-  return plan.people.map((person, i) => (
+  return stillToRetire(plan).map((person, i) => (
     <ReferenceLine
       key={person.id}
       x={person.retirement.year}

@@ -60,26 +60,41 @@ function share(part: number, total: number) {
   );
 }
 
-function TimingFindingBlock(props: { timing: TimingFinding; textId: string }) {
+function TimingFindingBlock(props: {
+  timing: TimingFinding;
+  textId: string;
+  alreadyRetired: string | null;
+}) {
   const t = props.timing;
   const chartId = `${props.textId}-chart`;
+  // The engine counts the window from the first full year of retirement, which
+  // for someone already retired is the plan's first: that is no retirement to
+  // name (#261).
+  const retired = props.alreadyRetired !== null;
 
   const sentence =
     t.shape === "early" ? (
       <>
-        {share(t.early, t.failed)} failures happen by the end of the first {t.windowYears}{" "}
-        years of retirement.
+        {share(t.early, t.failed)} failures happen by the end of{" "}
+        {retired
+          ? `the plan's first ${t.windowYears} full years.`
+          : `the first ${t.windowYears} years of retirement.`}
       </>
     ) : t.shape === "late" ? (
       <>
-        {share(t.late, t.failed)} failures happen more than {t.windowYears} years into
-        retirement.
+        {share(t.late, t.failed)} failures happen{" "}
+        {retired
+          ? `after the plan's first ${t.windowYears} full years.`
+          : `more than ${t.windowYears} years into retirement.`}
       </>
     ) : t.shape === "mixed" ? (
       <>
         <strong>{t.early.toLocaleString()}</strong> of {t.failed.toLocaleString()}{" "}
-        failures happen by the end of the first {t.windowYears} years of retirement; the
-        other <strong>{t.late.toLocaleString()}</strong> come later.
+        failures happen by the end of{" "}
+        {retired
+          ? `the plan's first ${t.windowYears} full years`
+          : `the first ${t.windowYears} years of retirement`}
+        ; the other <strong>{t.late.toLocaleString()}</strong> come later.
       </>
     ) : (
       <>
@@ -101,9 +116,10 @@ function TimingFindingBlock(props: { timing: TimingFinding; textId: string }) {
             {t.inLastDecade && <>, in the plan's last decade</>}.{" "}
           </>
         )}
-        {t.retirementYear !== null && (
-          <>First full year of retirement: {t.retirementYear}.</>
-        )}
+        {props.alreadyRetired ??
+          (t.retirementYear !== null && (
+            <>First full year of retirement: {t.retirementYear}.</>
+          ))}
       </>
     );
 
@@ -148,7 +164,7 @@ function TimingFindingBlock(props: { timing: TimingFinding; textId: string }) {
               width={30}
               allowDecimals={false}
             />
-            {t.retirementYear !== null && (
+            {t.retirementYear !== null && !retired && (
               <ReferenceLine
                 x={t.retirementYear}
                 stroke="var(--axis)"
@@ -212,12 +228,15 @@ function FailureTooltip(props: { active?: boolean; payload?: readonly TooltipRow
   );
 }
 
-function ReturnsFindingBlock(props: { returns: ReturnsFinding }) {
+function ReturnsFindingBlock(props: { returns: ReturnsFinding; retired: boolean }) {
   const r = props.returns;
   const per = r.basis === "annual" ? " a year" : "";
   // A window of one year reads "the first retirement year", not "1 retirement years".
-  const window =
-    r.windowYears === 1
+  const window = props.retired
+    ? r.windowYears === 1
+      ? "the plan's first full year"
+      : `the plan's first ${r.windowYears} full years`
+    : r.windowYears === 1
       ? "the first retirement year"
       : `the first ${r.windowYears} retirement years`;
 
@@ -250,7 +269,7 @@ function ReturnsFindingBlock(props: { returns: ReturnsFinding }) {
   );
 }
 
-function SpendingFindingBlock(props: { spending: SpendingFinding }) {
+function SpendingFindingBlock(props: { spending: SpendingFinding; retired: boolean }) {
   const s = props.spending;
   const pos = (rate: number) => `${Math.min(100, (rate / s.scaleMax) * 100)}%`;
   // "3–4%", not "3%–4%": the unit belongs on the range, not on each end.
@@ -264,7 +283,11 @@ function SpendingFindingBlock(props: { spending: SpendingFinding }) {
       </span>
       <p className="why-fail-sentence">
         The median path withdraws <strong>{ratePercent(s.medianRate)}</strong> of the
-        portfolio in the first full year of retirement.
+        portfolio in{" "}
+        {props.retired
+          ? "the plan's first full year"
+          : "the first full year of retirement"}
+        .
       </p>
       {/* A reference range, drawn as a band rather than a threshold: no tone,
           no pass/fail. The app offers 3–4% the way it offers 0.70–0.80 for
@@ -308,6 +331,9 @@ export function WhyPathsFail(props: {
   /** Deterministic depletion year, or null. Leads the card when set. */
   depletionYear: number | null;
   stale: boolean;
+  /** Set when a retirement is behind the plan already — see
+   * `alreadyRetiredNote`. */
+  alreadyRetired: string | null;
   /** False in the report, where the section supplies its own heading. */
   heading?: boolean;
 }) {
@@ -335,15 +361,32 @@ export function WhyPathsFail(props: {
       )}
 
       <div className="why-fail-grid">
-        <TimingFindingBlock timing={data.timing} textId={textId} />
-        {data.returns && <ReturnsFindingBlock returns={data.returns} />}
-        {data.spending && <SpendingFindingBlock spending={data.spending} />}
+        <TimingFindingBlock
+          timing={data.timing}
+          textId={textId}
+          alreadyRetired={props.alreadyRetired}
+        />
+        {data.returns && (
+          <ReturnsFindingBlock
+            returns={data.returns}
+            retired={props.alreadyRetired !== null}
+          />
+        )}
+        {data.spending && (
+          <SpendingFindingBlock
+            spending={data.spending}
+            retired={props.alreadyRetired !== null}
+          />
+        )}
       </div>
 
       <p className="why-fail-note">
         Each year's returns are drawn independently, which under-produces the clustered
-        bad decade that sequence-of-returns risk actually is. Failure concentrated around
-        the retirement date is a floor here, not an estimate.
+        bad decade that sequence-of-returns risk actually is. Failure concentrated{" "}
+        {props.alreadyRetired === null
+          ? "around the retirement date"
+          : "in the early years"}{" "}
+        is a floor here, not an estimate.
       </p>
     </section>
   );

@@ -27,9 +27,14 @@ function result(
 }
 
 /** The card's words, as a reader gets them. */
-function cardText(r: MonteCarloResult): string {
+function cardText(r: MonteCarloResult, alreadyRetired: string | null = null): string {
   const { container } = render(
-    <WhyPathsFail result={r} depletionYear={null} stale={false} />,
+    <WhyPathsFail
+      result={r}
+      depletionYear={null}
+      stale={false}
+      alreadyRetired={alreadyRetired}
+    />,
   );
   return container.textContent ?? "";
 }
@@ -100,5 +105,24 @@ describe("WhyPathsFail", () => {
       "55 of 100 failures happen by the end of the first 5 years of retirement",
     );
     expect(text).toContain("the other 45 come later.");
+  });
+
+  it("names no retirement year for someone already retired (#261)", () => {
+    const r = result(
+      diagnostics({
+        retirement_period: 0,
+        depletion_histogram: Array.from({ length: 20 }, (_, i) => (i === 3 ? 10 : 0)),
+        early_failures: 10,
+        median_withdrawal_rate_at_retirement: 0.05,
+        failed: pathGroup({ n: 10, early_retirement_return: spread(0.1, 0, 0.2) }),
+        succeeded: pathGroup({ n: 990, early_retirement_return: spread(0.4, 0.3, 0.5) }),
+      }),
+    );
+    const text = cardText(r, "Already retired when the plan starts.");
+    expect(text).toContain("Already retired when the plan starts.");
+    expect(text).toContain("by the end of the plan's first 5 full years.");
+    expect(text).toContain("over the plan's first 5 full years");
+    expect(text).toContain("of the portfolio in the plan's first full year.");
+    expect(text).not.toMatch(/retirement year|of retirement|retirement date/);
   });
 });
