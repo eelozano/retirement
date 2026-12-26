@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef } from "react";
 
+/** On nothing, or still on a button of a dialog that has just closed: the
+ * browser only moves it off there when it next draws. */
+function focusIsLost(): boolean {
+  const active = document.activeElement;
+  return (
+    !active || active === document.body || active.closest("dialog:not([open])") !== null
+  );
+}
+
 /**
  * Puts keyboard focus back on the button that started something, once `busy`
  * is over.
@@ -18,8 +27,8 @@ export function useFocusReturn(busy: boolean): () => void {
     if (busy) return;
     const button = opener.current;
     opener.current = null;
-    const lost = !document.activeElement || document.activeElement === document.body;
-    if (lost && button instanceof HTMLElement && button.isConnected) button.focus();
+    if (focusIsLost() && button instanceof HTMLElement && button.isConnected)
+      button.focus();
   }, [busy]);
 
   return useCallback(() => {

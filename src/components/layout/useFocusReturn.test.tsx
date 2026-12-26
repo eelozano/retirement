@@ -73,6 +73,20 @@ describe("focus once an action is over", () => {
     expect(button).toHaveFocus();
   });
 
+  it("goes back when it is still on the question that has just closed", async () => {
+    const button = screen.getByRole("button", { name: "Switch" });
+    await userEvent.click(button);
+    const question = document.body.appendChild(document.createElement("dialog"));
+    const stay = question.appendChild(document.createElement("button"));
+    question.setAttribute("open", "");
+    act(() => stay.focus());
+    question.removeAttribute("open");
+    await end();
+    question.remove();
+
+    expect(button).toHaveFocus();
+  });
+
   it("stays where the user has put it meanwhile", async () => {
     await userEvent.click(screen.getByRole("button", { name: "Switch" }));
     const name = screen.getByRole("textbox", { name: "New scenario name" });
