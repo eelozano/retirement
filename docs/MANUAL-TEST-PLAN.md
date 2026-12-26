@@ -267,7 +267,7 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
 | 12.1 | Choose December 2026. Enter $130,000 for Joint brokerage. Under rates, use "Grow to" for Alex's salary, "Keep" for Jordan's, and "It is now" $155,000 for household spending. Record | Alex's salary is offered as $148,983 (145,000 × 1.03^(11/12)). The button says "Record balances as of Dec 2026". The projection starts that month, and only the brokerage has a new "As of" date. A copy of the old file is in `plans/.refreshes` | R | Auto |
-| 12.2 | Repeat, ticking "Apply to the … other scenarios whose figure is the same" for one rate only | That rate changes in every scenario that had the same figure. The other rate changes only in this one | F | Auto |
+| 12.2 | Repeat, ticking "Apply to the … other scenarios whose figure is the same" for one rate only | The offer names each of those scenarios. That rate changes in every scenario that had the same figure. The other rate changes only in this one | F | Auto |
 | 12.3 | In "Sell the house at retirement", change the sale to June 2026. Then update to December 2026 | The screen says the sale will no longer be counted, because its date will have passed | F | Auto |
 | 12.4 | After 12.1, look at Alex's 401(k) contribution rate | It is still 10% to start, rising by a point a year from the original date. Updating balances doesn't restart the increases | F | Auto |
 | 12.5 | After 12.1, restore the newest entry in Snapshot history | The start month, balances and rates are back to January 2026, in every scenario | F | Auto |

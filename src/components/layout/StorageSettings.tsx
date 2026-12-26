@@ -14,6 +14,7 @@ import { formatSnapshotTimestamp } from "../../lib/snapshotTime";
 import { usePlanStore } from "../../store/planStore";
 import { Modal } from "./Modal";
 import { TaxFiguresEditor } from "./TaxFiguresEditor";
+import { useFocusReturn } from "./useFocusReturn";
 
 interface StorageSettingsProps {
   open: boolean;
@@ -130,6 +131,7 @@ export function StorageSettings({
 
   const [snapshots, setSnapshots] = useState<string[]>([]);
   const [restoring, setRestoring] = useState<string | null>(null);
+  const rememberFocus = useFocusReturn(busy || restoring !== null);
 
   const [exporting, setExporting] = useState(false);
   const [exportedTo, setExportedTo] = useState<string | null>(null);
@@ -171,6 +173,7 @@ export function StorageSettings({
 
   const handleChangeLocation = async () => {
     if (!info) return;
+    rememberFocus();
     setBusy(true);
     clearFailures();
     onLocationNotice(null);
@@ -200,6 +203,7 @@ export function StorageSettings({
   };
 
   const handleRestore = async (timestamp: string) => {
+    rememberFocus();
     setRestoring(timestamp);
     clearFailures();
     try {

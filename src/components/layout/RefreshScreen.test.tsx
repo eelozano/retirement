@@ -103,6 +103,7 @@ function branch(siblings: Record<string, (plan: Plan) => void>) {
     Object.entries(siblings).map(([id, edit]) => {
       const sibling = structuredClone(usePlanStore.getState().plan as Plan);
       sibling.id = id;
+      sibling.name = `Named ${id}`;
       edit(sibling);
       return [id, sibling];
     }),
@@ -261,7 +262,7 @@ describe("RefreshScreen", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Grow to $143,205" }));
     await userEvent.click(
       await screen.findByRole("checkbox", {
-        name: "Apply to the 2 other scenarios whose figure is the same",
+        name: "Apply to the 2 other scenarios whose figure is the same: “Named retire-early”, “Named leaner”",
       }),
     );
     await record();
@@ -293,12 +294,12 @@ describe("RefreshScreen", () => {
     await userEvent.click(screen.getByRole("radio", { name: "Grow to $143,205" }));
     await userEvent.click(
       await screen.findByRole("checkbox", {
-        name: "Apply to the 1 other scenario whose figure is the same",
+        name: "Apply to the 1 other scenario whose figure is the same: “Named retire-early”",
       }),
     );
     expect(
       screen.getByText(
-        "1 other scenario holds this figure as fixed dollars, so growing it leaves that one alone.",
+        "1 other scenario holds this figure as fixed dollars, so growing it leaves that one alone: “Named no-raises”",
       ),
     ).toBeTruthy();
     await record();

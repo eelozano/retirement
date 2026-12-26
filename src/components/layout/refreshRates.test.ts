@@ -233,6 +233,8 @@ describe("siblingsToUpdate", () => {
     return copy;
   };
 
+  const ids = (plans: Plan[]) => plans.map((p) => p.id);
+
   it("matches contributions and one-time amounts the way the backend does", () => {
     const [, , transfer, sale] = listRates(plan);
     const siblings = [
@@ -245,8 +247,10 @@ describe("siblingsToUpdate", () => {
       }),
     ];
 
-    expect(siblingsToUpdate(transfer, siblings, dec, false).ids).toEqual(["same"]);
-    expect(siblingsToUpdate(sale, siblings, dec, true).ids).toEqual(["same"]);
+    expect(ids(siblingsToUpdate(transfer, siblings, dec, false).matching)).toEqual([
+      "same",
+    ]);
+    expect(ids(siblingsToUpdate(sale, siblings, dec, true).matching)).toEqual(["same"]);
   });
 });
 
