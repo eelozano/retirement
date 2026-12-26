@@ -8,6 +8,8 @@ const plan = {
   accounts: [{ id: "acct-1", name: "Alex 403(b)" }],
   streams: [{ id: "salary", name: "Alex salary" }],
   social_security: [],
+  people: [],
+  sim_config: { start: { year: 2026, month: 1 } },
 } as unknown as Plan;
 
 function projection(warnings: Projection["warnings"]): Projection {
@@ -224,5 +226,29 @@ describe("readableWarnings", () => {
       ]),
     );
     expect(new Set(ws.map((w) => w.key)).size).toBe(2);
+  });
+
+  it("does not call a part year's amounts yearly ones (#262)", () => {
+    const december = {
+      ...plan,
+      sim_config: { start: { year: 2026, month: 12 } },
+    } as Plan;
+    const [w] = readableWarnings(
+      december,
+      projection([
+        {
+          ContributionClamped: {
+            account: "acct-1",
+            period: 0,
+            requested: 3100,
+            allowed: 2041,
+          },
+        },
+      ]),
+    );
+    expect(w.title).toBe(
+      "Alex 403(b): contributing $2,041, not $3,100, in Dec 2026, and held to the limit after that",
+    );
+    expect(w.title).not.toContain("/yr");
   });
 });

@@ -1,0 +1,114 @@
+import { render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+import demoJson from "../../../fixtures/demo/screens/demo-base.json";
+import { buildProjectionCsv } from "../../lib/csvExport";
+import { usePlanStore } from "../../store/planStore";
+import type { Plan } from "../../types/generated/Plan";
+import type { Projection } from "../../types/generated/Projection";
+import { CashFlowScreen } from "./CashFlowScreen";
+import { GrowthScreen } from "./GrowthScreen";
+import { PlanScreen } from "./PlanScreen";
+import { ReportView } from "./ReportView";
+
+// Every screen that shows a part year's flows says which months they are
+// (#262). The demo, restarted in December: the screens go by the plan's start
+// and by the projection's years, so the figures can stay as they were.
+
+const demo = demoJson as unknown as { plan: Plan; projection: Projection };
+const noop = () => {};
+const startYear = demo.projection.snapshots[0].period_start.year;
+const endYear =
+  demo.projection.snapshots[demo.projection.snapshots.length - 1].period_start.year;
+
+/** The demo from `month`, with everyone retired long before it. */
+function retiredFrom(month: number) {
+  const plan = structuredClone(demo.plan);
+  plan.sim_config.start = { year: startYear, month };
+  for (const p of plan.people) p.retirement = { year: startYear - 5, month: 1 };
+  const projection = structuredClone(demo.projection);
+  projection.snapshots[0].period_start.month = month;
+  usePlanStore.setState({ plan, projection, realDollars: false });
+  return { plan, projection };
+}
+
+const FIRST = `${startYear} covers 1 month (Dec).`;
+// The demo's last survivor dies in September.
+const LAST = `Income and spending in ${endYear} cover 8 months (Jan–Aug). Growth and required withdrawals run to December.`;
+
+const planScreen = () =>
+  render(<PlanScreen onOpenCashFlow={noop} onOpenAccounts={noop} onOpenRefresh={noop} />);
+
+beforeEach(() => usePlanStore.setState(usePlanStore.getInitialState(), true));
+
+describe("a December start", () => {
+  it("opens the Plan screen on the first full year", () => {
+    retiredFrom(12);
+    planScreen();
+
+    const inspector = screen.getByRole("complementary", { name: "Year detail" });
+    expect(inspector).toHaveTextContent(`Pinned year${startYear + 1}`);
+    expect(inspector).not.toHaveTextContent("covers");
+    const card = screen.getByRole("button", { name: /Where money comes from/ });
+    expect(within(card).getByText(`Income ${startYear + 1}`)).toBeInTheDocument();
+    expect(within(card).queryByText(`Income ${startYear}`)).toBeNull();
+  });
+
+  it("opens Cash flow on the first full year, and labels both part years", () => {
+    retiredFrom(12);
+    render(<CashFlowScreen />);
+
+    expect(
+      screen.getByRole("heading", { name: `Where the money went · ${startYear + 1}` }),
+    ).toBeInTheDocument();
+    const chart = screen.getByRole("region", { name: "Cash flow" });
+    expect(chart).toHaveTextContent(FIRST);
+    expect(chart).toHaveTextContent(LAST);
+  });
+
+  it("labels them in the table of the Plan screen", () => {
+    retiredFrom(12);
+    const { container } = planScreen();
+
+    const table = container.querySelector(".data-table") as HTMLElement;
+    expect(table).toHaveTextContent(`${startYear} · Dec only`);
+    expect(table).toHaveTextContent(`${endYear} · Jan–Aug`);
+    expect(table).toHaveTextContent(FIRST);
+  });
+
+  it("labels them on Growth", () => {
+    retiredFrom(12);
+    render(<GrowthScreen />);
+
+    const chart = screen.getByRole("region", { name: "Growth" });
+    expect(chart).toHaveTextContent(FIRST);
+    expect(chart).toHaveTextContent(LAST);
+  });
+
+  it("labels them in the report, under its chart and in its table", () => {
+    retiredFrom(12);
+    render(<ReportView open onClose={noop} />);
+
+    const cashFlow = screen.getByRole("region", { name: "Cash flow", hidden: true });
+    expect(cashFlow).toHaveTextContent(FIRST);
+    const table = screen.getByRole("region", { name: "Year by year", hidden: true });
+    expect(table).toHaveTextContent(`${startYear} · Dec only`);
+  });
+
+  it("labels them in the CSV export", () => {
+    const { plan, projection } = retiredFrom(12);
+    const lines = buildProjectionCsv(plan, projection, false).split("\r\n");
+    expect(lines).toContain(`# ${FIRST}`);
+    expect(lines).toContain(`# ${LAST}`);
+  });
+});
+
+describe("a mid-year start", () => {
+  it("names the months left in the first year", () => {
+    retiredFrom(9);
+    render(<CashFlowScreen />);
+
+    expect(screen.getByRole("region", { name: "Cash flow" })).toHaveTextContent(
+      `${startYear} covers 4 months (Sep–Dec).`,
+    );
+  });
+});

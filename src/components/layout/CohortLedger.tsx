@@ -3,6 +3,7 @@ import { exportTextFile } from "../../lib/api";
 import { dateStamp, sanitizedPlanName } from "../../lib/exportFilename";
 import { exportBlock, replayBlock } from "../../lib/exportGuard";
 import { currency, ratePercent } from "../../lib/format";
+import { partialNote, partialYears, yearLabel } from "../../lib/partialYear";
 import { depletionYear, yearInside } from "../../lib/projection";
 import { usePlanStore } from "../../store/planStore";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
@@ -230,7 +231,7 @@ export function CohortLedger(props: {
                       {row.historicalYear}
                     </button>
                   </td>
-                  <td>{row.planYear}</td>
+                  <td>{yearLabel(plan, row.planYear)}</td>
                   <td>{row.ages}</td>
                   <td>{ratePercent(row.inflation)}</td>
                   <td>{ratePercent(row.stocks)}</td>
@@ -262,10 +263,9 @@ export function CohortLedger(props: {
         <p className="card-note cohort-footnote">
           Inflation, stocks and bonds are the market year's figures, January to January
           (Shiller: S&amp;P Composite and 10-year Treasury total returns, CPI). Portfolio
-          is what your accounts earned that year at their stock/bond mixes
-          {plan.sim_config.start.month !== 1 &&
-            "; the first row is only the months left in your plan's first year"}
-          . Rows in red are years the plan could not cover its spending.
+          is what your accounts earned that year at their stock/bond mixes. Rows in red
+          are years the plan could not cover its spending.
+          {partialYears(plan).map((p) => ` ${partialNote(p)}`)}
         </p>
       </div>
     </section>

@@ -8,9 +8,9 @@
 | Set | New tests here | Existing tests (T1 to T26) | Total |
 |---|---|---|---|
 | **Short set**, before every release | 26 | 6 | **32** |
-| **Full set**, for larger changes | 122 | 26 | **148** |
+| **Full set**, for larger changes | 123 | 26 | **149** |
 
-Of the 122 new tests, 115 can be automated and 7 need a person. Three of those 7 are in the short set.
+Of the 123 new tests, 116 can be automated and 7 need a person. Three of those 7 are in the short set.
 
 **The short set:** 1.2, 1.4, 2.2, 6.1, 6.3, 7.4, 8.2, 9.3, 10.1, 11.1, 12.1, 13.2, 13.4, 13.8, 14.2, 14.3, 16.1, 17.1, 17.3, 17.5, 18.1, 18.4, 18.9, 18.10, 18.13 and 18.16, plus T1, T6, T13, T15, T22 and T26. It covers the paths where a mistake would lose data or show a wrong figure.
 
@@ -178,10 +178,11 @@ Every type has Name, Type, Owner, Allocation, a balance and "Add contribution".
 | 6.3 | Turn "Monte Carlo" on, then off | Two shaded ranges and a median line appear with legend entries. The panel adds the range of outcomes for the pinned year. Turning it off removes them | R | Auto |
 | 6.4 | Read the band at the top and open "1 warning" | "Balances as of Jan 2026" with the months since. From six months it links to Update balances. The warning is "Early-withdrawal penalty paid from 2031". The band says "Lasts to 2072 at average returns" in a neutral color, with nothing that calls the plan good or safe | F | Auto |
 | 6.5 | Read "Why paths fail" | It explains timing, returns and spending in full sentences. Its number of failed paths matches the success tile. The chart shades 2043 to 2047, the same five years the text counts | F | Person: whether the explanation makes sense is a judgment |
-| 6.6 | Open "View data as table" and compare three years with the chart and the milestones | They agree. **Known #262:** nothing marks a part year, such as 2042, as one | F | Auto |
+| 6.6 | Open "View data as table" and compare three years with the chart and the milestones | They agree. The last row reads "2072 · Jan–Aug", and a line under the table says income and spending in 2072 cover 8 months. No other row is marked | F | Auto |
 | 6.7 | Open "Retire at 55 on a bridge" | The band says "Runs out of money in 2056 at average returns." in red. The tile says 2056. Later years show a "Shortfall", and no balance is below $0 | F | Auto |
 | 6.8 | With Monte Carlo on, pin 2072. Then set both life expectancies to 80 | The chart ends earlier and a year inside the plan is shown. "$NaN" never appears, and the panel is never empty. Reset afterwards | F | Auto |
 | 6.9 | Set Alex's retirement to January 2042, and compare the milestone and the third tile with the table. Then set it to January 2015. Read the screen and the report. Reset afterwards | For 2042 the milestone says "end of 2041" and shows 2041's net worth, and the tile says it divided the balance at the end of 2041. For 2015 the milestone says "Retired", the tile is "Expenses covered", and no screen calls a year of the plan Alex's first year of retirement | F | Auto |
+| 6.10 | In Update balances, choose December 2026 and record. Open Plan, pin 2026, open "View data as table", then open Cash flow, Growth and the report, and export the CSV. Reset afterwards | The card says "Income 2027". Pinned, 2026 says "2026 covers 1 month (Dec)." Its table row reads "2026 · Dec only". Cash flow, Growth, the report and the CSV each say the same sentence | F | Auto |
 
 ### Base plan demo figures
 
@@ -206,7 +207,7 @@ Nominal dollars, from `fixtures/demo/`, for tax year 2026 figures.
 
 | # | Do this | Expected | Set | By |
 |---|---|---|---|---|
-| 7.1 | Open Cash flow and read the three tiles | Withdrawals overtake income in 2043. The largest withdrawal is $316.5K, in 2072. Lifetime taxes are $2.1M, plus $505.02 of penalties. Then double both household spending amounts: the screen says when the money runs out, and never that income stays ahead. Reset afterwards | F | Auto |
+| 7.1 | Open Cash flow and read the three tiles | Withdrawals overtake income in 2043. The largest withdrawal is $316.5K, in 2072, and that tile says income and spending in 2072 cover Jan–Aug. Lifetime taxes are $2.1M, plus $505.02 of penalties. Then double both household spending amounts: the screen says when the money runs out, and never that income stays ahead. Reset afterwards | F | Auto |
 | 7.2 | In "Where the money went", look at 2042, 2054 and one year of "Retire at 55 on a bridge" after 2056. Hover over a long label | Money in equals money out each time. 2054 mentions required withdrawals. The late bridge year shows "Unfunded shortfall". Long labels are shortened, and hovering shows the whole name | F | Auto |
 | 7.3 | Open Growth, on "Nominal" and then "Today's $" | Nominal: growth overtakes contributions in 2042, $14.2M of growth, $6.29 per dollar in. Today's dollars, where growth means growth above inflation: $3.1M, $1.63 and 2057. A line under the chart says why its withdrawals can be lower than on Cash flow | F | Auto |
 | 7.4 | Open History | 100% lasted: 0 of 109 start years ran out, and 46 are still in progress. The worst start year is 1902, ending with $3.6M. The tiles say these are today's dollars, on Nominal too. The Monte Carlo figure rounds as it does on the Plan screen | R | Auto |
@@ -296,7 +297,7 @@ Balances are divided by prices at the end of the year, and yearly amounts by pri
 |---|---|---|---|---|
 | 14.1 | Choose Report → "Open printable report" and compare it with the Plan screen | Same figures, warnings and assumptions. It says when it was generated, which dollars it uses and how many paths. The net worth chart has a legend naming every account | F | Auto |
 | 14.2 | "Save as PDF…" for Base plan and for "Retire at 55 on a bridge". Open both, and print one on paper. Save Base plan again with the window 1280 wide, and 1260 | Letter pages. Page 1 starts with "Printable report", and the table ends at the plan's last year, at every width. An example household is marked as invented. All text reads clearly on screen and on paper, in black and white too, and the success bar and spending gauge appear. It looks the same whether the app is in light or dark. Every heading is on the same page as its chart or table, no chart, card or table row is split, and no table column is cut off. Nothing of the app shows behind the report. Table pages after the first have no column headings, because WebKit can't repeat them | R | Person: whether a printed page is readable is a judgment |
-| 14.3 | "Export CSV…" on Nominal and Today's $. Open both in Numbers and in Excel | The first lines name the plan, say the household is invented, and give the dollars and the date. There are 47 rows, 2026 to 2072. In each year, income plus withdrawals equals expenses, taxes, contributions and surplus, within a few cents of rounding. "·" and "é" read correctly in both programs | R | Auto: a person for Excel, if it isn't installed on the test Mac |
+| 14.3 | "Export CSV…" on Nominal and Today's $. Open both in Numbers and in Excel | The first lines name the plan, say the household is invented, give the dollars and the date, and say 2072 covers 8 months of income and spending. There are 47 rows, 2026 to 2072. In each year, income plus withdrawals equals expenses, taxes, contributions and surplus, within a few cents of rounding. "·" and "é" read correctly in both programs | R | Auto: a person for Excel, if it isn't installed on the test Mac |
 | 14.4 | Rename the scenario to `Plan, "A" / é 🏡` and one account to `Cash, joint`. Export the CSV and PDF | Both save with safe file names. In the CSV, the account is one column and the plan name is intact | F | Auto |
 | 14.5 | Cancel each save dialog. Then save into a folder that can't be written to: the CSV, the PDF and History's CSV | Cancelling writes nothing and shows no error. A failed save gives a reason. The reason is beside the button that was pressed, in History and in Settings too. If a PDF can't be saved, the older PDF is still there | F | Auto |
 
@@ -578,7 +579,7 @@ The review issues still open in v1.7, and where this plan meets them.
 
 | Where | Issues |
 |---|---|
-| A test here runs into it | #262, #310 |
+| A test here runs into it | #310 |
 | Nothing to test by hand yet | #236, #269 |
 
 ## Not covered

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { currencyCompact, yearMonth } from "../../lib/format";
+import { partialYear, yearLabel } from "../../lib/partialYear";
 import { depletionYear as computeDepletionYear, yearInside } from "../../lib/projection";
 import { readableWarnings } from "../../lib/warnings";
 import { usePlanStore } from "../../store/planStore";
@@ -98,7 +99,8 @@ export function PlanScreen(props: {
   // Three real numbers on the entry card, so the inversion is legible before
   // anyone clicks through.
   const flows = cashFlowRows(projection, realDollars);
-  const firstFlow = flows[0];
+  // A part year's income and outflow would read as a year's (#262).
+  const firstFlow = flows.find((f) => !partialYear(plan, f.year)) ?? flows[0];
   const summary = cashFlowSummary(flows);
   const atCrossover = flows.find((f) => f.year === summary.crossoverYear);
   // Withdrawals that never overtake income still happen, so the third number
@@ -106,11 +108,18 @@ export function PlanScreen(props: {
   // which is not income staying ahead: a plan that runs out says so.
   const runsOut =
     depletionYear !== null ? `Runs out of money in ${depletionYear}.` : null;
+  // The last year's withdrawals can be a whole year's required distribution
+  // although its spending stops short, so they are not called a part's (#262).
+  const withdrawalYear = (y: number) =>
+    partialYear(plan, y)?.flowsOnly ? `${y}` : yearLabel(plan, y);
   const drawn = atCrossover
-    ? { label: `Withdrawals ${atCrossover.year}`, value: atCrossover.withdrawals }
+    ? {
+        label: `Withdrawals ${withdrawalYear(atCrossover.year)}`,
+        value: atCrossover.withdrawals,
+      }
     : summary.peakWithdrawalYear !== null
       ? {
-          label: `Largest withdrawal ${summary.peakWithdrawalYear}`,
+          label: `Largest withdrawal ${withdrawalYear(summary.peakWithdrawalYear)}`,
           value: summary.peakWithdrawal,
           note:
             runsOut ??
@@ -121,12 +130,12 @@ export function PlanScreen(props: {
       : { label: "Withdrawals", value: 0, note: runsOut };
   const cashPeek = [
     {
-      label: `Income ${firstFlow?.year ?? ""}`,
+      label: `Income ${firstFlow ? yearLabel(plan, firstFlow.year) : ""}`,
       value: firstFlow?.income ?? 0,
       color: "var(--series-2)",
     },
     {
-      label: `Outflow ${firstFlow?.year ?? ""}`,
+      label: `Outflow ${firstFlow ? yearLabel(plan, firstFlow.year) : ""}`,
       // Everything the year details list as money out.
       value: Math.abs(
         (firstFlow?.expenses ?? 0) +
@@ -345,7 +354,7 @@ export function PlanScreen(props: {
               </svg>
             </button>
 
-            <DataTable rows={rows} series={series} />
+            <DataTable plan={plan} rows={rows} series={series} />
           </>
         )}
       </div>

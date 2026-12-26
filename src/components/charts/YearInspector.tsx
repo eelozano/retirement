@@ -81,6 +81,7 @@ export function YearInspector(props: {
         </span>
         <span className="inspector-year">{detail.year}</span>
       </div>
+      {detail.partial && <p className="inspector-note">{detail.partial}</p>}
       <div className="inspector-ages">
         {detail.ages
           .map((a) =>

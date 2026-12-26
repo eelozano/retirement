@@ -310,7 +310,7 @@ export function ReportView(props: { open: boolean; onClose: () => void }) {
             aria-label="Year by year"
           >
             <h2>Year by year</h2>
-            <DataTable rows={rows} series={series} open />
+            <DataTable plan={plan} rows={rows} series={series} open />
           </section>
 
           <footer className="report-footer">

@@ -14,6 +14,7 @@ import {
 } from "../../lib/deflate";
 import { phaseName, phaseTarget } from "../../lib/drawdown";
 import { unsignedZero, yearMonth } from "../../lib/format";
+import { partialNote, partialYear } from "../../lib/partialYear";
 import { yearBoundary } from "../../lib/yearBoundary";
 import type { MonteCarloResult } from "../../types/generated/MonteCarloResult";
 import type { PeriodSnapshot } from "../../types/generated/PeriodSnapshot";
@@ -65,14 +66,20 @@ export function successMargin(p: number, n: number): number {
  * The year a chart pins by default: the first retirement — the year the plan
  * turns over — rather than the start, where nothing has happened yet.
  * Clamped into the projection, since a retirement before the plan starts
- * (or after it ends) is a year no snapshot describes.
+ * (or after it ends) is a year no snapshot describes. A part year is passed
+ * over for the nearest whole one, where the plan has one (#262).
  */
 export function defaultPinYear(plan: Plan, projection: Projection): number {
   const first = projection.snapshots[0]?.period_start.year;
   const last = projection.snapshots[projection.snapshots.length - 1]?.period_start.year;
   if (first === undefined || last === undefined) return 0;
   const retirement = plan.people.map((p) => p.retirement.year).sort((a, b) => a - b)[0];
-  return Math.min(last, Math.max(first, retirement ?? first));
+  const year = Math.min(last, Math.max(first, retirement ?? first));
+  if (!partialYear(plan, year)) return year;
+  const whole = projection.snapshots
+    .map((s) => s.period_start.year)
+    .filter((y) => !partialYear(plan, y));
+  return whole.sort((a, b) => Math.abs(a - year) - Math.abs(b - year))[0] ?? year;
 }
 
 /**
@@ -365,9 +372,14 @@ export function headlineMetrics(
   // Measure at the first full period after retirement, not the transition
   // year itself — that year's expenses can be a prorated stub (as little as
   // one month), which would overstate coverage by up to 12x.
-  const atRetirement = firstRetirement
+  const fullPeriod = firstRetirement
     ? firstFullPeriodAtOrAfter(projection, firstRetirement)
     : undefined;
+  // The plan's last year opens in January but may stop short (#262).
+  const atRetirement =
+    fullPeriod && !partialYear(plan, fullPeriod.period_start.year)
+      ? fullPeriod
+      : undefined;
   // A January retirement divides what the household retires with, not what is
   // left a year later (#261). One made before the plan started has no such
   // figure, and keeps the plan's first full year.
@@ -527,6 +539,8 @@ export interface PersonYear {
 
 export interface YearDetail {
   year: number;
+  /** Which months the year's flows cover, when it is not a whole one. */
+  partial: string | null;
   netWorth: number;
   ages: PersonYear[];
   flows: FlowRow[];
@@ -728,8 +742,11 @@ export function yearDetail(
       value: o.amount / d,
     }));
 
+  const part = partialYear(plan, year);
+
   return {
     year,
+    partial: part ? partialNote(part) : null,
     netWorth: s.net_worth / dEnd,
     oneTime,
     ages: plan.people.map((p) => {

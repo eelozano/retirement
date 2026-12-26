@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { currency, currencyCompact } from "../../lib/format";
+import { partialNote, partialYear, yearLabel } from "../../lib/partialYear";
 import { depletionYear, yearInside } from "../../lib/projection";
 import { usePlanStore } from "../../store/planStore";
 import { CashFlowChart } from "../charts/CashFlowChart";
@@ -39,6 +40,11 @@ export function CashFlowScreen() {
   // Emptied accounts pay out nothing, which is not income staying ahead. The
   // status band's rule, so the two cannot disagree (#260).
   const runsOut = depletionYear(projection);
+  // Said beside a tile's year when that year is not a whole one (#262).
+  const partOf = (y: number) => {
+    const part = partialYear(plan, y);
+    return part ? ` ${partialNote(part)}` : "";
+  };
 
   return (
     <main className={`plan-screen ${projecting ? "refreshing" : ""}`}>
@@ -51,7 +57,7 @@ export function CashFlowScreen() {
             </div>
             <div className="tile-sub">
               {summary.crossoverYear !== null
-                ? "The first year the portfolio funds more of the household than earnings do."
+                ? `The first year the portfolio funds more of the household than earnings do.${partOf(summary.crossoverYear)}`
                 : runsOut !== null
                   ? `Runs out of money in ${runsOut}.`
                   : summary.peakWithdrawalYear === null
@@ -67,7 +73,7 @@ export function CashFlowScreen() {
             <div className="tile-metric">{currencyCompact(summary.peakWithdrawal)}</div>
             <div className="tile-sub">
               {summary.peakWithdrawalYear !== null
-                ? `In ${summary.peakWithdrawalYear}, ${basisNote}.`
+                ? `In ${summary.peakWithdrawalYear}, ${basisNote}.${partOf(summary.peakWithdrawalYear)}`
                 : "No withdrawals in this projection."}
             </div>
           </div>
@@ -100,7 +106,7 @@ export function CashFlowScreen() {
 
         <section className="card" aria-label="Cash flow composition">
           <div className="card-head">
-            <h2>Where the money went · {year}</h2>
+            <h2>Where the money went · {yearLabel(plan, year)}</h2>
             <span className="card-note">{basisNote}</span>
             <span className="card-spacer" />
             <span className="card-note">
