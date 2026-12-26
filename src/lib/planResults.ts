@@ -1,3 +1,4 @@
+import type { MonteCarloConfig } from "../types/generated/MonteCarloConfig";
 import type { Plan } from "../types/generated/Plan";
 
 // Which edits to a plan can move a number. A projection, a Monte Carlo run and
@@ -14,6 +15,18 @@ export function resultInputs(plan: Plan): string {
   const { name, sim_config, ...rest } = plan;
   const { display_real_dollars, ...sim } = sim_config;
   return JSON.stringify({ ...rest, sim_config: sim });
+}
+
+/** What one Monte Carlo answer was worked out from, as text: the plan by its
+ * `resultInputs`, the run's config, and the revision of the tax figures. An
+ * answer may stand in for a run only if this is the same for both, so every
+ * kept answer is found by it, whichever screen asked first (#269). */
+export function answerKey(
+  inputs: string,
+  config: MonteCarloConfig,
+  taxFigures: number,
+): string {
+  return `${inputs}:${config.seed}:${config.n_paths}:${taxFigures}`;
 }
 
 /** Whether answers worked out from `asked` are still answers about `plan`. */
