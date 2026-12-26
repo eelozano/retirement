@@ -96,7 +96,8 @@ contributions.](docs/screenshots/cash-flow-sankey.png)
 
 **Growth.** How much of the plan is money you put in and how much is the
 market's, per year and as a running total — and the year compounding overtakes
-your own contributions.
+your own contributions. In today's dollars it counts only growth above
+inflation.
 
 ![The Growth screen: tiles for the year market growth overtakes what you put
 in, growth at plan end and growth per dollar, above a per-year bar chart and a
@@ -507,8 +508,10 @@ there — it just doesn't bundle an installer.
   all project from the same balances.
 - **Multi-scenario comparison.** Duplicate a plan to branch a scenario; the
   scenario list says what each one changes from the household's first, and
-  opens into every change beside the value it replaced. Then overlay net worth across up to five of them with a summary table (net worth
-  at plan end, delta vs. the active scenario, depletion year, lifetime taxes),
+  opens into every change beside the value it replaced. Then overlay net worth
+  across up to five of them with a summary table (net worth at plan end, delta
+  vs. the active scenario in a year both plans have (the last both cover in
+  full, where they end at different times), depletion year, lifetime taxes),
   plus a Monte Carlo run of each on the same paths for probability of success,
   its delta, and the 10th percentile at plan end.
 - **Charts and tables.** A Plan screen with headline tiles and a year-by-year
@@ -571,10 +574,11 @@ than the return assumption you spent an afternoon on.
   early may get none of it back. So such a plan shows too much income before
   full retirement age, and usually too little after it.
 - **The 2026 Roth catch-up mandate.** Anyone with more than $150,000 of
-  prior-year wages from one employer must make catch-up contributions as Roth;
+  prior-year wages from one employer ($155,000 for contributions made in 2027)
+  must make catch-up contributions as Roth;
   the app still treats them as pre-tax, which overstates the deduction in those
   years and understates it in retirement. It touches only high earners over 50
-  contributing the maximum, by at most $8,000 a year each ($11,250 at ages 60–63).
+  contributing the maximum, by at most $8,500 a year each ($11,750 at ages 60–63).
 - **The 3.8% net investment income tax.** It is added to investment income,
   such as dividends and capital gains, once modified adjusted gross income
   passes $250,000 for a joint return or $200,000 for a single filer ($125,000
@@ -768,7 +772,8 @@ The fixtures under `fixtures/demo/` are generated from
 `src-tauri/tests/demo_fixtures.rs`, which also asserts they still parse,
 validate, and simulate — so a schema change fails CI rather than quietly
 rotting them. It also writes `fixtures/demo/screens/`, the engine's output the
-screen smoke tests render. Regenerate after an intentional change:
+screen smoke tests render, and `fixtures/demo/growth-cases.json`, which the
+growth tests add up. Regenerate after an intentional change:
 
 ```bash
 UPDATE_FIXTURES=1 cargo test -p retirement --test demo_fixtures

@@ -35,6 +35,18 @@ export function yearMonth(value: { year: number; month: number }): string {
   return `${SHORT_MONTHS[value.month - 1] ?? value.month} ${value.year}`;
 }
 
+/** A figure that prints as $0 is zero: without this a hair below it reads
+ * "-$0". For a figure that may be negative. */
+export function unsignedZero(value: number): number {
+  return Math.abs(value) < 0.5 ? 0 : value;
+}
+
+/** Dollars and cents, for a rate per dollar: "$1.63", "-$0.50". */
+export function currencyCents(value: number): string {
+  const cents = Math.abs(value).toFixed(2);
+  return `${value < 0 && Number(cents) !== 0 ? "-" : ""}$${cents}`;
+}
+
 /** $1.3M-style figure for stat tiles and axis ticks. */
 export function currencyCompact(value: number): string {
   return compactCurrency.format(value);

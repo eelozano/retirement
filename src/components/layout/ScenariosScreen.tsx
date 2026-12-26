@@ -7,6 +7,7 @@ import { ComparisonView } from "./ComparisonView";
 import { useIgnoredFiles } from "./IgnoredFilesNotice";
 import { Modal } from "./Modal";
 import { ScenarioChanges, useScenarioPlans } from "./ScenarioChanges";
+import { useFocusReturn } from "./useFocusReturn";
 
 // The scenarios destination: manage the scenario list (switch, duplicate,
 // delete) and, once there's more than one to compare, the comparison view
@@ -22,6 +23,9 @@ interface HouseholdGroup {
   name: string;
   sample: boolean;
   scenarios: PlanSummary[];
+  /** The one the others are compared with: the first in the household's file,
+   * which the list, being by name, may not put first (#267). */
+  reference: PlanSummary;
 }
 
 /** Scenarios grouped by household, households in the order the backend
@@ -32,6 +36,7 @@ export function groupByHousehold(scenarios: PlanSummary[]): HouseholdGroup[] {
     const existing = groups.find((g) => g.id === scenario.household_id);
     if (existing) {
       existing.scenarios.push(scenario);
+      if (scenario.first) existing.reference = scenario;
       continue;
     }
     groups.push({
@@ -39,6 +44,7 @@ export function groupByHousehold(scenarios: PlanSummary[]): HouseholdGroup[] {
       name: scenario.household_name,
       sample: scenario.sample,
       scenarios: [scenario],
+      reference: scenario,
     });
   }
   return groups;
@@ -122,6 +128,7 @@ export function ScenariosScreen() {
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<PlanSummary | null>(null);
+  const rememberFocus = useFocusReturn(busy);
   const planFor = useScenarioPlans(scenarios, plan);
 
   // By name and not the plan object, which a switch of dollars also replaces:
@@ -172,19 +179,19 @@ export function ScenariosScreen() {
                 )}
               </h3>
               <ul className="scenario-list">
-                {group.scenarios.map((s, i) => (
+                {group.scenarios.map((s) => (
                   <li key={s.id} className={s.id === plan.id ? "scenario-active" : ""}>
                     <div className="scenario-label">
                       <span className="scenario-name">{s.name}</span>
                       {group.scenarios.length > 1 &&
-                        (i === 0 ? (
+                        (s === group.reference ? (
                           <span className="scenario-summary">
                             The others are compared with this one
                           </span>
                         ) : (
                           <Changes
                             plan={planFor(s.id)}
-                            reference={planFor(group.scenarios[0].id)}
+                            reference={planFor(group.reference.id)}
                           />
                         ))}
                     </div>
@@ -194,7 +201,10 @@ export function ScenariosScreen() {
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => run(() => switchScenario(s.id))}
+                        onClick={() => {
+                          rememberFocus();
+                          run(() => switchScenario(s.id));
+                        }}
                       >
                         Switch
                       </button>
@@ -203,7 +213,14 @@ export function ScenariosScreen() {
                         left anyone handed the example household unable to get rid
                         of it. Deleting the last scenario there is returns to the
                         welcome screen, and the household's file moves to .trash. */}
-                    <button type="button" disabled={busy} onClick={() => setDeleting(s)}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        rememberFocus();
+                        setDeleting(s);
+                      }}
+                    >
                       Delete
                     </button>
                   </li>
@@ -222,7 +239,10 @@ export function ScenariosScreen() {
           <button
             type="button"
             disabled={busy || newName.trim() === ""}
-            onClick={() => run(() => duplicateActive(newName.trim()))}
+            onClick={() => {
+              rememberFocus();
+              run(() => duplicateActive(newName.trim()));
+            }}
           >
             Duplicate current as new scenario
           </button>

@@ -42,6 +42,7 @@ import {
 } from "../charts/compareData";
 import { WhyPathsFail } from "../charts/WhyPathsFail";
 import { InfoTooltip } from "../inputs/fields";
+import { useFocusReturn } from "./useFocusReturn";
 
 // The What-if destination: a hypothetical you can drag back.
 //
@@ -185,6 +186,7 @@ export function WhatIfScreen() {
   const name = useWhatIfStore((s) => s.name);
   const showBand = useWhatIfStore((s) => s.showBand);
   const saving = useWhatIfStore((s) => s.saving);
+  const rememberFocus = useFocusReturn(saving);
   const setOverrides = useWhatIfStore((s) => s.setOverrides);
   const follow = useWhatIfStore((s) => s.follow);
   const save = useWhatIfStore((s) => s.save);
@@ -324,6 +326,7 @@ export function WhatIfScreen() {
     rows.map((r) => ({
       id: r.id,
       name: r.id === BASE_ID ? plan.name : "What-if",
+      people: (r.id === BASE_ID ? plan : (asked ?? plan)).people,
       projection: r.projection,
       monteCarlo: r.id === BASE_ID ? baseMc : draftMc,
     })),
@@ -606,7 +609,10 @@ export function WhatIfScreen() {
           <button
             type="button"
             disabled={atRest || !accepted || saving || scenarioName.trim() === ""}
-            onClick={() => void promote()}
+            onClick={() => {
+              rememberFocus();
+              void promote();
+            }}
           >
             Save
           </button>

@@ -21,4 +21,9 @@ household_id: string, household_name: string,
  * The household's example flag, so a row can be badged without loading
  * the scenario behind it.
  */
-sample: boolean, };
+sample: boolean, 
+/**
+ * The one the household's other scenarios are compared with: see
+ * `storage::PlanSummary::first`.
+ */
+first: boolean, };

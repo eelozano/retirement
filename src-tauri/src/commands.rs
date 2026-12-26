@@ -421,6 +421,9 @@ pub struct PlanSummary {
     /// The household's example flag, so a row can be badged without loading
     /// the scenario behind it.
     sample: bool,
+    /// The one the household's other scenarios are compared with: see
+    /// `storage::PlanSummary::first`.
+    first: bool,
 }
 
 #[tauri::command]
@@ -433,6 +436,7 @@ pub fn list_plans(app: tauri::AppHandle) -> Result<Vec<PlanSummary>, String> {
             household_id: s.household_id,
             household_name: s.household_name,
             sample: s.sample,
+            first: s.first,
         })
         .collect())
 }
