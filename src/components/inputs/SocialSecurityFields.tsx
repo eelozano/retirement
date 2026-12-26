@@ -32,16 +32,15 @@ const SPOUSAL_NOT_MODELLED =
 /**
  * A statement's figure assumes work goes on (#236), and most people will copy
  * from one. The app has no earnings history, so it cannot correct the number.
- * No SSA page was found describing a route to this figure for a later stop
- * date, so only stopping now gets an exact answer. Shown under the field rather
- * than in the tooltip, which has no room for it.
+ * SSA's public pages say its calculator takes different future earnings, but
+ * none mentions $0, so the text only suggests trying it. Shown under the field
+ * rather than in the tooltip, which has no room for it.
  */
 const STATEMENT_ASSUMES_WORK =
-  "An SSA statement's estimate assumes you keep earning until you claim (for this " +
-  "figure, until full retirement age), so stopping work sooner can lower it. SSA's " +
-  "Retirement Calculator, in a my Social Security account, lets you change future " +
-  "earnings: at $0 it shows the figure as if you stopped now. If you will stop " +
-  "later, yours is between that and the statement's; entering less is more cautious.";
+  "An SSA statement's figure assumes you keep working until full retirement age, so " +
+  "it may be too high if you stop sooner. To check, enter lower future earnings (try " +
+  "$0 if you're stopping now) in the Retirement Calculator in your my Social Security " +
+  "account.";
 
 /**
  * One `SocialSecurityBenefit`'s fields, rendered inside its owner's card in

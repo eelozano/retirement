@@ -569,13 +569,12 @@ than the return assumption you spent an afternoon on.
   exact if they claim at full retirement age and approximate otherwise. The
   *survivor* transition after a death is modelled.
 - **Stopping work early, in your Social Security figure.** The app uses the
-  benefit you enter and does not work it out from your earnings. The estimate on
-  an SSA statement assumes you keep earning until you claim, so its
-  full-retirement-age figure assumes you work until then. If you stop sooner,
-  your benefit can be lower. The Retirement Calculator in a
-  [my Social Security](https://www.ssa.gov/myaccount/) account lets you change
-  your future earnings: at $0, its full-retirement-age figure is what you would
-  get if you stopped now. If you will stop some years from now, your figure is
+  benefit you enter and does not work it out from your earnings. The
+  full-retirement-age figure on an SSA statement assumes you keep working until
+  then, so it may be too high if you stop sooner. To check, enter lower future
+  earnings in the Retirement Calculator in your
+  [my Social Security](https://www.ssa.gov/myaccount/) account; try $0 if you
+  are stopping now. If you will work a few more years, your figure is usually
   between that and the statement's, and entering less is more cautious.
 - **The Social Security earnings test.** Before full retirement age, SSA
   withholds $1 of benefits for every $2 earned over a yearly limit ($24,480 in
