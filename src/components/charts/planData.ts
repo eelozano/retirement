@@ -743,7 +743,8 @@ export function yearDetail(
             ? "died"
             : year === death.year
               ? "dies"
-              : year >= firstFullYear
+              : // Retired before the plan starts, even if in its first year.
+                retiredBeforeStart(plan, p) || year >= firstFullYear
                 ? "retired"
                 : year === stubYear
                   ? "retires"

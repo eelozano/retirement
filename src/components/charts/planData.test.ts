@@ -635,6 +635,20 @@ describe("milestones (survivor transition)", () => {
   });
 });
 
+describe("yearDetail: someone already retired", () => {
+  it("says retired, not retires, for a retirement earlier in the start year (#261)", () => {
+    const start = { year: 2026, month: 12 };
+    const p = {
+      ...household([person("a", 1979, 2026, 6), person("b", 1981, 2044, 9)]),
+      sim_config: { start },
+    } as Plan;
+    const proj = projection([snapshot({ period_start: start })]);
+
+    const detail = yearDetail(p, proj, 2026, [], false);
+    expect(detail?.ages.map((a) => a.status)).toEqual(["retired", null]);
+  });
+});
+
 describe("yearDetail (real dollars)", () => {
   it("deflates balances by the end-of-period factor and flows by the start one (#146)", () => {
     const p = plan([person("a", 1980, 2030)], [account("x")]);
