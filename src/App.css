@@ -1201,6 +1201,13 @@ button.remove:disabled {
   margin-top: 8px;
 }
 
+/* Room for the table's horizontal scroll bar: WebKit can leave it out of the
+   block's height, and it then covers the line under the table. */
+.table-scroll + .card-note,
+.cohort-table + .cohort-footnote {
+  padding-top: var(--sp-2);
+}
+
 .data-table table {
   border-collapse: collapse;
   width: 100%;
