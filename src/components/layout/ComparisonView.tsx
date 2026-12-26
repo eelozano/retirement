@@ -16,6 +16,7 @@ import {
   MAX_COMPARE,
   mergeActiveBand,
 } from "../charts/compareData";
+import { MonteCarloRunControl } from "./MonteCarloRunControl";
 
 interface ScenarioResult {
   id: string;
@@ -264,40 +265,15 @@ export function ComparisonView() {
               />
               Show {activePlan.name}'s 10th–90th percentile range
             </label>
-            {batch.progress ? (
-              <span className="compare-run">
-                <span
-                  role="progressbar"
-                  aria-label="Monte Carlo progress"
-                  aria-valuenow={batch.progress.completed}
-                  aria-valuemin={0}
-                  aria-valuemax={batch.progress.total}
-                >
-                  {batch.progress.completed.toLocaleString()} of{" "}
-                  {batch.progress.total.toLocaleString()} paths
-                </span>
-                <button type="button" className="tile-button" onClick={batch.cancel}>
-                  Cancel
-                </button>
-              </span>
-            ) : (
-              batch.needsRun && (
-                <span className="compare-run">
-                  <span>
-                    {monteCarloPaths !== null &&
-                      `${(monteCarloPaths * batch.missing).toLocaleString()} paths across ${batch.missing} ${batch.missing === 1 ? "scenario" : "scenarios"}.`}
-                  </span>
-                  <button
-                    type="button"
-                    className="tile-button"
-                    disabled={batch.waiting}
-                    onClick={batch.run}
-                  >
-                    Run
-                  </button>
-                </span>
-              )
-            )}
+            <MonteCarloRunControl
+              batch={batch}
+              offerRun={batch.needsRun}
+              note={
+                monteCarloPaths !== null &&
+                `${(monteCarloPaths * batch.missing).toLocaleString()} paths across ${batch.missing} ${batch.missing === 1 ? "scenario" : "scenarios"}.`
+              }
+              onRun={batch.run}
+            />
           </div>
           <ComparisonChart rows={rows} series={series} showBand={bandOn} />
           <ComparisonTable rows={summary} monteCarloPending={batch.pending} />

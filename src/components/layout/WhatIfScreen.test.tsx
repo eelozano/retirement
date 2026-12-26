@@ -458,4 +458,26 @@ describe("the run control", () => {
 
     expect(api.runMonteCarlos).toHaveBeenCalledTimes(1);
   });
+
+  it("turns Run into Cancel on the same button, which keeps the keyboard", async () => {
+    vi.mocked(api.runMonteCarlos).mockReturnValue(new Promise(() => {}));
+    usePlanStore.setState({ monteCarloPaths: 50_000 });
+    render(<WhatIfScreen />);
+    drag("Spending", 0.9);
+    await settle();
+    expect(screen.getByText("50,000 paths a side.")).toBeInTheDocument();
+
+    const run = screen.getByRole("button", { name: "Run" });
+    run.focus();
+    fireEvent.click(run);
+    await settle();
+
+    expect(screen.getByRole("progressbar")).toHaveTextContent("0 of 100,000 paths");
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toBe(run);
+    expect(cancel).toHaveFocus();
+
+    fireEvent.click(cancel);
+    expect(api.cancelMonteCarlo).toHaveBeenCalledTimes(1);
+  });
 });
