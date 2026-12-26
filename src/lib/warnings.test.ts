@@ -271,6 +271,28 @@ describe("readableWarnings", () => {
     expect(w.title).toBe("Alex 403(b): match cut to $400 in Dec 2026");
   });
 
+  // A contribution can run on past the last death, so the last year's
+  // warnings name no months.
+  it.each([
+    ["ContributionClamped", "contributing $400, not $900, in 2027"],
+    ["AnnualAdditionsClamped", "match cut to $400 in 2027"],
+  ])("gives the plain year for a %s in the last year (#262)", (kind, said) => {
+    // Dies in September 2027, so that year is a part year.
+    const short = {
+      ...plan,
+      people: [{ birth: { year: 1950, month: 9 }, life_expectancy_age: 77 }],
+    } as unknown as Plan;
+    const [w] = readableWarnings(
+      short,
+      projection([
+        {
+          [kind]: { account: "acct-1", period: 1, requested: 900, allowed: 400 },
+        } as unknown as Projection["warnings"][number],
+      ]),
+    );
+    expect(w.title).toBe(`Alex 403(b): ${said}`);
+  });
+
   it("does not put months on the last year's MAGI, which can hold a whole year's required distribution (#262)", () => {
     // Dies in September 2027, so that year's income stops after August.
     const short = {

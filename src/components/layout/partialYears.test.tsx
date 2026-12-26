@@ -74,7 +74,7 @@ describe("a December start", () => {
 
     const table = container.querySelector(".data-table") as HTMLElement;
     expect(table).toHaveTextContent(`${startYear} · Dec only`);
-    expect(table).toHaveTextContent(`${endYear} · Jan–Aug`);
+    expect(table).toHaveTextContent(`${endYear} · part year`);
     expect(table).toHaveTextContent(FIRST);
   });
 

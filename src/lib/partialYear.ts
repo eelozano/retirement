@@ -112,16 +112,18 @@ export function partialYear(plan: Plan, year: number): PartialYear | null {
   return partialYears(plan).find((p) => p.year === year) ?? null;
 }
 
-/** "Dec only", "Sep–Dec": beside a year, where there is no room for more. */
+/** "Dec only", "Sep–Dec", "part year": beside a year, where there is no room
+ * for more. The last year names no months: it sits beside figures that cover
+ * all of it, such as a required distribution or MAGI. */
 export function partialShort(p: PartialYear): string {
+  if (p.flowsOnly) return "part year";
   return p.months === 1 ? `${p.span} only` : p.span;
 }
 
-/** A year as a heading or a table cell names it. Plain where a short label
- * would claim more than the sentence does. */
+/** A year as a heading or a table cell names it. */
 export function yearLabel(plan: Plan, year: number): string {
   const part = partialYear(plan, year);
-  return part && !part.runsOn ? `${year} · ${partialShort(part)}` : `${year}`;
+  return part ? `${year} · ${partialShort(part)}` : `${year}`;
 }
 
 /** The year beside a figure the last death does not cut short: growth, or a

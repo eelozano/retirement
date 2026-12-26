@@ -47,7 +47,7 @@ describe("partialYears (#262)", () => {
     // income and spending stop after August.
     const [last] = partialYears(plan(1, 9));
     expect(last.year).toBe(2070);
-    expect(partialShort(last)).toBe("Jan–Aug");
+    expect(partialShort(last)).toBe("part year");
     expect(partialNote(last)).toBe(
       "Income and spending in 2070 cover 8 months (Jan–Aug). Growth and required withdrawals run to December.",
     );
@@ -56,7 +56,7 @@ describe("partialYears (#262)", () => {
   it("has both ends, and neither for a year between them", () => {
     const p = plan(12, 2);
     expect(partialYears(p).map((y) => y.year)).toEqual([2026, 2070]);
-    expect(partialShort(partialYears(p)[1])).toBe("Jan only");
+    expect(partialShort(partialYears(p)[1])).toBe("part year");
     expect(partialYear(p, 2027)).toBeNull();
   });
 });
@@ -90,10 +90,10 @@ describe("a stream that pays on past the last death (#262)", () => {
     ["a typed date", { end: { Date: { year: 2075, month: 1 } } }],
     ["a date later that year", { end: { Date: { year: 2070, month: 11 } } }],
     ["an age nobody has reached by then", { end: { AtAge: ["p1", 95] } }],
-  ])("narrows the sentence and drops the short label for %s", (_name, stream) => {
+  ])("narrows the sentence for %s", (_name, stream) => {
     const p = withStream(stream);
     expect(lastNote(p)).toBe(NARROW);
-    expect(yearLabel(p, 2070)).toBe("2070");
+    expect(yearLabel(p, 2070)).toBe("2070 · part year");
   });
 
   it.each([
@@ -115,7 +115,7 @@ describe("a stream that pays on past the last death (#262)", () => {
   ])("says nothing of it for a stream that %s", (_name, stream) => {
     const p = withStream(stream);
     expect(lastNote(p)).toBe(WHOLE);
-    expect(yearLabel(p, 2070)).toBe("2070 · Jan–Aug");
+    expect(yearLabel(p, 2070)).toBe("2070 · part year");
   });
 
   it("stops the owner's own pay at their death, whenever they meant to retire", () => {

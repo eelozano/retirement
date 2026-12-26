@@ -65,10 +65,12 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
       // Statutory limits index and salaries grow, so a clamp starts in a
       // particular year rather than applying flatly to every year — the
       // engine reports the first one and the headline names it. In a part
-      // year the two figures are those months' and not a year's (#262).
+      // year the two figures are those months' and not a year's (#262). The
+      // last year names no months, since a contribution can run past the last
+      // death.
       const from = year !== null ? ` from ${year}` : "";
       const part = year !== null ? partialYear(plan, year) : null;
-      const when = part && !part.runsOn ? `${part.span} ${year}` : year;
+      const when = part && !part.flowsOnly ? `${part.span} ${year}` : year;
       return {
         key,
         title: part
@@ -94,7 +96,7 @@ export function readableWarnings(plan: Plan, projection: Projection): ReadableWa
       const name = accountName(plan, account);
       const year = periodYear(projection, period);
       const part = year !== null ? partialYear(plan, year) : null;
-      const when = part && !part.runsOn ? `${part.span} ${year}` : year;
+      const when = part && !part.flowsOnly ? `${part.span} ${year}` : year;
       return {
         key,
         title: part
