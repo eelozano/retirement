@@ -43,6 +43,7 @@ import {
 } from "../charts/compareData";
 import { WhyPathsFail } from "../charts/WhyPathsFail";
 import { InfoTooltip } from "../inputs/fields";
+import { MonteCarloRunControl } from "./MonteCarloRunControl";
 import { useFocusReturn } from "./useFocusReturn";
 
 // The What-if destination: a hypothetical you can drag back.
@@ -554,40 +555,16 @@ export function WhatIfScreen() {
             <span className="what-if-basis">
               {realDollars ? "today's dollars · deflated" : "nominal dollars"}
             </span>
-            {batch.progress ? (
-              <span className="compare-run">
-                <span
-                  role="progressbar"
-                  aria-label="Monte Carlo progress"
-                  aria-valuenow={batch.progress.completed}
-                  aria-valuemin={0}
-                  aria-valuemax={batch.progress.total}
-                >
-                  {batch.progress.completed.toLocaleString()} of{" "}
-                  {batch.progress.total.toLocaleString()} paths
-                </span>
-                <button type="button" className="tile-button" onClick={batch.cancel}>
-                  Cancel
-                </button>
-              </span>
-            ) : (
-              stale && (
-                <span className="compare-run">
-                  <span>
-                    {monteCarloPaths !== null &&
-                      `${monteCarloPaths.toLocaleString()} paths a side.`}
-                  </span>
-                  <button
-                    type="button"
-                    className="tile-button"
-                    disabled={batch.waiting}
-                    onClick={atRest ? runMonteCarloNow : batch.run}
-                  >
-                    Run
-                  </button>
-                </span>
-              )
-            )}
+            <MonteCarloRunControl
+              batch={batch}
+              offerRun={stale}
+              note={
+                monteCarloPaths !== null &&
+                `${monteCarloPaths.toLocaleString()} paths a side.`
+              }
+              // At rest the answer shown is the Plan screen's, so Run runs that.
+              onRun={atRest ? runMonteCarloNow : batch.run}
+            />
           </div>
 
           <ComparisonChart
