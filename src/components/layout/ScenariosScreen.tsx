@@ -7,6 +7,7 @@ import { ComparisonView } from "./ComparisonView";
 import { useIgnoredFiles } from "./IgnoredFilesNotice";
 import { Modal } from "./Modal";
 import { ScenarioChanges, useScenarioPlans } from "./ScenarioChanges";
+import { useFocusReturn } from "./useFocusReturn";
 
 // The scenarios destination: manage the scenario list (switch, duplicate,
 // delete) and, once there's more than one to compare, the comparison view
@@ -127,6 +128,7 @@ export function ScenariosScreen() {
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<PlanSummary | null>(null);
+  const rememberFocus = useFocusReturn(busy);
   const planFor = useScenarioPlans(scenarios, plan);
 
   // By name and not the plan object, which a switch of dollars also replaces:
@@ -199,7 +201,10 @@ export function ScenariosScreen() {
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => run(() => switchScenario(s.id))}
+                        onClick={() => {
+                          rememberFocus();
+                          run(() => switchScenario(s.id));
+                        }}
                       >
                         Switch
                       </button>
@@ -208,7 +213,14 @@ export function ScenariosScreen() {
                         left anyone handed the example household unable to get rid
                         of it. Deleting the last scenario there is returns to the
                         welcome screen, and the household's file moves to .trash. */}
-                    <button type="button" disabled={busy} onClick={() => setDeleting(s)}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        rememberFocus();
+                        setDeleting(s);
+                      }}
+                    >
                       Delete
                     </button>
                   </li>
@@ -227,7 +239,10 @@ export function ScenariosScreen() {
           <button
             type="button"
             disabled={busy || newName.trim() === ""}
-            onClick={() => run(() => duplicateActive(newName.trim()))}
+            onClick={() => {
+              rememberFocus();
+              run(() => duplicateActive(newName.trim()));
+            }}
           >
             Duplicate current as new scenario
           </button>
