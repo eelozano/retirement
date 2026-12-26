@@ -11,6 +11,7 @@ describe("the History ledger's file (#277, #278)", () => {
 
   const plan = {
     name: 'Plan, "quoted"\nname',
+    sim_config: { start: { year: 2026, month: 1 } },
     accounts: [
       { id: "acct-1", name: names },
       { id: "acct-2", name: "Taxable, Alex" },

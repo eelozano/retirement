@@ -12,8 +12,10 @@ import {
 } from "recharts";
 import { firstRetiredYear, stillToRetire } from "../../lib/currentSpending";
 import { currency, currencyCompact } from "../../lib/format";
+import { yearLabel } from "../../lib/partialYear";
 import type { Plan } from "../../types/generated/Plan";
 import type { CashFlowRow } from "./cashFlowData";
+import { PartialYearsNote } from "./PartialYearsNote";
 import { PinnableYears } from "./PinnableYears";
 
 // Diverging stack: money in above the axis, money out below it, with the
@@ -49,6 +51,7 @@ function CashFlowTooltip(props: {
   payload?: { dataKey?: string | number; value?: number; color?: string }[];
   /** First year in which nobody in the household is earning any more. */
   retiredFrom?: number | null;
+  plan?: Plan;
 }) {
   if (!props.active || !props.payload?.length) return null;
   // The dashed line means two different things either side of retirement
@@ -61,7 +64,9 @@ function CashFlowTooltip(props: {
     year < props.retiredFrom;
   return (
     <div className="chart-tooltip">
-      <div className="chart-tooltip-label">{props.label}</div>
+      <div className="chart-tooltip-label">
+        {props.plan ? yearLabel(props.plan, year) : props.label}
+      </div>
       {props.payload.map((entry) => (
         <div className="chart-tooltip-row" key={String(entry.dataKey)}>
           <span className="line-key" style={{ background: entry.color }} />
@@ -105,7 +110,7 @@ export function CashFlowChart(props: {
           width={Y_AXIS_WIDTH}
         />
         <Tooltip
-          content={<CashFlowTooltip retiredFrom={retiredFrom} />}
+          content={<CashFlowTooltip retiredFrom={retiredFrom} plan={props.plan} />}
           cursor={{ stroke: "var(--axis)", strokeWidth: 1 }}
         />
         <Legend
@@ -189,18 +194,29 @@ export function CashFlowChart(props: {
     </ResponsiveContainer>
   );
 
-  if (props.pinnedYear === undefined || !props.onPinYear) return chart;
+  const note = <PartialYearsNote plan={props.plan} />;
+  if (props.pinnedYear === undefined || !props.onPinYear) {
+    return (
+      <>
+        {chart}
+        {note}
+      </>
+    );
+  }
   return (
-    <PinnableYears
-      className="cash-flow-chart"
-      years={props.rows.map((r) => r.year)}
-      pinnedYear={props.pinnedYear}
-      plotLeft={MARGIN_LEFT + Y_AXIS_WIDTH}
-      plotRight={MARGIN_RIGHT}
-      ariaLabel="Cash flow — pinned year"
-      onPinYear={props.onPinYear}
-    >
-      {chart}
-    </PinnableYears>
+    <>
+      <PinnableYears
+        className="cash-flow-chart"
+        years={props.rows.map((r) => r.year)}
+        pinnedYear={props.pinnedYear}
+        plotLeft={MARGIN_LEFT + Y_AXIS_WIDTH}
+        plotRight={MARGIN_RIGHT}
+        ariaLabel="Cash flow — pinned year"
+        onPinYear={props.onPinYear}
+      >
+        {chart}
+      </PinnableYears>
+      {note}
+    </>
   );
 }

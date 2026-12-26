@@ -1,12 +1,16 @@
 import { currency } from "../../lib/format";
 import { MAGI_LABEL } from "../../lib/names";
+import { yearLabel } from "../../lib/partialYear";
+import type { Plan } from "../../types/generated/Plan";
 import { InfoTooltip } from "../inputs/fields";
 import { type ChartRow, MAGI_TOOLTIP, type SeriesDef } from "./chartData";
+import { PartialYearsNote } from "./PartialYearsNote";
 
 // The WCAG-clean twin of both charts: every plotted value, readable without
 // hover or color.
 
 export function DataTable(props: {
+  plan: Plan;
   rows: ChartRow[];
   series: SeriesDef[];
   open?: boolean;
@@ -32,7 +36,7 @@ export function DataTable(props: {
           <tbody>
             {props.rows.map((row) => (
               <tr key={row.year}>
-                <td>{row.year}</td>
+                <td>{yearLabel(props.plan, row.year)}</td>
                 {props.series.map((s) => (
                   <td key={s.key}>{currency(row[s.key] ?? 0)}</td>
                 ))}
@@ -43,6 +47,7 @@ export function DataTable(props: {
           </tbody>
         </table>
       </div>
+      <PartialYearsNote plan={props.plan} />
     </details>
   );
 }

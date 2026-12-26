@@ -5,6 +5,7 @@ import { growthLabel, growthShown } from "./deflate";
 import { phaseName } from "./drawdown";
 import { dateStamp, sanitizedPlanName } from "./exportFilename";
 import { MAGI_LABEL } from "./names";
+import { partialNote, partialYears } from "./partialYear";
 
 // The CSV twin of the year table, minus the account-count cap the chart
 // applies for legibility (`MAX_SERIES` in chartData.ts) — a spreadsheet has
@@ -57,6 +58,8 @@ export function buildProjectionCsv(
     ...(plan.sample ? ["# Example household: invented data — not your finances"] : []),
     `# Basis: ${basisLabel}`,
     `# Generated: ${new Date().toISOString()}`,
+    // A part year's figures would otherwise read as a year's (#262).
+    ...partialYears(plan).map((p) => `# ${partialNote(p)}`),
   ];
 
   const incomeStreams = projection.streams.filter((s) => s.direction === "Income");

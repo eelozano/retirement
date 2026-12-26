@@ -2,6 +2,7 @@ import { csvCell, csvFile } from "../../lib/csv";
 import { balanceDivisor, flowDivisor } from "../../lib/deflate";
 import { currencyCompact } from "../../lib/format";
 import { STRATEGIES, type StrategyKey } from "../../lib/names";
+import { partialNote, partialYears } from "../../lib/partialYear";
 import { realReturn } from "../../lib/returns";
 import type { BacktestResult } from "../../types/generated/BacktestResult";
 import type { CohortDetail } from "../../types/generated/CohortDetail";
@@ -287,6 +288,8 @@ export function ledgerCsv(
     ...(plan.sample ? ["# Example household: invented data — not your finances"] : []),
     `# Start year: ${detail.start_year} (${STATUS_LABEL[detail.status]})`,
     `# Basis: ${realDollars ? "Today's dollars (deflated by this start year's own CPI)" : "Nominal dollars"}`,
+    // As in the projection CSV (#262).
+    ...partialYears(plan).map((p) => `# ${partialNote(p)}`),
     "Historical year,Plan year,Ages,Inflation,Stocks,Bonds,Portfolio return,Portfolio real return,Income,Spending,Taxes,Withdrawals,Net worth,Shortfall",
     ...rows.map((r) =>
       [

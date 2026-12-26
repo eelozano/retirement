@@ -8,6 +8,7 @@ import type { Plan } from "../../types/generated/Plan";
 import type { Projection } from "../../types/generated/Projection";
 import { seriesDefs } from "./chartData";
 import {
+  defaultPinYear,
   firstDeath,
   hasVolatility,
   headlineMetrics,
@@ -632,6 +633,73 @@ describe("milestones (survivor transition)", () => {
     expect(
       milestones(p, proj, null, false).some((m) => m.key === "__first-death__"),
     ).toBe(false);
+  });
+});
+
+describe("partial years (#262)", () => {
+  const years = (...all: number[]) =>
+    projection(
+      all.map((year, i) =>
+        snapshot({ period: i, period_start: { year, month: i === 0 ? 12 : 1 } }),
+      ),
+    );
+  const december = { year: 2026, month: 12 };
+  /** Born in January and dying at 95: the last year is whole unless a test
+   * says otherwise. */
+  const retired = (retirement: number, start = december) =>
+    ({
+      ...household([person("a", 1955, retirement)]),
+      sim_config: { start },
+    }) as Plan;
+
+  it("pins the first full year for a household already retired", () => {
+    expect(defaultPinYear(retired(2020), years(2026, 2027, 2028))).toBe(2027);
+  });
+
+  it("keeps a retirement year that is whole", () => {
+    expect(defaultPinYear(retired(2028), years(2026, 2027, 2028))).toBe(2028);
+  });
+
+  it("keeps the only year of a plan with no full one", () => {
+    expect(defaultPinYear(retired(2020), years(2026))).toBe(2026);
+  });
+
+  it("does not pin a part last year", () => {
+    const p = {
+      ...household([person("a", 1955, 2028, 1, 73)]),
+      sim_config: { start: december },
+    } as Plan;
+    // Born in June, dying at 73 in June 2028: that year stops in May.
+    p.people[0].birth.month = 6;
+    expect(defaultPinYear(p, years(2026, 2027, 2028))).toBe(2027);
+  });
+
+  it("carries the months in the year details", () => {
+    const p = retired(2020);
+    const proj = years(2026, 2027);
+    expect(yearDetail(p, proj, 2026, [], false)?.partial).toBe(
+      "2026 covers 1 month (Dec).",
+    );
+    expect(yearDetail(p, proj, 2027, [], false)?.partial).toBeNull();
+  });
+
+  it("does not divide by a part year's expenses as if it were a whole one", () => {
+    // Retiring in the last year, which stops in May: there is no full year of
+    // retirement to measure.
+    const p = household([person("a", 1955, 2028, 1, 73)]);
+    p.people[0].birth.month = 6;
+    const proj = projection([
+      snapshot({ period_start: { year: 2027, month: 1 }, net_worth: 1000 }),
+      snapshot({
+        period_start: { year: 2028, month: 1 },
+        net_worth: 900,
+        expenses: 50,
+      }),
+    ]);
+
+    const m = headlineMetrics(p, proj, null, null, false);
+    expect(m.coverYears).toBeNull();
+    expect(m.coverYear).toBeNull();
   });
 });
 
