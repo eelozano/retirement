@@ -498,7 +498,8 @@ there — it just doesn't bundle an installer.
   volatility, inflation, life expectancy and a Social Security cut, projected
   and Monte Carlo'd against the saved plan on the same paths, so the difference
   is the change and not the draw. Inflation moves Social Security's
-  cost-of-living rate with it. The sliders stay as you left them while you look
+  cost-of-living rate with it. A retirement slider that can't go earlier names
+  the contribution stopping it. The sliders stay as you left them while you look
   at other screens. Nothing touches the plan on disk until you save the
   hypothetical as a scenario of its own.
 - **Update balances in one sitting.** A screen that takes every
@@ -523,8 +524,9 @@ there — it just doesn't bundle an installer.
   screen splitting the plan into what you put in and what the market added,
   stacked account balances and net worth, retirement and fund-depletion
   markers, a nominal/today's-dollars toggle, and a table view of every plotted
-  value. The Plan screen, the comparison and the report each say how old the
-  balances behind them are.
+  value. Where a plan's first or last year covers only some months, the screens,
+  the report and the CSV say which. The Plan screen, the comparison and the
+  report each say how old the balances behind them are.
 - **Getting around.** A labelled sidebar that collapses to icons, and a
   Cmd/Ctrl-K palette that jumps to any screen by name.
 - **Export.** CSV of the projection, and a paginated printable PDF report. Both

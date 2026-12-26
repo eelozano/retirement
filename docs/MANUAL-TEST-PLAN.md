@@ -1,6 +1,6 @@
 # Manual test plan: the whole app
 
-- **What is tested:** every screen and feature of Retirement Planner, on a real build of the desktop app. Written against `develop` at `ea31efb`, and brought up to date for v1.7.
+- **What is tested:** every screen and feature of Retirement Planner, on a real build of the desktop app. Written against `develop` at `ea31efb`, and brought up to date for v1.7.1.
 - **How:** someone clicks and types in the app, then checks the screen and the files on disk. Most tests can be done by Claude driving the app. The rest need a person.
 - **Data:** invented households only.
 - **Status:** the full set was first run on 2026-12-23, on `ea31efb`: 86 passed, 12 met known issues, 8 failed (each filed as an issue) and 7 need a person. 3.10, 3.11, 5.9, 13.8, 18.15 and 18.16 were added later. The steps and expected results come from the code, the docs and hand calculation.
@@ -575,7 +575,7 @@ The six in **bold** are part of the short release set.
 
 ## Known problems
 
-None. Every review issue this plan ran into is fixed in v1.7 or since.
+None. Every review issue this plan ran into is fixed in v1.7 or v1.7.1.
 
 ## Not covered
 
