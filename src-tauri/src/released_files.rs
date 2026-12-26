@@ -61,7 +61,8 @@ const RELEASED: &[Released] = &[
     released("v1.1", "v1.1", 6),
     released("v1.2", "v1.2", 6),
     released("v1.3", "v1.3", 6),
-    released("v1.4", "v1.4 and v1.5", 7),
+    released("v1.4", "v1.4 to v1.6", 7),
+    released("v1.7", "v1.7", 7),
 ];
 
 /// How far a figure may sit from its whole-dollar pin. Rounding accounts for

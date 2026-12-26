@@ -11,7 +11,7 @@ you choose. No cloud, no accounts, no telemetry, no network calls.
 
 ## What it looks like
 
-![The Plan screen: a probability-of-success tile reading 81% of 5,000 paths, a
+![The Plan screen: a probability-of-success tile reading 83% of 5,000 paths, a
 fund-depletion tile reading Never, a notice that the balances are as of Jan
 2026, and a stacked area chart of net worth and account balances through 2072,
 with a year inspector pinned to 2042.](docs/screenshots/plan.png)
@@ -76,8 +76,8 @@ Nothing is written until you save it as a scenario of its own.
 ![The What-if screen with sliders for retirement dates, spending, returns,
 volatility, inflation, life expectancy and Social Security, comparing the
 Base plan to a hypothetical where Alex retires two years earlier and spending
-is cut to 92%: $48.2K more at plan end, and an 84% probability of success
-against the plan's 81%.](docs/screenshots/what-if.png)
+is cut to 92%: $234.3K less at plan end, and an 85% probability of success
+against the plan's 83%.](docs/screenshots/what-if.png)
 
 **Cash flow.** Money in above the line and money out below it, year by year,
 then where it actually went in the year you pick, as a Sankey — salaries and
@@ -192,7 +192,7 @@ amount for filers 65 and older) and contribution limits for one tax year, in
 a file you can edit here or by hand when the IRS publishes the next year's.
 Every plan is projected with them, indexed forward from their own tax year.
 
-![The Tax figures editor from Settings: a tax year of 2026, a filing-status
+![The Tax figures editor from Settings: a tax year of 2027, a filing-status
 switch, the standard deduction, and the ordinary-income brackets from 10% to
 37% above the long-term capital-gains brackets.](docs/screenshots/tax-figures.png)
 
@@ -477,7 +477,9 @@ there — it just doesn't bundle an installer.
 - **What changes after the first death.** The household drops to the larger
   Social Security benefit, filing status switches to Single the year after,
   shared spending steps down by a factor you choose, and a pension can carry a
-  survivor percentage.
+  survivor percentage, paid from the pension's own start date. Someone who dies
+  before their retirement date stops earning then, and so do their
+  contributions and the employer's.
 - **Monte Carlo simulation.** Runs the projection across many randomized return
   paths in parallel and charts the percentile fan plus probability of success,
   with its margin of error. The path count is a setting, a large run can be
@@ -493,9 +495,11 @@ there — it just doesn't bundle an installer.
   and leaves out ones history hasn't finished. Every start year opens a
   year-by-year ledger, exportable as CSV.
 - **What-if sandbox.** Sliders for retirement dates, spending, returns,
-  volatility, inflation, life expectancy and a Social Security cut, projected and Monte Carlo'd
-  against the saved plan on the same paths, so the difference is the change
-  and not the draw. Nothing touches the plan on disk until you save the
+  volatility, inflation, life expectancy and a Social Security cut, projected
+  and Monte Carlo'd against the saved plan on the same paths, so the difference
+  is the change and not the draw. Inflation moves Social Security's
+  cost-of-living rate with it. The sliders stay as you left them while you look
+  at other screens. Nothing touches the plan on disk until you save the
   hypothetical as a scenario of its own.
 - **Update balances in one sitting.** A screen that takes every
   balance off today's statements at once, dates them to the month you did it,
@@ -523,7 +527,9 @@ there — it just doesn't bundle an installer.
   balances behind them are.
 - **Getting around.** A labelled sidebar that collapses to icons, and a
   Cmd/Ctrl-K palette that jumps to any screen by name.
-- **Export.** CSV of the projection, and a paginated printable PDF report.
+- **Export.** CSV of the projection, and a paginated printable PDF report. Both
+  wait while the figures are being recalculated, and both say so when the
+  household is the invented example.
 - **Validation before simulation.** Plans are checked before they're simulated
   or saved, with plain-language error messages.
 
